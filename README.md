@@ -12,6 +12,10 @@
   <a href="https://p2label.com/changelog">What's new</a>
 </p>
 
+<p align="center">
+  <a href="https://rookieenough.github.io/Orion-Data/app/?id=ll-studio"><img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/main/assets/orion-badge.png" height="40" alt="Get it on Orion Store"></a>
+</p>
+
 A label designer and printing tool for thermal label printers, on Windows, Linux and
 Android (macOS and iPhone build from this source too). It opens and saves **BarTender
 (.btw)** and **Weida (.wdfx)** templates natively, merges CSV/Excel data, and prints in the
@@ -52,9 +56,8 @@ One click on the moon in the top bar; the setting follows you to your other devi
 ## Download
 
 Every release is on [GitHub releases](https://github.com/p2labelstudio/ll-studio/releases/latest),
-built and signed by GitHub Actions from this repository. The Android app is also on Orion Store:
-
-[![Get it on Orion Store](https://raw.githubusercontent.com/RookieEnough/Orion-Store/main/assets/orion-badge.png)](https://rookieenough.github.io/Orion-Data/app/?id=ll-studio)
+built and signed by GitHub Actions from this repository. The Android app is also on
+[Orion Store](https://rookieenough.github.io/Orion-Data/app/?id=ll-studio).
 
 | Platform | File | |
 |---|---|---|
