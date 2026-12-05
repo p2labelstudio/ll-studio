@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { LabelMark } from "./LabelMark";
+import { BrandMark } from "./LabelMark";
 import { PORTAL, REPO } from "@/lib/site";
 
 const links = [
@@ -22,7 +22,7 @@ export default function SiteNav() {
   return (
     <header className={`nav${overlay ? " nav-overlay" : ""}${open ? " is-open" : ""}`}>
       <Link href="/" className="wordmark" aria-label="LL Studio home">
-        <LabelMark className="wordmark-mark" />
+        <BrandMark className="wordmark-mark" />
         LL Studio
       </Link>
       <nav aria-label="Main" className="nav-links" id="main-nav">

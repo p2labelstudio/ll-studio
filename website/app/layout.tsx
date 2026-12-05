@@ -12,7 +12,7 @@ export const metadata: Metadata = {
     template: "%s · LL Studio",
   },
   description:
-    "Label design and printing software for Windows and Android. Your labels, data and printers sync across every device, so you can print from anywhere to any printer. Plans from free to enterprise.",
+    "Label design and printing software for Windows, Linux and Android. Your labels, data and printers sync across every device, so you can print from anywhere to any printer. Plans from free to enterprise.",
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "https://p2label.com"),
   // Each page names its own address as canonical, so www or ?query copies are not indexed apart.
   alternates: { canonical: "./" },

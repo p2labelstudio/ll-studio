@@ -116,12 +116,15 @@ export default async function Home() {
         <div className="bar" data-rv>
           <div className="bar-seg" style={{ flex: "5 1 0", background: "var(--field-1)" }}>
             About 5 seconds
+            <small>Your device sends the label.</small>
           </div>
           <div className="bar-seg" style={{ flex: "20 1 0", background: "var(--field-2)" }}>
             Up to 20 seconds
+            <small>The other device picks it up.</small>
           </div>
           <div className="bar-seg" style={{ flex: "5 1 0", background: "var(--field-3)", minWidth: "12%" }}>
             A few seconds
+            <small>It prints.</small>
           </div>
         </div>
         <div className="bar-clauses">

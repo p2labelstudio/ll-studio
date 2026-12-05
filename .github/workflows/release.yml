@@ -104,6 +104,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p assets
+          chmod +x built/linux/ll-studio # artifacts lose the executable bit
           (cd built/windows && zip -q "../../assets/LL-Studio-community-$VERSION-windows-x64.zip" "LL Studio.exe" pdfium.dll)
           tar -czf "assets/LL-Studio-community-$VERSION-linux-x64.tar.gz" -C built/linux ll-studio libpdfium.so
           for apk in built/android/*.apk; do cp "$apk" "assets/$(basename "$apk" .apk | sed "s/^LL-Studio-/LL-Studio-community-$VERSION-android-/").apk"; done

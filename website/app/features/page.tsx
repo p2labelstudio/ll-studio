@@ -7,7 +7,7 @@ import Shot from "@/components/Shot";
 export const metadata: Metadata = {
   title: "Features",
   description:
-    "Label designer, barcodes and QR codes, spreadsheet and database printing, templates, clipart and fonts, on Windows and Android.",
+    "Label designer, barcodes and QR codes, spreadsheet and database printing, templates, clipart and fonts, on Windows, Linux and Android.",
 };
 
 export default function Features() {
@@ -168,7 +168,8 @@ export default function Features() {
         <h2 id="f-phone" className="h2" data-rv>
           On the phone
         </h2>
-        <div className="phones" data-rv>
+        {/* A grid; on phones a row that scrolls sideways, so it is focusable and named. */}
+        <div className="phones" data-rv tabIndex={0} role="group" aria-label="The app on Android">
           {[
             ["phone-print", "Print panel: record, printer, what to print and quality"],
             ["phone-printers", "Printers on this phone and on your other devices"],

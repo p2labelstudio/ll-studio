@@ -1,0 +1,26 @@
+# Type-checks the community server. Runs only when the server changes.
+name: Server checks
+on:
+  pull_request:
+    paths:
+      - "server/**"
+      - ".github/workflows/ci-server.yml"
+  push:
+    branches: [main]
+    paths:
+      - "server/**"
+      - ".github/workflows/ci-server.yml"
+
+concurrency:
+  group: ci-server-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci && npx tsc -p convex --noEmit
+        working-directory: server

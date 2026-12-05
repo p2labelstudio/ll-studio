@@ -33,7 +33,7 @@ export const homeFaq: Faq[] = [
   {
     tab: "Platforms",
     q: "Which platforms does it run on?",
-    a: "Today: Windows 10 and 11 (64-bit) and Android 8.0 and newer. macOS, Linux and iOS are coming soon. The phone app speaks English and eleven Indian languages.",
+    a: "Today: Windows 10 and 11 (64-bit), Linux (64-bit) and Android 8.0 and newer. macOS and iOS are coming soon. The phone app speaks English and eleven Indian languages.",
   },
   {
     tab: "Security",

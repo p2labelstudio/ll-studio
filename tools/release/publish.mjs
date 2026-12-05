@@ -10,7 +10,7 @@
 // (LL_UPDATE_SIGNING_KEY, default ~/.ll-studio/signing/update-ed25519.pem). Settings:
 // LL_DOWNLOADS_BUCKET (default llstudio-downloads), LL_DOWNLOADS_URL (https://dl.p2label.com).
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, mkdtempSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync, mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, basename } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -77,6 +77,19 @@ if (windows) {
     : spawnSync("zip", ["-j", "-q", zip, ...names.map((n) => join(windows, n))], { stdio: "inherit" });
   if (r.status !== 0) throw new Error("Could not make the Windows zip");
   downloads.push({ path: zip, key: `${edition}/${version}/LL-Studio-windows-x64.zip`, latest: `${edition}/latest/LL-Studio-windows-x64.zip` });
+}
+// The Linux download: the program and the PDF engine it loads from its own folder, in one
+// .tar.gz that keeps the program executable.
+if (linux) {
+  const dir = mkdtempSync(join(tmpdir(), "ll-tar-"));
+  const tgz = join(dir, "LL-Studio-linux-x64.tar.gz");
+  // Build artifacts arrive without the executable bit. (Windows' tar cannot record it: publish
+  // Linux builds from Linux, as the release workflows do.)
+  if (process.platform !== "win32") chmodSync(join(linux, "ll-studio"), 0o755);
+  const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+  const r = spawnSync(tar, ["-c", "-z", "-f", tgz, "-C", linux, "ll-studio", "libpdfium.so"], { stdio: "inherit" });
+  if (r.status !== 0) throw new Error("Could not make the Linux archive");
+  downloads.push({ path: tgz, key: `${edition}/${version}/LL-Studio-linux-x64.tar.gz`, latest: `${edition}/latest/LL-Studio-linux-x64.tar.gz` });
 }
 
 // The release key; its public half must be the one the apps were built with.

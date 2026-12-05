@@ -205,7 +205,7 @@ ol {
   text-decoration: none;
 }
 .wordmark-mark {
-  width: 34px;
+  width: 40px;
   height: auto;
   color: var(--accent);
 }
@@ -1654,7 +1654,7 @@ table.compare {
   border-radius: 16px;
   background: #fff;
 }
-.soon {
+.status.soon {
   background: var(--field-5);
 }
 .status.no {
@@ -2062,4 +2062,117 @@ table.compare {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+
+/* ---------- phones: people skim, so less to read and less to scroll ----------
+   Only below 600px; tablets and desktops keep the layout above. Secondary sentences are
+   hidden (the headline or button next to them says the same), long descriptions are
+   clamped, and the generous section padding is tightened. */
+.bar-seg small {
+  display: none;
+}
+@media (max-width: 600px) {
+  .hero {
+    min-height: 82svh;
+  }
+  .statement {
+    padding-top: 64px;
+    padding-bottom: 56px;
+  }
+  .statement-more p,
+  .send-note,
+  .picker .blurb,
+  .bar-note {
+    display: none;
+  }
+  .route,
+  .showcase,
+  .bar-sec,
+  .faq {
+    padding-top: 56px;
+    padding-bottom: 56px;
+  }
+  .aud {
+    padding-top: 32px;
+    padding-bottom: 32px;
+  }
+  .bar {
+    height: auto;
+    gap: 8px;
+  }
+  .bar-seg {
+    flex: none !important; /* the desktop proportions are inline styles */
+    min-height: 0;
+    flex-direction: column;
+    gap: 4px;
+    padding: 14px 18px;
+    font-size: 1.125rem;
+  }
+  .bar-seg small {
+    display: block;
+    font-size: 0.9375rem;
+    font-weight: 400;
+  }
+  .phead {
+    min-height: 0;
+    padding-top: 40px;
+    padding-bottom: 40px;
+  }
+  /* Feature lists: the heading plus the first lines of its description. */
+  .row-list p {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+  }
+  .incl li:nth-child(n + 7) {
+    display: none;
+  }
+  .band {
+    padding-top: 48px;
+    padding-bottom: 48px;
+  }
+  .row-list p {
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+  /* The product-area names scroll sideways inside the list instead of widening it (which
+     pushed "What it does" off the left edge). */
+  .showcase-list {
+    min-width: 0;
+  }
+  /* The closing call to action and the footer's block wordmark, at phone size. */
+  .cta-band {
+    min-height: 240px;
+  }
+  .footer-mark {
+    height: 120px;
+    min-height: 0;
+  }
+  /* The phone screenshots: one swipeable row, the next one peeking in. */
+  .phones {
+    display: flex;
+    gap: 12px;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+    margin-inline: calc(-1 * var(--m));
+    padding-inline: var(--m);
+    scroll-padding-inline: var(--m);
+  }
+  .phones figure {
+    flex: 0 0 62%;
+    scroll-snap-align: start;
+  }
+  .phones:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+/* Three download cards side by side on wide screens; stacked at phone size (below). */
+@media (min-width: 821px) {
+  .dl-grid-3 .dl {
+    grid-column: span 4;
+  }
 }

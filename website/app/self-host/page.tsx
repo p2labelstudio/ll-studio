@@ -41,9 +41,14 @@ export default function SelfHost() {
             A computer that stays on: a spare PC, a NAS, a Raspberry Pi 4 or 5, or a small cloud server, with Docker. The server runs on
             self-hosted Convex, an open-source database and backend.
           </p>
+          <h2>The apps</h2>
+          <p>
+            Community builds for Windows, Linux and Android are on{" "}
+            <a href={`${REPO}/releases/latest`}>GitHub releases</a>. They update themselves, like the Cloud apps.
+          </p>
           <h2>Start it</h2>
           <Code label="Commands to start the server">{`git clone ${REPO}
-cd label-creator-printer/server/docker
+cd ll-studio/server/docker
 ./setup.sh            # Windows: .\\setup.ps1  (once)
 docker compose up -d`}</Code>
           <p>

@@ -1,18 +1,34 @@
 # Deploys the website (p2label.com) when it or the changelog changes on main, after every
-# release, or by hand (Actions > Website > Run workflow). Needs CLOUDFLARE_API_TOKEN in the
+# release, or by hand (Actions > Website > Run workflow); pull requests that touch it are
+# built but not deployed. Nothing else starts it. Needs CLOUDFLARE_API_TOKEN in the
 # "release" environment.
 name: Website
 on:
   push:
     branches: [main]
-    paths: ["website/**", "CHANGELOG.md"]
+    paths: ["website/**", "CHANGELOG.md", ".github/workflows/website.yml"]
+  pull_request:
+    paths: ["website/**", "CHANGELOG.md", ".github/workflows/website.yml"]
   workflow_call:
   workflow_dispatch:
 
-concurrency: website
+concurrency:
+  group: website-${{ github.event_name == 'pull_request' && github.ref || 'deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci && npm run build
+        working-directory: website
+
   deploy:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-22.04
     environment: release
     env:

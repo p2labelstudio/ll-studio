@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import PageHead from "@/components/PageHead";
 import PlanPicker from "@/components/PlanPicker";
 import PriceCalc from "@/components/PriceCalc";
@@ -183,6 +184,27 @@ export default async function Pricing() {
           Prices are in US dollars, or Indian rupees for customers in India (GST is added on top), and billed yearly unless you choose monthly. Other taxes are added at checkout where they apply. Some Business
           and Enterprise features, such as API access and single sign-on, are rolling out as plans launch.
         </p>
+      </section>
+
+      <section className="band" aria-labelledby="pr-own" style={{ background: "var(--surface)" }}>
+        <h2 id="pr-own" className="h2" data-rv>
+          Or run it yourself, free
+        </h2>
+        <div className="cols">
+          <div className="col-a body" data-rv>
+            <p>
+              The community edition is open source. Put the server on a PC, NAS or Raspberry Pi you own: sync, print through your
+              other devices and a shared library, with no limits on printers or devices.
+            </p>
+          </div>
+          <div className="col-b" data-rv>
+            <p>
+              <Link href="/self-host" className="btn">
+                Run your own server
+              </Link>
+            </p>
+          </div>
+        </div>
       </section>
 
       {/* <section className="band" aria-labelledby="pr-up" style={{ background: "var(--surface)" }}>

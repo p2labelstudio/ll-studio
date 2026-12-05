@@ -83,7 +83,7 @@ export default function SiteFooter() {
         </div>
       </div>
       <div className="footer-last">
-        <p>© {new Date().getFullYear()} LL Studio. Windows 10/11 and Android 8.0+. macOS, Linux and iOS coming soon.</p>
+        <p>© {new Date().getFullYear()} LL Studio. Windows 10/11, Linux and Android 8.0+. macOS and iOS coming soon.</p>
         <Link href="/download" className="btn btn-small">
           Try it free
         </Link>
