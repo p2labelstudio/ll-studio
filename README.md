@@ -26,13 +26,27 @@ shares a label library, with no limits.
 | The designer | Printing with data |
 |---|---|
 | ![The label designer on Windows](website/public/shots/pc-designer.png) | ![The print panel stepping through spreadsheet records](website/public/shots/pc-print.png) |
-| **Ready-made templates** | **Your printers, every device** |
-| ![The ready-made template catalogue](website/public/shots/pc-templates.png) | ![Printers on every device](website/public/shots/pc-devices.png) |
+| **Spreadsheet data** | **Ready-made templates** |
+| ![A spreadsheet of products, with the records to print ticked](website/public/shots/pc-data.png) | ![The ready-made template catalogue](website/public/shots/pc-templates.png) |
+| **Your printers, every device** | **Light or dark** |
+| ![Printers on this PC and on the other devices](website/public/shots/pc-devices.png) | ![The designer in the dark theme](website/public/shots/pc-designer-dark.png) |
+
+### Dark theme
+
+One click on the moon in the top bar; the setting follows you to your other devices.
+
+| Printing | Data | Templates |
+|---|---|---|
+| ![The print panel in the dark theme](website/public/shots/pc-print-dark.png) | ![Spreadsheet data in the dark theme](website/public/shots/pc-data-dark.png) | ![Templates in the dark theme](website/public/shots/pc-templates-dark.png) |
+
+### Android
 
 <p align="center">
-  <img src="website/public/shots/phone-home.png" width="200" alt="The Android app: home">
-  <img src="website/public/shots/phone-print.png" width="200" alt="The Android app: printing a label">
-  <img src="website/public/shots/phone-printers.png" width="200" alt="The Android app: Bluetooth and USB printers">
+  <img src="website/public/shots/phone-home.png" width="160" alt="The Android app: home">
+  <img src="website/public/shots/phone-print.png" width="160" alt="The Android app: printing a label">
+  <img src="website/public/shots/phone-data.png" width="160" alt="The Android app: printing from spreadsheet data">
+  <img src="website/public/shots/phone-shipping.png" width="160" alt="The Android app: a shipping label from a PDF">
+  <img src="website/public/shots/phone-printers.png" width="160" alt="The Android app: Bluetooth and USB printers">
 </p>
 
 ## Download

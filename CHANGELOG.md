@@ -20,16 +20,55 @@ Your own server now installs from a ready-made image: two files and one command.
 
 LL Studio now lives at p2label.com, keeps itself up to date, and is open source.
 
+- **Open source.** The community edition (the apps and a server you run yourself) is on
+  GitHub under the AGPL-3.0, with no limits on printers, devices or labels.
 - **Updates in the app.** LL Studio checks for new versions once a day and installs them
   when you say so. Every update is signed; the app installs nothing whose signature does
   not match.
-- **Connect printers from the Printers screen (Android).** Bluetooth and USB printers have
-  a Connect button, so the phone is ready before you print, and a Disconnect button.
+- **Android app.** The same engine as the desktop: design, print with data, Bluetooth and
+  USB (OTG) printers, AirPrint/IPP network printers, and pictures from the gallery.
+  Bluetooth and USB printers have Connect and Disconnect buttons on the Printers screen.
+- **Linux.** A build for x86-64 (Debian 12, Ubuntu 22.04 and newer).
+- **285 ready-made templates** in 16 subjects (shipping, retail and price, food, cable,
+  warehouse, laboratory, round labels and more), each drawn for its stock size, with
+  full-text search.
+- **Sync across PCs and phones.** Sign in to your own server (or LL Studio Cloud) and your
+  labels, printers, print history, data files and the light/dark setting follow you.
+- **Print on another device's printer.** Send a label from your phone to the PC beside the
+  printer, or the other way round, over the internet or straight across the local network.
+- **More printers without drivers.** On Windows: network (port 9100), serial/COM, USB and
+  Bluetooth LE printers directly. Dothantech (Weida, WePrint, Detonger DP and LD series)
+  printers in their own language; Niimbot, Phomemo and cat printers (experimental).
+- **Pictures for thermal printing.** Black-and-white conversion with threshold or dither,
+  level, brightness, contrast and invert, applied at the printer's resolution.
+- **Icons, clipart, 33 border styles and a font library** of open-licence fonts, added
+  with one click.
+- **PDF pages and export.** Print PDF pages (such as marketplace shipping labels), and
+  export labels as PDF, PNG or JPG.
+- **Canvas controls.** Zoom, fit, centre, zoom to selection and 1:1 on desktop and phone,
+  and a Back to label button when the label is out of view.
+- **Sharper text.** Condensed and bold text are drawn by the rasteriser, so thin printers
+  no longer show notched letters.
 - **Forgot your password?** Ask for a reset code by email from the sign-in screen.
 - **Team invitations by email.** Inviting someone sends them the link and code.
 - **New home: p2label.com.** Accounts, sync and printing through your other devices run
   on LL Studio Cloud at api.p2label.com; your account page is app.p2label.com. Installed
   apps move over by themselves.
-- **Linux.** A Linux build for x86-64 (Debian 12, Ubuntu 22.04 and newer).
-- **Open source.** The community edition (apps and a server you run yourself) is on
-  GitHub under the AGPL-3.0.
+
+## 0.7.0 (2026-10-24)
+
+BarTender files open natively, and the editor is rebuilt.
+
+- **Native BarTender (.btw) files.** Text, paragraph text, Code 128 and QR codes, tables,
+  pictures and shapes are read directly, and edits save back into the original document.
+- **Printer languages.** Raw TSPL, ZPL and ESC/POS jobs through the Windows spooler, with
+  darkness, speed and gap set on the printer, and jobs followed until the spooler takes
+  them, so offline or out-of-paper is reported.
+- **A rebuilt editor.** Smart snapping, rulers, groups, alignment and distribution, layers
+  and undo per action.
+- **Print as a side panel.** The label stays on screen as the preview while you step
+  through records and print them one by one.
+- **Every barcode verified to scan** at 203 and 300 dpi.
+- **Data fields.** Counters, serial numbers and dates, such as {{serial:0001}} and
+  {{date+90d}}, that work with or without a data file.
+- **Faster rendering**, and dialogs that no longer grow off the screen.

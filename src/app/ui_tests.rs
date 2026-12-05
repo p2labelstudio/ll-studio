@@ -1107,6 +1107,28 @@ fn website_screenshots() {
     h.run_steps(30);
     save(&mut h, "pc-templates.png");
 
+    // The same screens in the dark theme (the moon button in the top bar).
+    h.state_mut().dark = true;
+    theme::apply(&h.ctx, true);
+    h.state_mut().selection = Selection::from([0, 2]);
+    h.state_mut().tab = RightTab::Properties;
+    h.run_steps(8);
+    save(&mut h, "pc-designer-dark.png");
+    h.state_mut().selection.clear();
+    h.state_mut().tab = RightTab::Data;
+    h.run_steps(8);
+    save(&mut h, "pc-data-dark.png");
+    h.state_mut().tab = RightTab::Print;
+    h.run_steps(10);
+    save(&mut h, "pc-print-dark.png");
+    h.state_mut().tab = RightTab::Templates;
+    h.run_steps(10);
+    save(&mut h, "pc-templates-dark.png");
+    h.state_mut().dark = false;
+    theme::apply(&h.ctx, false);
+    h.state_mut().tab = RightTab::Properties;
+    h.run_steps(6);
+
     // Your plan: usage, and the team.
     h.state_mut().tab = RightTab::Properties;
     h.state_mut().plans.show_tab(plan_ui::Tab::Plan);

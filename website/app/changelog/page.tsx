@@ -31,9 +31,12 @@ function releases(): Release[] {
   return out;
 }
 
-/** **bold** spans; the notes use nothing else. */
+/** **bold** and `code` spans; the notes use nothing else. */
 function inline(text: string): ReactNode[] {
-  return text.split(/\*\*(.+?)\*\*/g).map((part, i) => (i % 2 ? <b key={i}>{part}</b> : part));
+  return text.split(/(\*\*.+?\*\*|`.+?`)/g).map((part, i) => {
+    if (i % 2 === 0) return part;
+    return part.startsWith("`") ? <code key={i}>{part.slice(1, -1)}</code> : <b key={i}>{part.slice(2, -2)}</b>;
+  });
 }
 
 const dateLabel = (iso: string) =>
