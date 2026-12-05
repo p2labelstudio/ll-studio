@@ -239,8 +239,15 @@ on this library through `app::ext::Extension` (desktop) and the `Edition` interf
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Support for more printers is the most welcome
-contribution. Security problems: [SECURITY.md](SECURITY.md).
+Contributions are welcome, and support for more printers most of all.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how a pull request goes from first commit to
+release. Questions and ideas go to
+[Discussions](https://github.com/p2labelstudio/ll-studio/discussions), bugs and printer
+requests to [issues](https://github.com/p2labelstudio/ll-studio/issues/new/choose), and
+small tasks to start with are labelled
+[good first issue](https://github.com/p2labelstudio/ll-studio/labels/good%20first%20issue).
+Security problems: [SECURITY.md](SECURITY.md). Everyone follows the
+[code of conduct](CODE_OF_CONDUCT.md).
 
 ## Licence
 

@@ -1,0 +1,63 @@
+name: Something doesn't work
+description: A crash, a wrong print, a label that opens wrongly, a sync problem.
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting it. A few details let us reproduce it quickly.
+        Please search [open issues](https://github.com/p2labelstudio/ll-studio/issues) first; if yours is there, add a 👍 and your details to it.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, and what went wrong. Error messages help, copied as text.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Click …
+        3. See …
+    validations:
+      required: true
+  - type: dropdown
+    id: app
+    attributes:
+      label: App
+      multiple: true
+      options: [Windows, Linux, Android, macOS, iPhone, Community server]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "Android: Settings › About. Windows and Linux: the release you downloaded (it is in the file name)."
+      placeholder: "0.8.0"
+    validations:
+      required: true
+  - type: input
+    id: printer
+    attributes:
+      label: Printer, if it is about printing
+      description: Make and model, and how it is connected (Bluetooth, USB, network, Windows driver).
+  - type: dropdown
+    id: server
+    attributes:
+      label: Server
+      options: [None (no account), My own server, LL Studio Cloud]
+  - type: textarea
+    id: files
+    attributes:
+      label: Screenshots or files
+      description: Drag them in. A label file (.lsp, .btw, .wdfx) that shows the problem helps most; leave out anything private.

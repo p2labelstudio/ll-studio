@@ -1,0 +1,20 @@
+# Labels pull requests by the parts of the project they touch (.github/workflows/triage.yml).
+"area: desktop":
+  - changed-files: [{ any-glob-to-any-file: ["src/app/**", "src/main.rs", "src/desktop.rs"] }]
+"area: engine":
+  - changed-files: [{ any-glob-to-any-file: ["mobile/core/**"] }]
+  - changed-files: [{ all-globs-to-any-file: ["src/**", "!src/app/**"] }]
+"area: printers":
+  - changed-files: [{ any-glob-to-any-file: ["src/print/**", "mobile/android/app/src/main/java/**/print/**", "mobile/ios/Sources/**/*Printer*"] }]
+"area: android":
+  - changed-files: [{ any-glob-to-any-file: ["mobile/android/**"] }]
+"area: ios":
+  - changed-files: [{ any-glob-to-any-file: ["mobile/ios/**"] }]
+"area: server":
+  - changed-files: [{ any-glob-to-any-file: ["server/**"] }]
+"area: website":
+  - changed-files: [{ any-glob-to-any-file: ["website/**"] }]
+documentation:
+  - changed-files: [{ any-glob-to-any-file: ["**/*.md", "docs/**", "website/app/docs/**"] }]
+"area: build":
+  - changed-files: [{ any-glob-to-any-file: [".github/**", "tools/**", "build.ps1", "Cargo.toml", "Cargo.lock"] }]

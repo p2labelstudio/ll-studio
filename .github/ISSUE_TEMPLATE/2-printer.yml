@@ -1,0 +1,47 @@
+name: Printer support
+description: Ask for a printer, or tell us how well one works.
+labels: ["printer support", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        New printers are the most welcome contribution. If you can capture what the vendor's app sends,
+        [CONTRIBUTING.md](https://github.com/p2labelstudio/ll-studio/blob/main/CONTRIBUTING.md#adding-a-printer) explains how, and it is often enough for us to add it.
+  - type: input
+    id: model
+    attributes:
+      label: Printer make and model
+      placeholder: "Example: Niimbot B21, Zebra ZD421, Dothantech LD0801"
+    validations:
+      required: true
+  - type: checkboxes
+    id: link
+    attributes:
+      label: How it connects
+      options:
+        - label: Bluetooth
+        - label: USB
+        - label: Network (Wi-Fi or Ethernet)
+        - label: Windows driver
+  - type: input
+    id: vendor
+    attributes:
+      label: The vendor's own app, if it has one
+  - type: input
+    id: sizes
+    attributes:
+      label: Label sizes you use
+      placeholder: "50 × 30 mm, 100 × 150 mm"
+  - type: textarea
+    id: today
+    attributes:
+      label: What works and what doesn't in LL Studio today
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Can you help?
+      options:
+        - label: I can test builds with this printer
+        - label: I can capture what the vendor's app sends (Bluetooth HCI snoop log or USB capture)
