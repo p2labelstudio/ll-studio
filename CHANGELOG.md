@@ -15,6 +15,9 @@ Your own server now installs from a ready-made image: two files and one command.
 - **Developer docs** at p2label.com/docs: installing, settings, remote access, backups,
   building from source and publishing your own builds.
 - `setup.sh` no longer writes a broken address into `.env` when run outside Linux and macOS.
+- **The Android community app is called LL Studio Community**, so it is told apart from the
+  LL Studio Cloud app on the same phone.
+- **Switching to LL Studio Cloud** has a step-by-step guide at p2label.com/docs/cloud.
 
 ## 0.8.0 (2026-12-05)
 

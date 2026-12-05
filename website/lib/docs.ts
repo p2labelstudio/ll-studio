@@ -26,7 +26,7 @@ export const docs: { title: string; pages: DocPage[] }[] = [
   },
   {
     title: "Moving on",
-    pages: [{ href: "/docs/cloud", title: "Move to LL Studio Cloud", blurb: "Take your team and its library to the hosted service." }],
+    pages: [{ href: "/docs/cloud", title: "Switch to LL Studio Cloud", blurb: "From the community app or your own server, on a PC, a phone or for a whole team." }],
   },
 ];
 

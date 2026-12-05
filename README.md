@@ -52,7 +52,9 @@ One click on the moon in the top bar; the setting follows you to your other devi
 ## Download
 
 Every release is on [GitHub releases](https://github.com/p2labelstudio/ll-studio/releases/latest),
-built and signed by GitHub Actions from this repository:
+built and signed by GitHub Actions from this repository. The Android app is also on Orion Store:
+
+[![Get it on Orion Store](https://raw.githubusercontent.com/RookieEnough/Orion-Store/main/assets/orion-badge.png)](https://rookieenough.github.io/Orion-Data/app/?id=ll-studio)
 
 | Platform | File | |
 |---|---|---|
