@@ -103,13 +103,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p assets
+          # Its own folder: the repository already has an assets/ folder (icons, logo).
+          out="$RUNNER_TEMP/release-files"
+          mkdir -p "$out"
           chmod +x built/linux/ll-studio # artifacts lose the executable bit
-          (cd built/windows && zip -q "../../assets/LL-Studio-community-$VERSION-windows-x64.zip" "LL Studio.exe" pdfium.dll)
-          tar -czf "assets/LL-Studio-community-$VERSION-linux-x64.tar.gz" -C built/linux ll-studio libpdfium.so
-          for apk in built/android/*.apk; do cp "$apk" "assets/$(basename "$apk" .apk | sed "s/^LL-Studio-/LL-Studio-community-$VERSION-android-/").apk"; done
+          (cd built/windows && zip -q "$out/LL-Studio-community-$VERSION-windows-x64.zip" "LL Studio.exe" pdfium.dll)
+          tar -czf "$out/LL-Studio-community-$VERSION-linux-x64.tar.gz" -C built/linux ll-studio libpdfium.so
+          for apk in built/android/*.apk; do cp "$apk" "$out/$(basename "$apk" .apk | sed "s/^LL-Studio-/LL-Studio-community-$VERSION-android-/").apk"; done
           node tools/release/notes.mjs "$VERSION" > notes.md
-          gh release create "$GITHUB_REF_NAME" assets/* --title "LL Studio $VERSION" --notes-file notes.md --verify-tag
+          gh release create "$GITHUB_REF_NAME" "$out"/* --title "LL Studio $VERSION" --notes-file notes.md --verify-tag
       - name: Updates (dl.p2label.com/community)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
