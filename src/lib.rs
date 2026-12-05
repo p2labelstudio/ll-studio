@@ -1,0 +1,25 @@
+//! Label Studio core: document model, rendering, file formats and printing.
+//! The desktop editor (`app`) and program (`desktop`) are layers over these modules.
+#[cfg(feature = "desktop")]
+pub mod app;
+pub mod borders;
+pub mod catalog;
+pub mod data;
+#[cfg(feature = "desktop")]
+pub mod desktop;
+pub mod density;
+#[doc(hidden)]
+pub mod fixtures;
+pub mod fontlib;
+pub mod fonts;
+pub mod formats;
+pub mod library;
+pub mod model;
+pub mod paths;
+pub mod pdf_export;
+pub mod pdf_import;
+pub mod print;
+pub mod records;
+pub mod render;
+pub mod sync;
+pub mod update;

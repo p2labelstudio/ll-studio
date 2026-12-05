@@ -1,0 +1,26 @@
+BarTender sample                    recall  precis      F1   open ms render ms
+Adv 390 Bush                         92.0%   91.2%   91.6%       3.0       5.9
+Office-Shipping Label                82.5%   82.5%   82.5%       0.5       1.9
+Office-Shipping Return Label         93.0%   93.3%   93.2%       0.4       1.4
+Priority sticker 25x15 4 up          98.1%   96.7%   97.4%       0.5       0.9
+Protection Plus Black 4 up           88.8%   90.6%   89.6%       1.4       2.2
+Protection Plus Black-Blue 4 up      89.3%   90.7%   90.0%       1.4       2.3
+Pull me tab                          97.1%   99.3%   98.2%       1.3      14.6
+Video Claim Sticker                  88.9%   87.5%   88.2%       0.4       1.8
+Warm White-Warm White                82.8%   95.3%   88.6%       1.9       3.8
+X1 TPU Cover - BL btw                87.3%   93.2%   90.2%       1.2       6.5
+X1 TPU Cover - Carbon                86.0%   93.3%   89.5%       1.1       5.1
+X1 YW MRP 60x40                      90.6%   96.4%   93.4%       0.9       5.6
+X2 TPU Cover - Black                 87.0%   93.1%   89.9%       0.9       4.9
+X2 TPU Cover - crbtw                 86.8%   94.9%   90.7%       0.9       5.0
+X2 YW MRP 60x40                      94.6%   97.0%   95.8%       1.0       6.0
+X2 YY MRP 60x40                      94.7%   97.1%   95.9%       1.0       5.5
+Yellow-Warm White                    80.7%   67.8%   73.7%       2.0       4.2
+Yellow-White                         91.4%   90.9%   91.1%       1.4       2.4
+Yellow-Yellow                        87.5%   86.9%   87.2%       1.6       2.8
+_bartender-blank                         -       -       -       2.6       8.3
+_bartender-edited                        -       -       -       1.0       1.4
+
+Batch: 500 labels rendered at 203 dpi in 258 ms (0.5 ms/label), TSPL encoded in 56 ms, 2948.3 KB job
+
+Mean F1 90.4% over 19 documents · mean open 1.4 ms · mean render (300 dpi) 4.9 ms

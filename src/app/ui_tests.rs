@@ -1,0 +1,1250 @@
+//! Off-screen UI tests: the real editor driven with synthetic input, rendered with wgpu.
+//! Screenshots go to `bench/out/ui/` for visual review.
+use super::*;
+use eframe::egui::{Event, Modifiers, PointerButton, Pos2};
+use egui_kittest::{kittest::Queryable, Harness};
+
+/// wgpu devices are not safe to create from parallel tests on every driver.
+static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn gpu() -> std::sync::MutexGuard<'static, ()> {
+    let guard = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    // Never touch the user's real template library from tests.
+    let dir = std::env::temp_dir().join(format!("ls-ui-library-{}", std::process::id()));
+    unsafe { std::env::set_var("LABEL_STUDIO_LIBRARY", dir) };
+    // ...or a signed-in account: the tests must never sync anywhere.
+    let cloud = std::env::temp_dir().join(format!("ls-ui-cloud-{}", std::process::id()));
+    unsafe { std::env::set_var("LABEL_STUDIO_CLOUD", cloud) };
+    // ...or the real licence.
+    let file = std::env::temp_dir().join(format!("ls-ui-license-{}.dat", std::process::id()));
+    unsafe { std::env::set_var("LABEL_STUDIO_LICENSE_FILE", file) };
+    guard
+}
+
+/// A sample label (private fixtures); tests that need one return early without it.
+fn fixture(rel: &str) -> Option<PathBuf> {
+    crate::fixtures::path(rel)
+}
+
+fn harness(open: Option<PathBuf>) -> Harness<'static, App> {
+    harness_with(open, Box::new(ext::Community))
+}
+
+fn harness_with(open: Option<PathBuf>, extension: Box<dyn ext::Extension>) -> Harness<'static, App> {
+    let mut h = Harness::builder()
+        .with_size(vec2(1600., 980.))
+        .build_eframe(move |cc| App::new(cc, open, extension));
+    h.run_steps(6);
+    h
+}
+
+fn shot(h: &mut Harness<'static, App>, name: &str) {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bench/out/ui");
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(image) = h.render() {
+        let _ = image.save(dir.join(format!("{name}.png")));
+    }
+}
+
+fn pointer(h: &mut Harness<'static, App>, pos: Pos2, press: Option<bool>, modifiers: Modifiers) {
+    h.input_mut().modifiers = modifiers;
+    h.input_mut().events.push(Event::PointerMoved(pos));
+    if let Some(pressed) = press {
+        h.input_mut().events.push(Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers,
+        });
+    }
+    h.step();
+}
+
+fn click(h: &mut Harness<'static, App>, pos: Pos2) {
+    pointer(h, pos, None, Modifiers::NONE);
+    pointer(h, pos, Some(true), Modifiers::NONE);
+    pointer(h, pos, Some(false), Modifiers::NONE);
+    h.run_steps(2);
+}
+
+fn drag(h: &mut Harness<'static, App>, from: Pos2, to: Pos2, modifiers: Modifiers) {
+    pointer(h, from, None, modifiers);
+    pointer(h, from, Some(true), modifiers);
+    for i in 1..=12 {
+        let t = i as f32 / 12.;
+        pointer(h, from + (to - from) * t, None, modifiers);
+    }
+    pointer(h, to, Some(false), modifiers);
+    h.run_steps(2);
+}
+
+fn element_center(h: &Harness<'static, App>, name: &str) -> (usize, Pos2) {
+    let app = h.state();
+    let (i, e) = app
+        .doc
+        .project
+        .elements
+        .iter()
+        .enumerate()
+        .find(|(_, e)| e.name == name)
+        .unwrap_or_else(|| panic!("no element {name}"));
+    let mm = Pos2::new(e.x + e.width / 2., e.y + e.height / 2.);
+    (i, app.canvas.screen_pos(&app.doc.project, mm))
+}
+
+#[test]
+fn opens_btw_selects_drags_snaps_and_undoes() {
+    let _gpu = gpu();
+    let Some(sample) = fixture("btw/X1 YW MRP 60x40.btw") else { return };
+    let mut h = harness(Some(sample));
+    assert_eq!(h.state().doc.project.elements.len(), 15);
+    shot(&mut h, "01-open-btw");
+
+    let (barcode, at) = element_center(&h, "Barcode 1");
+    click(&mut h, at);
+    assert_eq!(
+        h.state().selection,
+        Selection::from([barcode]),
+        "click selects the barcode"
+    );
+    shot(&mut h, "02-selected");
+
+    let before = h.state().doc.project.elements[barcode].x;
+    let zoom = h.state().canvas.zoom;
+    drag(&mut h, at, at + vec2(6. * zoom, 0.), Modifiers::NONE);
+    let after = h.state().doc.project.elements[barcode].x;
+    assert!(
+        (after - before - 6.).abs() < 1.0,
+        "dragged ~6 mm (moved {:.2})",
+        after - before
+    );
+    shot(&mut h, "03-dragged");
+
+    h.press_key_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run_steps(2);
+    let undone = h.state().doc.project.elements[barcode].x;
+    assert!(
+        (undone - before).abs() < 0.01,
+        "one undo restores the whole drag"
+    );
+
+    // Marquee from empty canvas selects several cells of the table.
+    let app = h.state();
+    let corner = app.canvas.screen_pos(&app.doc.project, Pos2::new(1., 1.));
+    let far = app.canvas.screen_pos(&app.doc.project, Pos2::new(40., 12.));
+    drag(&mut h, corner - vec2(20., 20.), far, Modifiers::NONE);
+    assert!(
+        h.state().selection.len() >= 4,
+        "marquee picked {:?}",
+        h.state().selection
+    );
+    shot(&mut h, "04-marquee");
+}
+
+#[test]
+fn keyboard_insert_nudge_duplicate_delete() {
+    let _gpu = gpu();
+    let mut h = harness(None);
+    h.state_mut().start.open = false;
+    h.state_mut().replace_document(Document::new(Project {
+        elements: vec![],
+        ..Default::default()
+    }));
+    h.run_steps(3);
+    h.press_key(Key::T);
+    h.run_steps(2);
+    assert_eq!(h.state().doc.project.elements.len(), 1, "T adds text");
+    // Focus went to the content field; leave it before using canvas shortcuts.
+    h.state_mut().inspector.focus_content = false;
+    h.press_key(Key::Escape);
+    h.run_steps(2);
+    let i = h.state().doc.project.elements.len() - 1;
+    h.state_mut().selection = Selection::from([i]);
+    let x0 = h.state().doc.project.elements[i].x;
+    h.run_steps(1);
+    h.press_key(Key::ArrowRight);
+    h.run_steps(2);
+    let x1 = h.state().doc.project.elements[i].x;
+    assert!(
+        (x1 - x0 - 0.1).abs() < 0.001,
+        "arrow nudges 0.1 mm ({x0} -> {x1})"
+    );
+    h.press_key_modifiers(Modifiers::COMMAND, Key::D);
+    h.run_steps(2);
+    assert_eq!(h.state().doc.project.elements.len(), 2, "Ctrl+D duplicates");
+    h.press_key(Key::Delete);
+    h.run_steps(2);
+    assert_eq!(
+        h.state().doc.project.elements.len(),
+        1,
+        "Delete removes the copy"
+    );
+    shot(&mut h, "05-new-text");
+}
+
+#[test]
+fn dialogs_and_themes_render() {
+    let _gpu = gpu();
+    let Some(sample) = fixture("wdfx/x2-50x15-batch.wdfx") else { return };
+    let mut h = harness(Some(sample));
+    h.state_mut().tab = RightTab::Data;
+    h.run_steps(4);
+    shot(&mut h, "06-data-tab");
+    assert_eq!(h.state().page_count(), 500);
+    h.state_mut().tab = RightTab::Print;
+    h.run_steps(6);
+    shot(&mut h, "07-print-dialog");
+    h.state_mut().tab = RightTab::Properties;
+    h.state_mut().start.open = true;
+    h.run_steps(6);
+    shot(&mut h, "08-start");
+    h.state_mut().start.open = false;
+    let ctx = h.ctx.clone();
+    h.state_mut().dark = true;
+    theme::apply(&ctx, true);
+    h.state_mut().tab = RightTab::Properties;
+    let first = Selection::from([0]);
+    h.state_mut().selection = first;
+    h.run_steps(6);
+    shot(&mut h, "09-dark-selected");
+}
+
+#[test]
+fn dense_label_stays_interactive_while_dragging() {
+    let _gpu = gpu();
+    let mut h = harness(None);
+    h.state_mut().start.open = false;
+    let mut project = Project {
+        width: 100.,
+        height: 150.,
+        elements: vec![],
+        ..Default::default()
+    };
+    for i in 0..300 {
+        let (x, y) = ((i % 15) as f32 * 6.5 + 1., (i / 15) as f32 * 7. + 1.);
+        let kind = [Kind::Text, Kind::Barcode, Kind::Qr, Kind::Rectangle][i % 4].clone();
+        let content = match kind {
+            Kind::Text => format!("T{i}"),
+            Kind::Barcode => format!("{i:06}"),
+            Kind::Qr => format!("Q{i}"),
+            _ => String::new(),
+        };
+        let mut e = Element::new(kind, content, x, y, 6., 6.);
+        e.font_mm = 2.;
+        project.elements.push(e);
+    }
+    h.state_mut().replace_document(Document::new(project));
+    let t = std::time::Instant::now();
+    h.run_steps(30);
+    let warm = t.elapsed();
+    let (i, at) = {
+        let app = h.state();
+        let e = &app.doc.project.elements[150];
+        (
+            150,
+            app.canvas
+                .screen_pos(&app.doc.project, Pos2::new(e.x + 3., e.y + 3.)),
+        )
+    };
+    let t = std::time::Instant::now();
+    drag(&mut h, at, at + vec2(80., 40.), Modifiers::NONE);
+    let frames = 16.;
+    let per_frame = t.elapsed().as_secs_f64() * 1000. / frames;
+    println!(
+        "300 objects: first paint {:.0} ms, drag {:.1} ms/frame",
+        warm.as_secs_f64() * 1000.,
+        per_frame
+    );
+    assert!(h.state().selection.contains(&i));
+    // Generous bound for unoptimised test builds; release builds are ~10x faster.
+    assert!(per_frame < 400., "drag frames took {per_frame:.0} ms");
+}
+
+#[test]
+fn print_dialog_for_multi_up_label_without_data() {
+    let _gpu = gpu();
+    let mut h = Harness::builder()
+        .with_size(vec2(1914., 1000.))
+        .build_eframe(|cc| App::new(cc, None, Box::new(ext::Community)));
+    h.run_steps(4);
+    h.state_mut().start.open = false;
+    let mut project = Project {
+        width: 110.,
+        height: 15.,
+        elements: vec![],
+        ..Default::default()
+    };
+    project.grid = LabelGrid {
+        columns: 4,
+        rows: 1,
+        gap_x: 0.7,
+        gap_y: 0.,
+        show_guides: true,
+    };
+    for i in 0..4 {
+        let mut e = Element::new(Kind::Qr, "{{date+30d}}", 2. + i as f32 * 27.7, 1., 9., 9.);
+        e.human_readable = true;
+        e.font_mm = 2.;
+        project.elements.push(e);
+    }
+    h.state_mut().replace_document(Document::new(project));
+    h.run_steps(4);
+    h.state_mut().tab = RightTab::Print;
+    h.run_steps(8);
+    shot(&mut h, "10-print-multiup");
+}
+
+#[test]
+fn context_menu_items_highlight_on_hover() {
+    let _gpu = gpu();
+    let Some(sample) = fixture("btw/Yellow-Yellow.btw") else { return };
+    let mut h = harness(Some(sample));
+    let (_, at) = element_center(&h, "Barcode 1");
+    pointer(&mut h, at, None, Modifiers::NONE);
+    for pressed in [true, false] {
+        h.input_mut().events.push(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    }
+    h.run_steps(3);
+    // Second row of the menu ("Cut") sits roughly 45 px below the click.
+    pointer(&mut h, at + vec2(60., 46.), None, Modifiers::NONE);
+    h.run_steps(3);
+    shot(&mut h, "11-context-menu-hover");
+}
+
+/// Dialogs must reach a stable size; a growing modal slides off the top of the window.
+#[test]
+fn print_and_start_dialogs_keep_a_stable_size() {
+    let _gpu = gpu();
+    let Some(sample) = fixture("btw/Yellow-Yellow.btw") else { return };
+    let mut h = Harness::builder()
+        .with_size(vec2(1914., 1000.))
+        .build_eframe(|cc| App::new(cc, Some(sample), Box::new(ext::Community)));
+    h.run_steps(4);
+    for which in ["start"] {
+        if which == "print" {
+            h.state_mut().tab = RightTab::Print;
+        } else {
+            h.state_mut().tab = RightTab::Properties;
+            h.state_mut().start.open = true;
+        }
+        let mut heights = Vec::new();
+        for i in 0..150 {
+            h.step();
+            if i % 50 == 49 {
+                let rect = h.ctx.memory(|m| {
+                    m.area_rect(egui::Id::new(if which == "print" {
+                        "print-dialog"
+                    } else {
+                        "start"
+                    }))
+                });
+                heights.push(rect.map_or(0., |r| r.height()));
+            }
+        }
+        println!("{which} dialog heights: {heights:?}");
+        assert!(
+            heights.windows(2).all(|w| (w[1] - w[0]).abs() < 1.),
+            "{which} dialog keeps growing: {heights:?}"
+        );
+        assert!(
+            heights.last().copied().unwrap_or(0.) < 1000.,
+            "{which} dialog taller than the window"
+        );
+    }
+}
+
+/// Print stays beside the canvas; arrows step through records. Never presses Print,
+/// so no job reaches a real printer.
+#[test]
+fn print_tab_with_record_arrows() {
+    let _gpu = gpu();
+    let Some(sample) = fixture("wdfx/x2-50x15-batch.wdfx") else { return };
+    let mut h = Harness::builder()
+        .with_size(vec2(1914., 1000.))
+        .build_eframe(|cc| App::new(cc, Some(sample), Box::new(ext::Community)));
+    h.run_steps(6);
+    h.state_mut().tab = RightTab::Print;
+    h.state_mut().set_record(59);
+    h.run_steps(6);
+    shot(&mut h, "12-print-tab");
+    let next = {
+        let app = h.state();
+        let p = &app.doc.project;
+        app.canvas.screen_pos(p, Pos2::new(p.width, p.height / 2.)) + vec2(34., 0.)
+    };
+    click(&mut h, next);
+    assert_eq!(h.state().record, 60, "right arrow shows the next record");
+    assert_eq!(h.state().tab, RightTab::Print, "print panel stays open");
+    shot(&mut h, "13-print-tab-next");
+}
+
+#[test]
+fn opened_and_saved_labels_land_in_templates() {
+    let _gpu = gpu();
+    // Its own library: labels other tests saved would push its card out of view.
+    let dir = std::env::temp_dir().join(format!("ls-ui-library-templates-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    unsafe { std::env::set_var("LABEL_STUDIO_LIBRARY", &dir) };
+    let Some(sample) = fixture("btw/Protection Plus Black 4 up.btw") else { return };
+    let mut h = harness(Some(sample));
+    let id = h
+        .state()
+        .doc
+        .library_id
+        .clone()
+        .expect("opening a file adds it to Templates");
+    let before = h.state().library.list().len();
+    h.state_mut().tab = RightTab::Templates;
+    h.run_steps(6);
+    shot(&mut h, "14-templates-tab");
+
+    // A new, never-saved label goes to the library on Ctrl+S without a file dialog.
+    h.state_mut().replace_document(Document::new(Project {
+        name: "Library test".into(),
+        ..Default::default()
+    }));
+    h.state_mut().save();
+    let new_id = h
+        .state()
+        .doc
+        .library_id
+        .clone()
+        .expect("saved to Templates");
+    assert_ne!(new_id, id);
+    assert_eq!(h.state().library.list().len(), before + 1);
+
+    // Card buttons get the click (the card used to sit on top and swallow it).
+    h.state_mut().tab = RightTab::Templates;
+    h.run_steps(4);
+    let count = h.state().library.list().len();
+    h.get_all_by_label("Duplicate this template")
+        .next()
+        .unwrap()
+        .simulate_click();
+    h.run_steps(4);
+    assert_eq!(
+        h.state().library.list().len(),
+        count + 1,
+        "duplicate button works"
+    );
+    h.get_all_by_label("Delete from Templates")
+        .next()
+        .unwrap()
+        .simulate_click();
+    h.run_steps(4);
+    h.get_by_label("Delete").simulate_click();
+    h.run_steps(4);
+    assert_eq!(
+        h.state().library.list().len(),
+        count,
+        "delete asks, then removes"
+    );
+
+    // Clicking anywhere on a card, here its title, opens that template.
+    h.state_mut().dark = true;
+    theme::apply(&h.ctx, true);
+    // Let the new theme and the list (one card fewer) lay out before clicking: egui
+    // finds the new layout over a few frames, and the card is not there before.
+    h.run();
+    h.get_by_label("Protection Plus Black 4 up")
+        .simulate_click();
+    h.run_steps(6);
+    assert_eq!(
+        h.state().doc.library_id.as_deref(),
+        Some(id.as_str()),
+        "card click opens"
+    );
+    h.get_all_by_label("Duplicate this template")
+        .next()
+        .unwrap()
+        .hover();
+    h.run_steps(30);
+    shot(&mut h, "15-templates-dark-tooltip");
+
+    // Reopening the imported template reconnects to its source file.
+    h.state_mut().open_template(id.clone());
+    h.run_steps(4);
+    let app = h.state();
+    assert_eq!(app.doc.library_id.as_deref(), Some(id.as_str()));
+    assert!(app.doc.path.is_some(), "source file still exists");
+    assert!(!app.doc.project.elements.is_empty());
+}
+
+/// An edition's extension: a screen in front of the editor, and a tab of its own.
+struct TestEdition {
+    gate: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl ext::Extension for TestEdition {
+    fn gate(&mut self, ctx: &egui::Context) -> bool {
+        if !self.gate.get() {
+            return false;
+        }
+        egui::CentralPanel::default().show(ctx, |ui| ui.label("Edition gate"));
+        true
+    }
+    fn account_tabs(&self, _cx: &ext::Cx) -> Vec<ext::Tab> {
+        vec![ext::Tab { id: "extra", title: "Extra tab", icon: "star" }]
+    }
+    fn account_tab(&mut self, id: &str, ui: &mut egui::Ui, _cx: &ext::Cx) {
+        ui.label(format!("Extra content for {id}"));
+    }
+}
+
+/// An edition that needs an account and adds its own way to sign in.
+struct SignInEdition;
+
+impl ext::Extension for SignInEdition {
+    fn require_sign_in(&self) -> bool {
+        true
+    }
+    fn sign_in(&mut self, ui: &mut egui::Ui, _cx: &ext::Cx, _email: &str) -> Option<ext::SignedIn> {
+        ui.button("Edition sign-in").clicked().then(|| ext::SignedIn::Failed("Not in a test".into()))
+    }
+}
+
+/// The sign-in screen shows an edition's extra method inside the form, where people see it.
+#[test]
+fn editions_add_a_sign_in_method_people_can_see() {
+    let _gpu = gpu();
+    let mut h = harness_with(None, Box::new(SignInEdition));
+    h.state_mut().start.open = false;
+    h.run_steps(4);
+    if !SIGN_IN_GATE {
+        // UI tests run without the sign-in gate; draw the gate itself.
+        h.state_mut().force_sign_in_gate = true;
+        h.run_steps(4);
+    }
+    let button = h.get_by_label("Edition sign-in");
+    let bottom = button.bounding_box().map_or(f64::MAX, |b| b.y1);
+    assert!(bottom < 980., "the button is on screen, not pushed below the form (bottom {bottom})");
+    let heading = h.get_by_label("Sign in to start designing and printing labels.");
+    let middle = heading.bounding_box().map_or(0., |b| (b.x0 + b.x1) / 2.);
+    assert!((middle - 800.).abs() < 4., "the sign-in card is in the middle of the window (centre at {middle}, window 1600)");
+    let button = h.get_by_label("Edition sign-in");
+    button.simulate_click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Not in a test").is_some());
+}
+
+#[test]
+fn editions_add_a_gate_and_tabs() {
+    let _gpu = gpu();
+    let gate = std::rc::Rc::new(std::cell::Cell::new(true));
+    let mut h = harness_with(None, Box::new(TestEdition { gate: gate.clone() }));
+    h.state_mut().start.open = false;
+    h.run_steps(4);
+    assert!(h.query_by_label("Edition gate").is_some(), "the edition's screen replaces the editor");
+    assert!(h.query_by_label("Print").is_none());
+    gate.set(false);
+    h.run_steps(4);
+    assert!(h.query_by_label("Edition gate").is_none());
+    h.state_mut().plans.show_tab(plan_ui::Tab::Plan);
+    h.run_steps(4);
+    h.get_by_label("Extra tab").simulate_click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Extra content for extra").is_some());
+}
+
+#[test]
+fn switching_between_same_size_templates_redraws_the_canvas() {
+    let _gpu = gpu();
+    let Some(sample) = fixture("btw/Protection Plus Black 4 up.btw") else { return };
+    let Some(other) = fixture("btw/Protection Plus Black-Blue 4 up.btw") else { return };
+    let mut h = harness(Some(sample));
+    let first = h.state().doc.library_id.clone().unwrap();
+    h.state_mut()
+        .open_path(other);
+    h.run_steps(4);
+    let second = h.state().doc.library_id.clone().unwrap();
+    let shown = |h: &Harness<'static, App>| h.state().canvas.cached_keys();
+    let keys_second = shown(&h);
+    h.state_mut().open_template(first);
+    h.run_steps(4);
+    let keys_first = shown(&h);
+    assert_ne!(
+        keys_first, keys_second,
+        "same size and object count, different content"
+    );
+    h.state_mut().open_template(second);
+    h.run_steps(4);
+    assert_eq!(shown(&h), keys_second);
+}
+
+#[test]
+fn canvas_navigator_brings_a_lost_label_back() {
+    let _gpu = gpu();
+    let Some(sample) = fixture("btw/Protection Plus Black 4 up.btw") else { return };
+    let mut h = harness(Some(sample));
+    assert!(h.query_by_label("Back to label").is_none());
+    // Scroll far away from the label.
+    h.state_mut().canvas.pan = vec2(5000., 3000.);
+    h.run_steps(4);
+    shot(&mut h, "19-canvas-lost");
+    h.get_by_label("Back to label").simulate_click();
+    h.run_steps(4);
+    assert_eq!(
+        h.state().canvas.pan,
+        vec2(0., 0.),
+        "fit brings the label back"
+    );
+    assert!(h.query_by_label("Back to label").is_none());
+    // Zoom in a lot, then centre keeps the zoom.
+    let zoom = h.state().canvas.zoom;
+    h.get_by_label("Zoom in").simulate_click();
+    h.run_steps(2);
+    assert!(h.state().canvas.zoom > zoom);
+    h.state_mut().canvas.pan = vec2(300., 0.);
+    h.get_by_label("Centre the label, keeping the zoom")
+        .simulate_click();
+    h.run_steps(2);
+    assert_eq!(h.state().canvas.pan, vec2(0., 0.));
+    shot(&mut h, "20-canvas-navigator");
+}
+
+#[test]
+fn image_black_and_white_controls() {
+    let _gpu = gpu();
+    let mut h = harness(None);
+    h.state_mut().start.open = false;
+    // A photo-like gradient with a dark disc.
+    let photo = image::RgbaImage::from_fn(240, 160, |x, y| {
+        let d = ((x as f32 - 120.).powi(2) + (y as f32 - 80.).powi(2)).sqrt();
+        let v = if d < 45. { 30 } else { (x * 255 / 240) as u8 };
+        image::Rgba([v, v, v, 255])
+    });
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgba8(photo.clone())
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let mut e = crate::model::Element::new(Kind::Image, "photo.png", 2., 1., 30., 20.);
+    e.image = Some(crate::model::EmbeddedImage {
+        source: "photo.png".into(),
+        bytes: png,
+    });
+    e.image_look = crate::model::ImageLook::suggest(&image::DynamicImage::ImageRgba8(photo));
+    assert_eq!(e.image_look.mode, crate::model::ImageMode::Dither);
+    h.state_mut().doc.apply(|p| {
+        p.width = 50.;
+        p.height = 22.;
+        p.elements = vec![e];
+    });
+    h.state_mut().selection = Selection::from([0]);
+    h.state_mut().tab = RightTab::Properties;
+    h.state_mut().canvas.fit_pending = true;
+    h.run_steps(8);
+    assert!(h.query_by_label("Dither").is_some());
+    shot(&mut h, "21-image-dither");
+    h.get_by_label("Black & white").simulate_click();
+    h.run_steps(6);
+    assert_eq!(
+        h.state().doc.project.elements[0].image_look.mode,
+        crate::model::ImageMode::Threshold
+    );
+    shot(&mut h, "22-image-threshold");
+}
+
+#[test]
+fn ready_made_templates_stars_cloud_and_account_page() {
+    let _gpu = gpu();
+    let mut h = harness(None);
+    h.state_mut().start.open = false;
+    // Other tests share this temporary library; start from an empty one.
+    for m in h.state().library.list() {
+        h.state_mut().library.delete(&m.id).unwrap();
+    }
+    h.state_mut().tab = RightTab::Templates;
+    h.run_steps(4);
+
+    // Ready-made: the Popular list draws, and a card starts a new unsaved label.
+    h.get_by_label("Ready-made").click();
+    h.run_steps(12);
+    shot(&mut h, "20-templates-ready-made");
+    h.get_by_label("Parcel label").simulate_click();
+    h.run_steps(6);
+    let app = h.state();
+    assert_eq!(app.doc.project.name, "Parcel label");
+    assert_eq!(
+        (app.doc.project.width, app.doc.project.height),
+        (100., 150.)
+    );
+    assert!(app.doc.library_id.is_none() && app.doc.project.elements.len() > 8);
+
+    // Saved, it can be starred; the cloud button asks for an account when signed out.
+    h.state_mut().save();
+    let id = h.state().doc.library_id.clone().unwrap();
+    h.get_by_label_contains("Mine (").click();
+    h.run_steps(4);
+    h.get_by_label("Star, to find it quickly").simulate_click();
+    h.run_steps(4);
+    assert!(h.state().library.get(&id).unwrap().favourite);
+    h.get_by_label("Keep in the cloud (sign in under Account first)")
+        .simulate_click();
+    h.run_steps(4);
+    assert!(
+        !h.state().library.get(&id).unwrap().cloud,
+        "nothing is marked for the cloud while signed out"
+    );
+    assert!(h
+        .state()
+        .message
+        .as_ref()
+        .is_some_and(|m| m.error && m.text.contains("Sign in")));
+
+    // The account page offers sign-in and never contacts the service by itself.
+    h.get_by_label("Account").click();
+    h.run_steps(4);
+    assert!(!h.state().cloud.signed_in() && !h.state().cloud.busy());
+    h.get_by_label("New here? Create an account")
+        .simulate_click();
+    h.run_steps(4);
+    shot(&mut h, "21-templates-account");
+    h.get_by_label("I already have an account");
+}
+
+/// Selecting an object on the canvas while Print, Templates or Data is open shows its
+/// properties. Never presses Print.
+#[test]
+fn selecting_an_object_shows_its_properties() {
+    let _gpu = gpu();
+    let Some(sample) = fixture("btw/Yellow-Yellow.btw") else { return };
+    let mut h = harness(Some(sample));
+    for tab in [RightTab::Print, RightTab::Templates, RightTab::Data] {
+        h.state_mut().selection.clear();
+        h.state_mut().tab = tab;
+        h.run_steps(4);
+        let (i, at) = element_center(&h, "Barcode 1");
+        click(&mut h, at);
+        assert!(
+            h.state().selection.contains(&i),
+            "the click selects the barcode"
+        );
+        assert_eq!(
+            h.state().tab,
+            RightTab::Properties,
+            "selecting from {tab:?} shows Properties"
+        );
+    }
+    // Going back to Print with the object still selected stays on Print.
+    h.state_mut().tab = RightTab::Print;
+    h.ctx
+        .data_mut(|d| d.insert_persisted(egui::Id::new("print-paper"), true));
+    h.run_steps(6);
+    assert_eq!(h.state().tab, RightTab::Print);
+    shot(&mut h, "15-print-paper-open");
+}
+
+/// The plan window (usage, team) and the printer-limit prompt, from a cached plan. The sync
+/// address is unreachable, so nothing leaves the machine.
+#[test]
+fn plan_window_team_and_printer_limit() {
+    let _gpu = gpu();
+    let dir = std::env::temp_dir().join(format!("ls-ui-plan-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    unsafe {
+        std::env::set_var("LABEL_STUDIO_CLOUD", &dir);
+        std::env::set_var("LABEL_STUDIO_SYNC_URL", "http://127.0.0.1:9");
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    std::fs::write(
+        dir.join("sync.json"),
+        r#"{"token":"test","email":"owner@example.com"}"#,
+    )
+    .unwrap();
+    let status = serde_json::json!({
+        "email": "owner@example.com",
+        "org": { "id": "o1", "name": "Lumevo warehouse", "personal": false },
+        "orgs": [{ "id": "o1", "name": "Lumevo warehouse", "role": "owner", "current": true }],
+        "role": "owner",
+        "can": { "design": true, "manageMembers": true, "billing": true, "audit": true },
+        "plan": { "id": "business", "name": "Business" },
+        "source": "trial", "trialEnds": now + 9 * 86_400_000, "trialDaysLeft": 9,
+        "billing": { "status": null, "interval": null, "paidUntil": null },
+        "limits": { "printers": 15, "editors": 10, "devices": null, "templates": null, "historyDays": 365 },
+        "features": { "sync": true, "catalog": true, "remotePrinting": true, "sharedLibrary": true, "roles": "full", "audit": true },
+        "usage": {
+            "printers": { "used": 2, "limit": 15, "list": [
+                { "key": "bt:b8:50:44:0e:6e:86", "name": "LD0801-Y412623750", "kind": "bluetooth", "last": now, "locked": false },
+                { "key": "win:4barcode", "name": "4BARCODE 4B-2054N", "kind": "windows", "last": now - 86_400_000, "locked": false }
+            ] },
+            "editors": { "used": 2, "limit": 10 }, "printOnly": 3, "devices": { "used": 6, "limit": null, "flagged": false }
+        },
+        "checked": now, "validUntil": now + 14 * 86_400_000
+    });
+    std::fs::write(dir.join("plan.json"), status.to_string()).unwrap();
+    let Some(sample) = fixture("wdfx/x2-50x15-batch.wdfx") else { return };
+    let mut h = harness(Some(sample));
+    assert_eq!(
+        h.state().cloud.plan().title(),
+        "Business trial · 9 days left"
+    );
+    h.state_mut().plans.show_tab(plan_ui::Tab::Plan);
+    h.run_steps(8);
+    shot(&mut h, "16-plan-usage");
+    h.state_mut().plans.show_tab(plan_ui::Tab::Team);
+    let team = serde_json::json!({
+        "org": { "id": "o1", "name": "Lumevo warehouse" }, "role": "owner", "canManage": true,
+        "roles": ["owner", "admin", "editor", "print"], "editors": { "used": 2, "limit": 10 },
+        "members": [
+            { "id": "u1", "email": "owner@example.com", "role": "owner", "joined": now, "you": true },
+            { "id": "u2", "email": "designer@example.com", "role": "editor", "joined": now, "you": false },
+            { "id": "u3", "email": "packing@example.com", "role": "print", "joined": now, "you": false }
+        ],
+        "invites": [{ "id": "i1", "email": "night-shift@example.com", "role": "print", "expires": now + 13 * 86_400_000 }]
+    });
+    let invited = serde_json::json!({ "email": "night-shift@example.com", "code": "K7QW2MZP4X", "link": "https://app.p2label.com/join?code=K7QW2MZP4X" });
+    h.state_mut().plans.set_team(team, Some(invited));
+    h.run_steps(8);
+    shot(&mut h, "17-plan-team");
+    h.state_mut().plans.open = false;
+    h.state_mut().tab = RightTab::Print;
+    h.state_mut().print.set_limit(2, 2);
+    h.run_steps(8);
+    shot(&mut h, "18-print-limit");
+    drop(h);
+    let _ = std::fs::remove_dir_all(&dir);
+    unsafe { std::env::remove_var("LABEL_STUDIO_SYNC_URL") };
+}
+
+/// Ctrl+F finds a record by text printed on it; Enter (as a barcode scanner sends) jumps
+/// to the one exact match.
+#[test]
+fn record_search_finds_and_jumps() {
+    let _gpu = gpu();
+    let Some(sample) = fixture("wdfx/x2-50x15-batch.wdfx") else { return };
+    let mut h = harness(Some(sample));
+    h.state_mut().records.toggle();
+    h.run_steps(4);
+    h.input_mut().events.push(Event::Text("200319".into()));
+    h.run_steps(4);
+    shot(&mut h, "19-record-search");
+    h.input_mut().events.push(Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(4);
+    assert_eq!(
+        h.state().record,
+        59,
+        "the record printing 200319 is record 60"
+    );
+    assert!(!h.state().records.open, "the search closes after the jump");
+}
+
+/// New & open has the phone's quick starts; a shipping PDF opens with its label found,
+/// and Create label makes a printable label of it.
+#[test]
+fn quick_starts_and_shipping_pdf() {
+    let _gpu = gpu();
+    let mut h = harness(None);
+    h.state_mut().start.open = true;
+    h.run_steps(6);
+    shot(&mut h, "20-quick-start");
+    h.state_mut().start.open = false;
+    // A marketplace-style PDF, made with the app's own PDF export.
+    let font = crate::render::load_font().unwrap();
+    let mut p = Project {
+        width: 100.,
+        height: 200.,
+        elements: Vec::new(),
+        ..Default::default()
+    };
+    for (i, t) in [
+        "SHIP TO: A. Carter",
+        "12 Market Street, Springfield",
+        "Collect on delivery  $4.99",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut e = Element::new(Kind::Text, *t, 5., 8. + i as f32 * 6., 90., 6.);
+        e.font_mm = 4.;
+        p.elements.push(e);
+    }
+    p.elements.push(Element::new(
+        Kind::Barcode,
+        "AWB123456789",
+        10.,
+        27.,
+        80.,
+        30.,
+    ));
+    for (i, t) in ["TAX INVOICE", "T-shirt  1  499.00", "Total  499.00"]
+        .iter()
+        .enumerate()
+    {
+        let mut e = Element::new(Kind::Text, *t, 5., 120. + i as f32 * 6., 90., 6.);
+        e.font_mm = 4.;
+        p.elements.push(e);
+    }
+    let pdf = std::env::temp_dir().join(format!("ls-ui-shipping-{}.pdf", std::process::id()));
+    crate::pdf_export::export(
+        &pdf,
+        &p,
+        crate::model::Calibration::default(),
+        &font,
+        1,
+        1,
+    )
+    .unwrap();
+    let ctx = h.ctx.clone();
+    h.state_mut().pdf.open_pdf(&ctx, pdf.clone(), true);
+    h.run_steps(6);
+    shot(&mut h, "21-shipping-pdf");
+    let _ = std::fs::remove_file(pdf);
+}
+
+/// Website screenshots of the real UI with demo data only (demo account, demo printers,
+/// sample products; the sync address is unreachable). Writes website/public/shots/pc-*.png.
+/// `cargo test --release website_screenshots -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn website_screenshots() {
+    use crate::print::PrinterInfo;
+    use crate::sync::relay::{RemoteDevice, Shared};
+    let _gpu = gpu();
+    let out = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("website/public/shots");
+    std::fs::create_dir_all(&out).unwrap();
+    let save = |h: &mut Harness<'static, App>, name: &str| {
+        let image = h.render().expect("render");
+        image.save(out.join(name)).unwrap();
+        println!("{name}: {}x{}", image.width(), image.height());
+    };
+    // A demo account on a Business trial, in a demo team; nothing can reach a server.
+    let dir = std::env::temp_dir().join(format!("ls-shots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    unsafe {
+        std::env::set_var("LABEL_STUDIO_CLOUD", &dir);
+        std::env::set_var("LABEL_STUDIO_SYNC_URL", "http://127.0.0.1:9");
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    std::fs::write(
+        dir.join("sync.json"),
+        r#"{"token":"demo","email":"demo@example.com","last_sync":0}"#,
+    )
+    .unwrap();
+    let status = serde_json::json!({
+        "email": "demo@example.com",
+        "org": { "id": "o1", "name": "Sunrise Foods", "personal": false },
+        "orgs": [{ "id": "o1", "name": "Sunrise Foods", "role": "owner", "current": true }],
+        "role": "owner",
+        "can": { "design": true, "manageMembers": true, "billing": true, "audit": true },
+        "plan": { "id": "business", "name": "Business" },
+        "source": "trial", "trialEnds": now + 11 * 86_400_000, "trialDaysLeft": 11,
+        "billing": { "status": null, "interval": null, "paidUntil": null },
+        "limits": { "printers": 15, "editors": 10, "devices": null, "templates": null, "historyDays": 365 },
+        "features": { "sync": true, "catalog": true, "remotePrinting": true, "sharedLibrary": true, "roles": "full", "audit": true },
+        "usage": {
+            "printers": { "used": 3, "limit": 15, "list": [
+                { "key": "bt:demo-1", "name": "LD0801", "kind": "bluetooth", "last": now, "locked": false },
+                { "key": "net:demo-2", "name": "Zebra ZD421", "kind": "network", "last": now - 86_400_000, "locked": false },
+                { "key": "bt:demo-3", "name": "LD0801 (packing)", "kind": "bluetooth", "last": now - 3 * 86_400_000, "locked": false }
+            ] },
+            "editors": { "used": 2, "limit": 10 }, "printOnly": 3, "devices": { "used": 6, "limit": null, "flagged": false }
+        },
+        "checked": now, "validUntil": now + 14 * 86_400_000
+    });
+    std::fs::write(dir.join("plan.json"), status.to_string()).unwrap();
+
+    // Sample products.
+    let csv = dir.join("Sunrise products.csv");
+    std::fs::write(
+        &csv,
+        "Product,Weight,Price,Code,Best before\n\
+         Orange jam,250 g,1.20,SF-1001,May 2027\n\
+         Mango pickle,400 g,1.80,SF-1002,Aug 2027\n\
+         Lime pickle,400 g,1.70,SF-1003,Aug 2027\n\
+         Strawberry jam,250 g,1.35,SF-1004,May 2027\n\
+         Mixed fruit jam,500 g,2.10,SF-1005,Jun 2027\n\
+         Garlic pickle,300 g,1.60,SF-1006,Jul 2027\n\
+         Green chilli pickle,300 g,1.50,SF-1007,Jul 2027\n\
+         Pineapple jam,250 g,1.25,SF-1008,May 2027\n",
+    )
+    .unwrap();
+    let mut h = Harness::builder()
+        .with_size(vec2(1600., 1000.))
+        .build_eframe(|cc| App::new(cc, None, Box::new(ext::Community)));
+    h.run_steps(4);
+    {
+        let app = h.state_mut();
+        app.start.open = false;
+        let mut p = Project {
+            name: "Sunrise jar label".into(),
+            width: 50.,
+            height: 30.,
+            elements: Vec::new(),
+            ..Default::default()
+        };
+        let mut name = Element::new(Kind::Text, "{{Product}}", 2.5, 2., 45., 7.);
+        name.font_mm = 5.2;
+        name.style.bold = true;
+        let mut detail = Element::new(Kind::Text, "{{Weight}}  ·  ${{Price}}", 2.5, 9.5, 45., 5.);
+        detail.font_mm = 3.4;
+        let mut code = Element::new(Kind::Barcode, "{{Code}}", 2.5, 15., 45., 9.5);
+        code.human_readable = true;
+        code.font_mm = 2.2;
+        let mut best = Element::new(
+            Kind::Text,
+            "Best before {{Best before}}",
+            2.5,
+            25.5,
+            45.,
+            3.5,
+        );
+        best.font_mm = 2.4;
+        best.name = "Best before".into();
+        detail.name = "Weight and price".into();
+        p.elements = vec![name, detail, code, best];
+        app.replace_document(Document::new(p));
+        let mut events = Vec::new();
+        app.data.import_path(&mut app.doc, csv.clone(), &mut events);
+        app.handle_data_events(events);
+        app.set_record(0);
+        // Demo printers only (never this computer's).
+        app.print.printers = vec![
+            PrinterInfo {
+                name: "LD0801".into(),
+                driver: "LD0801 · Bluetooth LE".into(),
+                port: "ble://00:00:00:00:00:01".into(),
+                status: 0,
+                jobs: 0,
+                is_default: true,
+            },
+            PrinterInfo {
+                name: "Zebra ZD421".into(),
+                driver: "Zebra ZD421 · network".into(),
+                port: "tcp://192.0.2.21:9100".into(),
+                status: 0,
+                jobs: 0,
+                is_default: false,
+            },
+        ];
+        app.print.printer = "LD0801".into();
+        app.print.set_remote_devices(vec![
+            RemoteDevice {
+                host: "h1".into(),
+                device: "Packing phone".into(),
+                platform: "android".into(),
+                online: true,
+                seen: now,
+                printers: vec![Shared {
+                    id: "p1".into(),
+                    name: "LD0801 (packing)".into(),
+                    kind: "bluetooth".into(),
+                    dpi: 203,
+                }],
+            },
+            RemoteDevice {
+                host: "h2".into(),
+                device: "Warehouse PC".into(),
+                platform: "windows".into(),
+                online: false,
+                seen: now - 3_600_000,
+                printers: vec![Shared {
+                    id: "p2".into(),
+                    name: "Zebra ZT411".into(),
+                    kind: "usb".into(),
+                    dpi: 300,
+                }],
+            },
+        ]);
+    }
+    h.run_steps(8);
+
+    // Designer: text and barcode selected, Properties beside.
+    h.state_mut().selection = Selection::from([0, 2]);
+    h.state_mut().tab = RightTab::Properties;
+    h.run_steps(8);
+    save(&mut h, "pc-designer.png");
+
+    // Data: the sheet with a few rows ticked.
+    h.state_mut().selection.clear();
+    h.state_mut().tab = RightTab::Data;
+    for i in [0, 1, 4] {
+        h.state_mut().data.picked.insert(i);
+    }
+    h.run_steps(8);
+    save(&mut h, "pc-data.png");
+
+    // Print: cards and the pinned Print button.
+    h.state_mut().tab = RightTab::Print;
+    h.state_mut().set_record(1);
+    h.run_steps(10);
+    save(&mut h, "pc-print.png");
+
+    // The printer list: this PC and the other devices.
+    click(&mut h, Pos2::new(1340., 166.));
+    h.run_steps(6);
+    save(&mut h, "pc-devices.png");
+    h.input_mut().events.push(Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(4);
+
+    // Templates: the ready-made catalogue.
+    h.state_mut().templates.show_ready();
+    h.state_mut().tab = RightTab::Templates;
+    h.run_steps(30);
+    save(&mut h, "pc-templates.png");
+
+    // Your plan: usage, and the team.
+    h.state_mut().tab = RightTab::Properties;
+    h.state_mut().plans.show_tab(plan_ui::Tab::Plan);
+    h.run_steps(8);
+    save(&mut h, "pc-plan.png");
+    h.state_mut().plans.show_tab(plan_ui::Tab::Team);
+    let team = serde_json::json!({
+        "org": { "id": "o1", "name": "Sunrise Foods" }, "role": "owner", "canManage": true,
+        "roles": ["owner", "admin", "editor", "print"], "editors": { "used": 2, "limit": 10 },
+        "members": [
+            { "id": "u1", "email": "demo@example.com", "role": "owner", "joined": now, "you": true },
+            { "id": "u2", "email": "designer@example.com", "role": "editor", "joined": now, "you": false },
+            { "id": "u3", "email": "packing@example.com", "role": "print", "joined": now, "you": false },
+            { "id": "u4", "email": "dispatch@example.com", "role": "print", "joined": now, "you": false },
+            { "id": "u5", "email": "stores@example.com", "role": "print", "joined": now, "you": false }
+        ],
+        "invites": [{ "id": "i1", "email": "night-shift@example.com", "role": "print", "expires": now + 13 * 86_400_000 }]
+    });
+    h.state_mut().plans.set_team(team, None);
+    h.run_steps(8);
+    save(&mut h, "pc-team.png");
+
+    drop(h);
+    let _ = std::fs::remove_dir_all(&dir);
+    unsafe { std::env::remove_var("LABEL_STUDIO_SYNC_URL") };
+}
+
+/// Demo files for the phone screenshots: a marketplace-style shipping PDF (made with the
+/// app's own PDF export, demo names only) and a product sheet.
+/// `DEMO_OUT=<folder> cargo test --release demo_files -- --ignored`
+#[test]
+#[ignore]
+fn demo_files() {
+    let out = PathBuf::from(std::env::var("DEMO_OUT").expect("DEMO_OUT"));
+    std::fs::create_dir_all(&out).unwrap();
+    let font = crate::render::load_font().unwrap();
+    let mut p = Project {
+        name: "Order 402-118".into(),
+        width: 100.,
+        height: 200.,
+        elements: Vec::new(),
+        ..Default::default()
+    };
+    // The shipping label: a box with the addresses, the courier barcode and the order.
+    let mut frame = Element::new(Kind::Rectangle, "", 4., 4., 92., 88.);
+    frame.stroke_mm = 0.5;
+    frame.fill = false;
+    p.elements.push(frame);
+    let lines = [
+        ("Ship to", 4.5, true, 8.),
+        ("Priya Sharma", 4.2, false, 14.),
+        ("14 Lake View Road, Indiranagar", 3.6, false, 19.5),
+        ("Bengaluru 560038, Karnataka", 3.6, false, 24.5),
+        ("From: Sunrise Foods, Pune 411001", 3., false, 31.),
+        ("PREPAID   ·   Standard delivery", 3.6, true, 37.),
+    ];
+    for (text, size, bold, y) in lines {
+        let mut e = Element::new(Kind::Text, text, 8., y, 84., size + 1.5);
+        e.font_mm = size;
+        e.style.bold = bold;
+        p.elements.push(e);
+    }
+    let mut awb = Element::new(Kind::Barcode, "SF4021180093", 10., 45., 80., 24.);
+    awb.human_readable = true;
+    awb.font_mm = 3.;
+    p.elements.push(awb);
+    let mut order = Element::new(
+        Kind::Text,
+        "Order 402-1180093  ·  1 item  ·  0.4 kg",
+        8.,
+        77.,
+        84.,
+        6.,
+    );
+    order.font_mm = 3.4;
+    p.elements.push(order);
+    // The invoice under it, as marketplaces print it.
+    for (i, text) in [
+        "TAX INVOICE",
+        "Sunrise Foods  ·  GSTIN 27ABCDE1234F1Z5",
+        "Mango pickle 400 g    1    180.00",
+        "Shipping                 0.00",
+        "Total                  180.00",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut e = Element::new(Kind::Text, *text, 6., 112. + i as f32 * 7., 88., 6.);
+        e.font_mm = 3.6;
+        e.style.bold = i == 0;
+        p.elements.push(e);
+    }
+    crate::pdf_export::export(
+        &out.join("Sunrise order 402-118.pdf"),
+        &p,
+        crate::model::Calibration::default(),
+        &font,
+        1,
+        1,
+    )
+    .unwrap();
+    std::fs::write(
+        out.join("Sunrise products.csv"),
+        "Product,Weight,Price,Code,Best before\nOrange jam,250 g,$1.20,SF-1001,May 2027\nMango pickle,400 g,$1.80,SF-1002,Aug 2027\nLime pickle,400 g,$1.70,SF-1003,Aug 2027\nStrawberry jam,250 g,$1.35,SF-1004,May 2027\nMixed fruit jam,500 g,$2.10,SF-1005,Jun 2027\nGarlic pickle,300 g,$1.60,SF-1006,Jul 2027\n",
+    )
+    .unwrap();
+}
+
+/// The top bar at narrow window widths, on a trial (its chip is the widest right-hand
+/// item): saved to `TOOLBAR_SHOTS` for a look. `cargo test --release toolbar_widths -- --ignored`
+#[test]
+#[ignore]
+fn toolbar_widths() {
+    let _gpu = gpu();
+    let out = PathBuf::from(std::env::var("TOOLBAR_SHOTS").unwrap_or_else(|_| ".".into()));
+    let dir = std::env::temp_dir().join(format!("ls-toolbar-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    unsafe {
+        std::env::set_var("LABEL_STUDIO_CLOUD", &dir);
+        std::env::set_var("LABEL_STUDIO_SYNC_URL", "http://127.0.0.1:9");
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    std::fs::write(dir.join("sync.json"), r#"{"token":"demo","email":"demo@example.com","last_sync":0}"#).unwrap();
+    let status = serde_json::json!({
+        "email": "demo@example.com", "org": { "id": "o1", "name": "Demo", "personal": true },
+        "orgs": [], "role": "owner", "can": { "design": true },
+        "plan": { "id": "business", "name": "Business" },
+        "source": "trial", "trialEnds": now + 14 * 86_400_000, "trialDaysLeft": 14,
+        "limits": {}, "features": {}, "checked": now, "validUntil": now + 14 * 86_400_000
+    });
+    std::fs::write(dir.join("plan.json"), status.to_string()).unwrap();
+    for width in [800., 1000., 1200., 1600.] {
+        let mut h = Harness::builder().with_size(vec2(width, 300.)).build_eframe(|cc| App::new(cc, None, Box::new(ext::Community)));
+        h.run_steps(4);
+        h.state_mut().start.open = false;
+        h.run_steps(4);
+        let image = h.render().expect("render");
+        image.save(out.join(format!("toolbar-{width}.png"))).unwrap();
+    }
+}

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_background">#FFFFFFFF</color>
+    <color name="widget_button">#FFEEF2F8</color>
+    <color name="widget_text">#FF1B2430</color>
+    <color name="widget_muted">#FF5B6573</color>
+    <color name="widget_accent">#FF1F6FEB</color>
+</resources>

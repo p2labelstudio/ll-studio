@@ -1,0 +1,33 @@
+# Build output
+/target/
+/dist/
+/brag-output
+# Local-only material: legacy binaries for benchmarking, third-party
+# reverse-engineering inputs that must not be redistributed.
+/legacy/
+/re/
+/work/
+
+# Benchmark/test scratch output
+/bench/out/
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store
+# Third-party binaries fetched by tools/fetch-pdfium.sh (PDFium for PDF pages).
+/vendor/
+
+# The private side is its own repository, checked out here (see README).
+/private/
+
+# Local tool output and secrets
+/.code-review-graph/
+/graphify-out/
+.env
+.env.*
+# The website's public build settings (no secrets).
+!website/.env.production
+!.env.example

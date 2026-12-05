@@ -1,0 +1,1613 @@
+use crate::model::*;
+use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
+use chrono::Local;
+use image::{Rgba, RgbaImage};
+use imageproc::{
+    drawing::draw_hollow_rect_mut,
+    geometric_transformations::{rotate_about_center, Interpolation},
+    rect::Rect,
+};
+use qrcode::{Color, EcLevel, QrCode, Version};
+use rxing::{BarcodeFormat as RFormat, MultiFormatWriter, Writer};
+
+const BLACK: Rgba<u8> = Rgba([0, 0, 0, 255]);
+
+pub fn load_font() -> Result<FontArc, String> {
+    crate::fonts::default_face()
+        .or_else(|| crate::fonts::resolve("Segoe UI", false, false))
+        .ok_or_else(|| "No usable font found (Segoe UI, Arial, DejaVu Sans, Liberation Sans or Noto Sans) to render label text".into())
+}
+
+/// Font for a text element, falling back to the application default.
+pub fn element_font(style: &TextStyle, fallback: &FontArc) -> FontArc {
+    if style.family.is_empty() && !style.bold && !style.italic {
+        return fallback.clone();
+    }
+    crate::fonts::resolve(&style.family, style.bold, style.italic)
+        .unwrap_or_else(|| fallback.clone())
+}
+
+/// Pixel scale for an em size, so `font_mm` matches the point size in other software.
+fn px_scale(font: &FontArc, em_px: f32) -> PxScale {
+    let upem = font.units_per_em().unwrap_or(1000.);
+    PxScale::from(em_px * font.height_unscaled() / upem)
+}
+fn styled_scale(font: &FontArc, em_px: f32, style: &TextStyle) -> PxScale {
+    let mut scale = px_scale(font, em_px);
+    scale.x *= style.width_scale.clamp(0.2, 5.);
+    scale
+}
+
+fn line_width(font: &FontArc, scale: PxScale, text: &str) -> f32 {
+    let scaled = font.as_scaled(scale);
+    let mut width = 0.;
+    let mut previous = None;
+    // Tabs and other control characters print as spaces rather than missing-glyph boxes.
+    for c in text.chars().map(|c| if c.is_control() { ' ' } else { c }) {
+        let id = scaled.glyph_id(c);
+        if let Some(p) = previous {
+            width += scaled.kern(p, id);
+        }
+        width += scaled.h_advance(id);
+        previous = Some(id);
+    }
+    width
+}
+
+fn wrap_lines(font: &FontArc, scale: PxScale, text: &str, max_width: Option<f32>) -> Vec<String> {
+    let mut lines = Vec::new();
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    // A trailing line break does not add an empty line (as in BarTender and Word).
+    let text = text.trim_end_matches(['\n', ' ']);
+    for paragraph in text.split('\n') {
+        let Some(max) = max_width else {
+            lines.push(paragraph.to_string());
+            continue;
+        };
+        let mut line = String::new();
+        for word in paragraph.split(' ') {
+            let candidate = if line.is_empty() {
+                word.to_string()
+            } else {
+                format!("{line} {word}")
+            };
+            if !line.is_empty() && line_width(font, scale, &candidate) > max {
+                lines.push(std::mem::take(&mut line));
+                line = word.to_string();
+            } else {
+                line = candidate;
+            }
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+/// Size in millimetres that a text element needs at its font size.
+pub fn measure_text(
+    text: &str,
+    style: &TextStyle,
+    font_mm: f32,
+    wrap_width_mm: Option<f32>,
+    fallback: &FontArc,
+) -> (f32, f32) {
+    let font = element_font(style, fallback);
+    // Measure at 1 px per 0.01 mm for precision, then convert back.
+    let ppm = 100.;
+    let scale = styled_scale(&font, font_mm * ppm, style);
+    let lines = wrap_lines(&font, scale, text, wrap_width_mm.map(|w| w * ppm));
+    let scaled = font.as_scaled(scale);
+    let line_height = scaled.height() + scaled.line_gap();
+    let width = lines
+        .iter()
+        .map(|l| line_width(&font, scale, l))
+        .fold(0., f32::max);
+    let height = line_height * (lines.len().max(1) as f32 - 1.) + scaled.height();
+    (wrap_width_mm.unwrap_or(width / ppm), height / ppm)
+}
+
+/// Blends a glyph run into `layer`, coverage as alpha.
+fn draw_line(
+    layer: &mut RgbaImage,
+    font: &FontArc,
+    scale: PxScale,
+    text: &str,
+    x: f32,
+    baseline: f32,
+    squeeze: f32,
+    embolden: f32,
+) {
+    // Condensing is done by the rasteriser (a narrower horizontal scale), never by moving
+    // pixels afterwards, which dropped or doubled columns and notched the stems.
+    let scale = PxScale {
+        x: scale.x * squeeze,
+        y: scale.y,
+    };
+    let scaled = font.as_scaled(scale);
+    let mut caret = x;
+    let mut previous = None;
+    let (w, h) = (layer.width() as i32, layer.height() as i32);
+    // Faux bold: the same glyph again at sub-pixel offsets, keeping the strongest coverage.
+    let passes: &[f32] = if embolden > 0. { &[0., 0.5, 1.] } else { &[0.] };
+    // Tabs and other control characters print as spaces rather than missing-glyph boxes.
+    for c in text.chars().map(|c| if c.is_control() { ' ' } else { c }) {
+        let id = scaled.glyph_id(c);
+        if let Some(p) = previous {
+            caret += scaled.kern(p, id);
+        }
+        for step in passes {
+            let at = ab_glyph::point(caret + step * embolden * squeeze, baseline);
+            let Some(outlined) = font.outline_glyph(id.with_scale_and_position(scale, at)) else {
+                break;
+            };
+            let bounds = outlined.px_bounds();
+            outlined.draw(|gx, gy, coverage| {
+                let px = bounds.min.x as i32 + gx as i32;
+                let py = bounds.min.y as i32 + gy as i32;
+                if px < 0 || py < 0 || px >= w || py >= h {
+                    return;
+                }
+                let alpha = (coverage.clamp(0., 1.) * 255.) as u8;
+                let pixel = layer.get_pixel_mut(px as u32, py as u32);
+                if alpha > pixel[3] {
+                    *pixel = Rgba([0, 0, 0, alpha]);
+                }
+            });
+        }
+        caret += scaled.h_advance(id);
+        previous = Some(id);
+    }
+}
+
+struct TextBox<'a> {
+    text: &'a str,
+    style: &'a TextStyle,
+    em_px: f32,
+    width: u32,
+    height: u32,
+    valign_center: bool,
+}
+
+fn draw_text_box(layer: &mut RgbaImage, b: TextBox, fallback: &FontArc, top: f32) {
+    let font = element_font(b.style, fallback);
+    let scale = styled_scale(&font, b.em_px, b.style);
+    let scaled = font.as_scaled(scale);
+    let lines = wrap_lines(&font, scale, b.text, b.style.wrap.then_some(b.width as f32));
+    let line_height = scaled.height() + scaled.line_gap();
+    let block = line_height * (lines.len().max(1) as f32 - 1.) + scaled.height();
+    let top = if b.valign_center {
+        ((b.height as f32 - block) / 2.).max(0.)
+    } else {
+        top
+    };
+    // Faces without a real bold get a horizontal smear proportional to size.
+    let embolden = if b.style.bold && !crate::fonts::has_true_bold(&b.style.family) {
+        (b.em_px * 0.04).max(0.5)
+    } else {
+        0.
+    };
+    for (i, line) in lines.iter().enumerate() {
+        let natural = line_width(&font, scale, line) + embolden;
+        let squeeze = if b.style.fit && natural > b.width as f32 && natural > 0. {
+            b.width as f32 / natural
+        } else {
+            1.
+        };
+        let used = natural * squeeze;
+        let x = match b.style.align {
+            Align::Left => 0.,
+            Align::Center => (b.width as f32 - used) / 2.,
+            Align::Right => b.width as f32 - used,
+        };
+        let baseline = top + i as f32 * line_height + scaled.ascent();
+        draw_line(layer, &font, scale, line, x, baseline, squeeze, embolden);
+    }
+}
+
+/// Signed coverage of a closed polygon outline/fill, rasterised by distance so strokes
+/// of any width stay smooth.
+fn draw_polygon(layer: &mut RgbaImage, points: &[(f32, f32)], stroke: f32, fill: bool) {
+    let (w, h) = (layer.width(), layer.height());
+    let n = points.len();
+    if n < 2 {
+        return;
+    }
+    let half = stroke / 2.;
+    let (mut minx, mut miny, mut maxx, mut maxy) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for &(x, y) in points {
+        minx = minx.min(x);
+        miny = miny.min(y);
+        maxx = maxx.max(x);
+        maxy = maxy.max(y);
+    }
+    let x0 = (minx - half - 1.).floor().max(0.) as u32;
+    let y0 = (miny - half - 1.).floor().max(0.) as u32;
+    let x1 = ((maxx + half + 1.).ceil() as u32).min(w);
+    let y1 = ((maxy + half + 1.).ceil() as u32).min(h);
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let (cx, cy) = (px as f32 + 0.5, py as f32 + 0.5);
+            let mut distance = f32::MAX;
+            let mut inside = false;
+            for i in 0..n {
+                let (ax, ay) = points[i];
+                let (bx, by) = points[(i + 1) % n];
+                let (dx, dy) = (bx - ax, by - ay);
+                let len = dx * dx + dy * dy;
+                let t = if len > 0. {
+                    (((cx - ax) * dx + (cy - ay) * dy) / len).clamp(0., 1.)
+                } else {
+                    0.
+                };
+                let (qx, qy) = (ax + t * dx - cx, ay + t * dy - cy);
+                distance = distance.min((qx * qx + qy * qy).sqrt());
+                if (ay > cy) != (by > cy) && cx < ax + (cy - ay) / (by - ay) * dx {
+                    inside = !inside;
+                }
+            }
+            let stroke_cover = (half + 0.5 - distance).clamp(0., 1.);
+            let fill_cover = if fill && inside { 1. } else { 0. };
+            let cover = stroke_cover.max(fill_cover);
+            if cover > 0. {
+                let alpha = (cover * 255.) as u8;
+                let pixel = layer.get_pixel_mut(px, py);
+                if alpha > pixel[3] {
+                    *pixel = Rgba([0, 0, 0, alpha]);
+                }
+            }
+        }
+    }
+}
+
+/// Draws a border style into the whole layer.
+fn draw_border(layer: &mut RgbaImage, style: crate::borders::BorderStyle, stroke: f32) {
+    use crate::borders::Mark;
+    let (w, h) = (layer.width() as f32, layer.height() as f32);
+    for mark in crate::borders::marks(style, w, h, stroke) {
+        match mark {
+            Mark::Path {
+                points,
+                closed: true,
+                width,
+            } => draw_polygon(layer, &points, width, false),
+            Mark::Path {
+                points,
+                closed: false,
+                width,
+            } => {
+                for pair in points.windows(2) {
+                    draw_polygon(layer, pair, width, false);
+                }
+                if points.len() == 1 {
+                    draw_polygon(layer, &[points[0], points[0]], width, false);
+                }
+            }
+            Mark::Fill(points) => draw_polygon(layer, &points, 0.8, true),
+            Mark::Stripes {
+                band,
+                period,
+                all_sides,
+            } => {
+                for (x, y, p) in layer.enumerate_pixels_mut() {
+                    let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let edge = if all_sides {
+                        fx.min(fy).min(w - fx).min(h - fy)
+                    } else {
+                        fy.min(h - fy)
+                    };
+                    if edge < band && (fx + fy).rem_euclid(period) < period / 2. {
+                        *p = BLACK;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn shape_points(shape: ShapeKind, w: f32, h: f32, inset: f32) -> Vec<(f32, f32)> {
+    let (l, t, r, b) = (inset, inset, w - inset, h - inset);
+    let (cw, ch) = (r - l, b - t);
+    let ellipse = |cx: f32, cy: f32, rx: f32, ry: f32, from: f32, to: f32, steps: usize| {
+        (0..=steps).map(move |i| {
+            let a = from + (to - from) * i as f32 / steps as f32;
+            (cx + rx * a.cos(), cy + ry * a.sin())
+        })
+    };
+    use std::f32::consts::PI;
+    match shape {
+        ShapeKind::Rectangle | ShapeKind::Border(_) => vec![(l, t), (r, t), (r, b), (l, b)],
+        ShapeKind::RoundedRectangle => {
+            let radius = cw.min(ch) * 0.2;
+            let mut p = Vec::new();
+            p.extend(ellipse(
+                r - radius,
+                t + radius,
+                radius,
+                radius,
+                -PI / 2.,
+                0.,
+                8,
+            ));
+            p.extend(ellipse(
+                r - radius,
+                b - radius,
+                radius,
+                radius,
+                0.,
+                PI / 2.,
+                8,
+            ));
+            p.extend(ellipse(
+                l + radius,
+                b - radius,
+                radius,
+                radius,
+                PI / 2.,
+                PI,
+                8,
+            ));
+            p.extend(ellipse(
+                l + radius,
+                t + radius,
+                radius,
+                radius,
+                PI,
+                PI * 1.5,
+                8,
+            ));
+            p
+        }
+        ShapeKind::Ellipse => ellipse(w / 2., h / 2., cw / 2., ch / 2., 0., 2. * PI, 72)
+            .take(72)
+            .collect(),
+        ShapeKind::Triangle => vec![(l + cw / 2., t), (r, b), (l, b)],
+        ShapeKind::Chevron => vec![
+            (l, t),
+            (l + cw * 0.5, t),
+            (r, t + ch / 2.),
+            (l + cw * 0.5, b),
+            (l, b),
+            (l + cw * 0.5, t + ch / 2.),
+        ],
+        ShapeKind::Arrow => vec![
+            (l, t + ch * 0.3),
+            (l + cw * 0.6, t + ch * 0.3),
+            (l + cw * 0.6, t),
+            (r, t + ch / 2.),
+            (l + cw * 0.6, b),
+            (l + cw * 0.6, t + ch * 0.7),
+            (l, t + ch * 0.7),
+        ],
+    }
+}
+
+/// Encodes a linear or 2D barcode as a module matrix (one cell per module).
+pub fn barcode_matrix(
+    format: &BarcodeFormat,
+    content: &str,
+) -> Result<rxing::common::BitMatrix, String> {
+    let rformat = match format {
+        BarcodeFormat::Code128 => RFormat::CODE_128,
+        BarcodeFormat::Code39 => RFormat::CODE_39,
+        BarcodeFormat::Itf25 | BarcodeFormat::Itf14 => RFormat::ITF,
+        BarcodeFormat::Ean13 => RFormat::EAN_13,
+        BarcodeFormat::Ean8 => RFormat::EAN_8,
+        BarcodeFormat::UpcA => RFormat::UPC_A,
+        BarcodeFormat::UpcE => RFormat::UPC_E,
+        BarcodeFormat::Codabar => RFormat::CODABAR,
+        BarcodeFormat::Code93 => RFormat::CODE_93,
+        BarcodeFormat::DataMatrix => RFormat::DATA_MATRIX,
+        BarcodeFormat::Pdf417 => RFormat::PDF_417,
+        BarcodeFormat::Aztec => RFormat::AZTEC,
+    };
+    if *format == BarcodeFormat::Itf14
+        && (content.len() != 14 || !content.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err("ITF-14 requires exactly 14 digits, including check digit".into());
+    }
+    if content.is_empty() {
+        return Err(format!("{} needs a value", format.label()));
+    }
+    let matrix = MultiFormatWriter
+        .encode(content, &rformat, 0, 0)
+        .map_err(|v| format!("{}: {v}", format.label()))?;
+    Ok(trim_quiet_zone(matrix, format.is_2d()))
+}
+
+/// rxing pads 1D symbols with a quiet zone; strip empty margin columns so callers
+/// decide the margin and the module count is exact.
+fn trim_quiet_zone(matrix: rxing::common::BitMatrix, two_d: bool) -> rxing::common::BitMatrix {
+    if two_d {
+        return matrix;
+    }
+    let (w, h) = (matrix.width(), matrix.height());
+    let used = |x: u32| (0..h).any(|y| matrix.get(x, y));
+    let first = (0..w).find(|&x| used(x));
+    let last = (0..w).rev().find(|&x| used(x));
+    let (Some(first), Some(last)) = (first, last) else {
+        return matrix;
+    };
+    let mut out = rxing::common::BitMatrix::new(last - first + 1, 1).expect("valid size");
+    for x in first..=last {
+        if matrix.get(x, h / 2) {
+            out.set(x - first, 0);
+        }
+    }
+    out
+}
+
+/// Width in modules of a linear barcode, used to size imported objects.
+pub fn barcode_modules(format: &BarcodeFormat, content: &str) -> Option<u32> {
+    barcode_matrix(format, content).ok().map(|m| m.width())
+}
+
+pub fn qr_code(e: &Element, content: &str) -> Result<QrCode, String> {
+    let ec = match e.qr_ecc {
+        QrEcc::L => EcLevel::L,
+        QrEcc::M => EcLevel::M,
+        QrEcc::Q => EcLevel::Q,
+        QrEcc::H => EcLevel::H,
+    };
+    if e.qr_version == 0 {
+        QrCode::with_error_correction_level(content.as_bytes(), ec)
+    } else {
+        QrCode::with_version(content.as_bytes(), Version::Normal(e.qr_version as i16), ec)
+    }
+    .map_err(|v| format!("QR: {v}"))
+}
+
+fn load_image(e: &Element, content: &str) -> Result<image::DynamicImage, String> {
+    if let Some(bytes) = e.embedded_image(content) {
+        return image::load_from_memory(bytes).map_err(|v| format!("Embedded image: {v}"));
+    }
+    image::open(content).map_err(|v| format!("Cannot open image {content}: {v}"))
+}
+
+#[cfg(test)]
+pub fn render(
+    p: &Project,
+    c: Calibration,
+    dpi: f32,
+    font: &FontArc,
+    calibration: bool,
+) -> Result<RgbaImage, String> {
+    render_row(p, c, dpi, font, calibration, 0)
+}
+pub fn render_row(
+    p: &Project,
+    c: Calibration,
+    dpi: f32,
+    font: &FontArc,
+    calibration: bool,
+    row: usize,
+) -> Result<RgbaImage, String> {
+    render_row_mode(p, c, dpi, font, calibration, row, false)
+}
+pub fn render_preview_row(
+    p: &Project,
+    c: Calibration,
+    dpi: f32,
+    font: &FontArc,
+    calibration: bool,
+    row: usize,
+) -> Result<RgbaImage, String> {
+    render_row_mode(p, c, dpi, font, calibration, row, true)
+}
+
+/// Alignment sheet: millimetre rulers along the top and left edges with numbers every
+/// 10 mm, so one print shows exactly which part of the label width the printer covers.
+fn render_calibration_sheet(
+    p: &Project,
+    out: &mut RgbaImage,
+    pos: impl Fn(f32, f32) -> (i32, i32),
+    px: impl Fn(f32) -> i32,
+    scale: f32,
+    font: &FontArc,
+    dpi: f32,
+) {
+    let mut x = 0.;
+    while x <= p.width {
+        let (a, b) = pos(x, 1.);
+        let (_, end) = pos(x, if (x as i32) % 10 == 0 { 4. } else { 2.5 });
+        imageproc::drawing::draw_line_segment_mut(
+            out,
+            (a as f32, b as f32),
+            (a as f32, end as f32),
+            BLACK,
+        );
+        x += 1.;
+    }
+    let mut y = 0.;
+    while y <= p.height {
+        let (a, b) = pos(1., y);
+        let (end, _) = pos(if (y as i32) % 10 == 0 { 4. } else { 2.5 }, y);
+        imageproc::drawing::draw_line_segment_mut(
+            out,
+            (a as f32, b as f32),
+            (end as f32, b as f32),
+            BLACK,
+        );
+        y += 1.;
+    }
+    let em = (2.4 * dpi / 25.4 * scale).max(6.);
+    let style = TextStyle::default();
+    let glyphs = element_font(&style, font);
+    let size = styled_scale(&glyphs, em, &style);
+    // draw_line paints onto transparent layers, so compose the numbers separately.
+    let mut layer = RgbaImage::new(out.width(), out.height());
+    let mut mark = 10;
+    while mark as f32 <= p.width - 2. {
+        let label = mark.to_string();
+        let width = line_width(&glyphs, size, &label);
+        let (cx, top) = pos(mark as f32, 4.6);
+        let ascent = glyphs.as_scaled(size).ascent();
+        draw_line(
+            &mut layer,
+            &glyphs,
+            size,
+            &label,
+            cx as f32 - width / 2.,
+            top as f32 + ascent,
+            1.,
+            0.,
+        );
+        mark += 10;
+    }
+    image::imageops::overlay(out, &layer, 0, 0);
+    if p.height >= 25. {
+        let (x, y) = pos(5., 5.);
+        let rw = px((p.width - 10.).max(1.) * scale).max(1) as u32;
+        let rh = px((p.height - 10.).max(1.) * scale).max(1) as u32;
+        draw_hollow_rect_mut(out, Rect::at(x, y).of_size(rw, rh), BLACK);
+    }
+}
+
+fn render_row_mode(
+    p: &Project,
+    c: Calibration,
+    dpi: f32,
+    font: &FontArc,
+    calibration: bool,
+    row: usize,
+    preview: bool,
+) -> Result<RgbaImage, String> {
+    p.validate()?;
+    if ![c.x, c.y, c.scale, dpi].iter().all(|v| v.is_finite())
+        || !(50.0..=150.).contains(&c.scale)
+        || !(72.0..=600.).contains(&dpi)
+    {
+        return Err("Invalid calibration or resolution".into());
+    }
+    let w = mm_pixels(p.width, dpi) as u32;
+    let h = mm_pixels(p.height, dpi) as u32;
+    if u64::from(w) * u64::from(h) > 24_000_000 {
+        return Err("Page exceeds 24 megapixels. Reduce resolution or paper size.".into());
+    }
+    let mut out = RgbaImage::from_pixel(w, h, Rgba([255, 255, 255, 255]));
+    let scale = c.scale / 100.;
+    let px = |v: f32| mm_pixels(v, dpi);
+    let pos = |x: f32, y: f32| (px(x * scale + c.x), px(y * scale + c.y));
+    if calibration {
+        render_calibration_sheet(p, &mut out, pos, px, scale, font, dpi);
+        return Ok(out);
+    }
+    for e in &p.elements {
+        if !e.visible || (!preview && !e.printable) {
+            continue;
+        }
+        if let Some(bitmap) = element_bitmap(p, e, row, dpi, c, font)? {
+            image::imageops::overlay(&mut out, &bitmap.image, bitmap.x, bitmap.y);
+        }
+    }
+    for pixel in out.pixels_mut() {
+        pixel[3] = 255;
+    }
+    Ok(out)
+}
+
+/// One element drawn on its own transparent bitmap, positioned in page pixels.
+pub struct ElementBitmap {
+    pub image: RgbaImage,
+    pub x: i64,
+    pub y: i64,
+}
+
+/// Resolves an element's content for a data page; `None` when the page has no record
+/// for the element's section.
+pub fn resolved_content(p: &Project, e: &Element, row: usize) -> Result<Option<String>, String> {
+    let data_row = data_row_for_element(p, row, e);
+    if let Some(data) = &p.data {
+        if data_row >= data.count() {
+            return Ok(None);
+        }
+        return data.resolve(&e.content, data_row).map(Some);
+    }
+    if e.content.contains("{{") {
+        // Past the end of a numbered series the section stays empty.
+        if p.series > 1 && data_row >= p.records() {
+            return Ok(None);
+        }
+        return crate::data::resolve_template(&e.content, None, data_row).map(Some);
+    }
+    Ok(Some(e.content.clone()))
+}
+
+/// Renders one element (with rotation and any text overhang) at `dpi` and calibration `c`.
+/// The editor caches these per element; page output composites them in stacking order.
+pub fn element_bitmap(
+    p: &Project,
+    e: &Element,
+    row: usize,
+    dpi: f32,
+    c: Calibration,
+    font: &FontArc,
+) -> Result<Option<ElementBitmap>, String> {
+    let Some(content) =
+        resolved_content(p, e, row).map_err(|err| format!("{}: {err}", display_name(e)))?
+    else {
+        return Ok(None);
+    };
+    let scale = c.scale / 100.;
+    let mut bitmap = draw_element(e, &content, dpi * scale, font)?;
+    bitmap.x += mm_pixels(e.x * scale + c.x, dpi) as i64;
+    bitmap.y += mm_pixels(e.y * scale + c.y, dpi) as i64;
+    Ok(Some(bitmap))
+}
+
+pub fn display_name(e: &Element) -> String {
+    if e.name.is_empty() {
+        e.kind.label().to_string()
+    } else {
+        e.name.clone()
+    }
+}
+
+/// Draws an element with already-resolved content. The bitmap's `x`/`y` are relative to
+/// the element's top-left corner (negative when text extends past the left edge).
+pub fn draw_element(
+    e: &Element,
+    content: &str,
+    dpi: f32,
+    font: &FontArc,
+) -> Result<ElementBitmap, String> {
+    let px = |v: f32| mm_pixels(v, dpi);
+    let rotation = e.rotation % 360;
+    let (render_width, render_height) = if matches!(rotation, 90 | 270) {
+        (e.height, e.width)
+    } else {
+        (e.width, e.height)
+    };
+    let ew = px(render_width).max(1) as u32;
+    let eh = px(render_height).max(1) as u32;
+    if u64::from(ew) * u64::from(eh) > 24_000_000 {
+        return Err(format!(
+            "{}: object is too large to render",
+            display_name(e)
+        ));
+    }
+    let (mut layer, overflow) = render_element(e, content, ew, eh, dpi, font)
+        .map_err(|err| format!("{}: {err}", display_name(e)))?;
+    let mut ox = 0i64;
+    if let Some((text, dx, dy)) = overflow {
+        if rotation == 0 && (dx < 0 || dy + text.height() as i64 > eh as i64) {
+            // Grow the bitmap to hold text that extends past the symbol.
+            let left = (-dx).max(0);
+            let w = (ew as i64 + 2 * left) as u32;
+            let h = (dy + text.height() as i64).max(eh as i64) as u32;
+            let mut grown = RgbaImage::from_pixel(w, h, Rgba([0, 0, 0, 0]));
+            image::imageops::overlay(&mut grown, &layer, left, 0);
+            image::imageops::overlay(&mut grown, &text, left + dx, dy);
+            layer = grown;
+            ox = -left;
+        } else {
+            image::imageops::overlay(&mut layer, &text, dx, dy);
+        }
+    }
+    let layer = match rotation {
+        90 => image::imageops::rotate90(&layer),
+        180 => image::imageops::rotate180(&layer),
+        270 => image::imageops::rotate270(&layer),
+        _ => layer,
+    };
+    Ok(ElementBitmap {
+        image: layer,
+        x: ox,
+        y: 0,
+    })
+}
+
+/// Space between a code and its human-readable line, as BarTender lays it out.
+pub const HR_GAP_MM: f32 = 0.9;
+/// Height reserved for a human-readable line at an em size.
+pub fn hr_text_height(font_mm: f32) -> f32 {
+    font_mm * 1.25
+}
+/// Nearest whole printer dots per module. A few percent of overhang is accepted so a
+/// nominal X-dimension survives (0.25 mm is 2.95 dots at 300 dpi: print 3, not 2).
+fn dots_per_module(space: u32, modules: u32) -> u32 {
+    let exact = space as f32 / modules.max(1) as f32;
+    if exact.round() * modules as f32 <= space as f32 * 1.06 {
+        exact.round() as u32
+    } else {
+        exact.floor() as u32
+    }
+}
+
+/// Merges positioned parts (offsets relative to the object) into one bitmap.
+fn compose(parts: Vec<(RgbaImage, i64, i64)>) -> (RgbaImage, i64, i64) {
+    let left = parts.iter().map(|p| p.1).min().unwrap_or(0);
+    let top = parts.iter().map(|p| p.2).min().unwrap_or(0);
+    let right = parts
+        .iter()
+        .map(|p| p.1 + p.0.width() as i64)
+        .max()
+        .unwrap_or(1);
+    let bottom = parts
+        .iter()
+        .map(|p| p.2 + p.0.height() as i64)
+        .max()
+        .unwrap_or(1);
+    let mut out = RgbaImage::from_pixel(
+        (right - left).max(1) as u32,
+        (bottom - top).max(1) as u32,
+        Rgba([0, 0, 0, 0]),
+    );
+    for (image, x, y) in parts {
+        image::imageops::overlay(&mut out, &image, x - left, y - top);
+    }
+    (out, left, top)
+}
+
+/// Human-readable line under a code, laid out on its own layer so it may extend past
+/// the symbol's width (centred), as label software prints it.
+fn hr_layer(
+    e: &Element,
+    content: &str,
+    ew: u32,
+    text_h: u32,
+    em_px: f32,
+    font: &FontArc,
+) -> (RgbaImage, i64) {
+    let style = TextStyle {
+        align: Align::Center,
+        fit: false,
+        wrap: false,
+        ..e.style.clone()
+    };
+    let glyphs = element_font(&style, font);
+    let natural =
+        line_width(&glyphs, styled_scale(&glyphs, em_px, &style), content).ceil() as u32 + 4;
+    let width = natural.max(ew);
+    let mut layer = RgbaImage::from_pixel(width, text_h, Rgba([0, 0, 0, 0]));
+    draw_text_box(
+        &mut layer,
+        TextBox {
+            text: content,
+            style: &style,
+            em_px,
+            width,
+            height: text_h,
+            valign_center: true,
+        },
+        font,
+        0.,
+    );
+    (layer, -((width - ew) as i64 / 2))
+}
+
+/// Draws one element, unrotated, into a transparent `ew × eh` layer.
+/// `dpi` is the effective resolution (already including calibration scale).
+fn render_element(
+    e: &Element,
+    content: &str,
+    ew: u32,
+    eh: u32,
+    dpi: f32,
+    font: &FontArc,
+) -> Result<(RgbaImage, Option<(RgbaImage, i64, i64)>), String> {
+    let mut layer = RgbaImage::from_pixel(ew, eh, Rgba([0, 0, 0, 0]));
+    let mut overflow = None;
+    let mm = |v: f32| v * dpi / 25.4;
+    match e.kind {
+        Kind::Text | Kind::Time => {
+            let text = if e.kind == Kind::Time {
+                Local::now().format(content).to_string()
+            } else {
+                content.to_string()
+            };
+            // Inverse text keeps a little room between the letters and the box edge.
+            let pad = if e.style.inverse {
+                (mm(e.font_mm) * 0.25).round() as u32
+            } else {
+                0
+            };
+            let (tw, th) = (ew.saturating_sub(2 * pad).max(1), eh);
+            let top = match e.style.valign {
+                crate::model::VAlign::Top => 0.,
+                valign => {
+                    let (_, block) = measure_text(
+                        &text,
+                        &e.style,
+                        e.font_mm,
+                        e.style.wrap.then_some(tw as f32 * 25.4 / dpi),
+                        font,
+                    );
+                    let free = (eh as f32 - mm(block)).max(0.);
+                    if valign == crate::model::VAlign::Middle {
+                        free / 2.
+                    } else {
+                        free
+                    }
+                }
+            };
+            let mut words = RgbaImage::from_pixel(tw, th, Rgba([0, 0, 0, 0]));
+            draw_text_box(
+                &mut words,
+                TextBox {
+                    text: &text,
+                    style: &e.style,
+                    em_px: mm(e.font_mm),
+                    width: tw,
+                    height: th,
+                    valign_center: false,
+                },
+                font,
+                top,
+            );
+            if e.style.inverse {
+                // An opaque black box with the letters cut out in white.
+                for p in layer.pixels_mut() {
+                    *p = Rgba([0, 0, 0, 255]);
+                }
+                for (x, y, p) in words.enumerate_pixels() {
+                    if p[3] > 0 {
+                        layer.put_pixel(x + pad, y, Rgba([p[3], p[3], p[3], 255]));
+                    }
+                }
+            } else {
+                layer = words;
+            }
+        }
+        Kind::Rectangle if matches!(e.shape, ShapeKind::Border(_)) => {
+            let ShapeKind::Border(style) = e.shape else {
+                unreachable!()
+            };
+            draw_border(&mut layer, style, mm(e.stroke_mm).max(1.));
+        }
+        Kind::Rectangle => {
+            let stroke = mm(e.stroke_mm).max(1.);
+            let points = shape_points(e.shape, ew as f32, eh as f32, stroke / 2.);
+            draw_polygon(&mut layer, &points, stroke, e.fill);
+        }
+        Kind::Line => {
+            let stroke = mm(e.stroke_mm).max(1.);
+            let (a, b) = if ew >= eh {
+                ((0., eh as f32 / 2.), (ew as f32, eh as f32 / 2.))
+            } else {
+                ((ew as f32 / 2., 0.), (ew as f32 / 2., eh as f32))
+            };
+            // A degenerate polygon of two points draws a stroked segment.
+            draw_polygon(&mut layer, &[a, b], stroke, false);
+        }
+        Kind::Image | Kind::Logo => {
+            let img = load_image(e, content)?;
+            let mut fit = img
+                .resize(ew, eh, image::imageops::FilterType::Lanczos3)
+                .to_rgba8();
+            // Black and white at print resolution, so the preview is what prints.
+            e.image_look.apply(&mut fit);
+            image::imageops::overlay(
+                &mut layer,
+                &fit,
+                ((ew - fit.width()) / 2) as i64,
+                ((eh - fit.height()) / 2) as i64,
+            );
+        }
+        Kind::Qr => {
+            let qr = qr_code(e, content)?;
+            let margin = e.qr_margin as u32;
+            let modules = qr.width() as u32 + 2 * margin;
+            let (gap, text_h) = if e.human_readable {
+                (
+                    mm(HR_GAP_MM).round() as u32,
+                    mm(hr_text_height(e.font_mm)).ceil() as u32,
+                )
+            } else {
+                (0, 0)
+            };
+            let side = ew.min(eh.saturating_sub(text_h + gap));
+            let dot = dots_per_module(side, modules);
+            if dot < 1 {
+                return Err("QR is too small for this resolution".into());
+            }
+            let side_px = modules * dot;
+            // The symbol and its text stay together, centred in the box: whole-dot
+            // modules can leave the symbol smaller than the space for it, and that
+            // spare room must not open up between the code and its text.
+            // The white quiet zone under the symbol already counts towards the gap.
+            let gap = gap.saturating_sub(margin * dot);
+            let block = side_px + if text_h > 0 { gap + text_h } else { 0 };
+            let oy = eh.saturating_sub(block) / 2;
+            // Quiet zone stays opaque so artwork beneath cannot corrupt the symbol.
+            let mut symbol = RgbaImage::from_pixel(side_px, side_px, Rgba([255, 255, 255, 255]));
+            for my in 0..qr.width() {
+                for mx in 0..qr.width() {
+                    if qr[(mx, my)] == Color::Dark {
+                        fill_rect(
+                            &mut symbol,
+                            (mx as u32 + margin) * dot,
+                            (my as u32 + margin) * dot,
+                            dot,
+                            dot,
+                        );
+                    }
+                }
+            }
+            let mut parts = vec![(symbol, (ew as i64 - side_px as i64) / 2, oy as i64)];
+            if text_h > 0 {
+                let (text, dx) = hr_layer(e, content, ew, text_h, mm(e.font_mm), font);
+                parts.push((text, dx, (oy + side_px + gap) as i64));
+            }
+            overflow = Some(compose(parts));
+        }
+        Kind::Barcode => {
+            let matrix = barcode_matrix(&e.barcode_format, content)?;
+            let two_d = e.barcode_format.is_2d();
+            let (gap, text_h) = if e.human_readable && !two_d {
+                (
+                    mm(HR_GAP_MM).round() as u32,
+                    mm(hr_text_height(e.font_mm)).ceil() as u32,
+                )
+            } else {
+                (0, 0)
+            };
+            let bar_h = eh.saturating_sub(text_h + gap);
+            if two_d {
+                let dot = (ew / matrix.width()).min(eh / matrix.height());
+                if dot < 1 {
+                    return Err(format!(
+                        "{} needs a larger object at this resolution",
+                        e.barcode_format.label()
+                    ));
+                }
+                let ox = (ew - matrix.width() * dot) / 2;
+                let oy = (eh - matrix.height() * dot) / 2;
+                for yy in 0..matrix.height() {
+                    for xx in 0..matrix.width() {
+                        if matrix.get(xx, yy) {
+                            fill_rect(&mut layer, ox + xx * dot, oy + yy * dot, dot, dot);
+                        }
+                    }
+                }
+            } else {
+                // Whole printer dots per module keep every bar the same width on thermal heads.
+                let module = dots_per_module(ew, matrix.width());
+                if module < 1 || bar_h < 1 {
+                    return Err(format!(
+                        "{} needs a wider object at this resolution ({} modules)",
+                        e.barcode_format.label(),
+                        matrix.width()
+                    ));
+                }
+                // Bars are centred on the object and may overhang it slightly (see
+                // `dots_per_module`); they go on their own bitmap so no bar is clipped.
+                let total = matrix.width() * module;
+                let mut bars = RgbaImage::from_pixel(total, bar_h, Rgba([0, 0, 0, 0]));
+                for xx in 0..matrix.width() {
+                    if matrix.get(xx, 0) {
+                        fill_rect(&mut bars, xx * module, 0, module, bar_h);
+                    }
+                }
+                let mut parts = vec![(bars, (ew as i64 - total as i64) / 2, 0)];
+                if text_h > 0 {
+                    let (text, dx) = hr_layer(e, content, ew, text_h, mm(e.font_mm), font);
+                    parts.push((text, dx, (bar_h + gap) as i64));
+                }
+                overflow = Some(compose(parts));
+            }
+        }
+        Kind::Table => {
+            let rows: Vec<Vec<&str>> = content
+                .lines()
+                .take(40)
+                .map(|line| line.split('\t').take(20).collect())
+                .collect();
+            let row_count = rows.len().max(1);
+            let col_count = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+            let stroke = mm(e.stroke_mm).max(1.);
+            let (fw, fh) = (ew as f32, eh as f32);
+            let cell_w = fw / col_count as f32;
+            let cell_h = fh / row_count as f32;
+            let inset = stroke / 2.;
+            draw_polygon(
+                &mut layer,
+                &shape_points(ShapeKind::Rectangle, fw, fh, inset),
+                stroke,
+                false,
+            );
+            for column in 1..col_count {
+                let xx = column as f32 * cell_w;
+                draw_polygon(&mut layer, &[(xx, 0.), (xx, fh)], stroke, false);
+            }
+            for row_index in 1..row_count {
+                let yy = row_index as f32 * cell_h;
+                draw_polygon(&mut layer, &[(0., yy), (fw, yy)], stroke, false);
+            }
+            let padding = mm(0.5);
+            let em = mm(e.font_mm).min(cell_h * 0.8);
+            for (row_index, cells) in rows.iter().enumerate() {
+                for (column, cell) in cells.iter().enumerate() {
+                    if cell.is_empty() {
+                        continue;
+                    }
+                    let cw = (cell_w - 2. * padding).max(1.) as u32;
+                    let ch = (cell_h - 2. * padding).max(1.) as u32;
+                    let mut clipped = RgbaImage::from_pixel(cw, ch, Rgba([0, 0, 0, 0]));
+                    draw_text_box(
+                        &mut clipped,
+                        TextBox {
+                            text: cell,
+                            style: &e.style,
+                            em_px: em,
+                            width: cw,
+                            height: ch,
+                            valign_center: true,
+                        },
+                        font,
+                        0.,
+                    );
+                    image::imageops::overlay(
+                        &mut layer,
+                        &clipped,
+                        (column as f32 * cell_w + padding) as i64,
+                        (row_index as f32 * cell_h + padding) as i64,
+                    );
+                }
+            }
+        }
+        Kind::ArcText => {
+            let chars: Vec<char> = content.chars().take(80).collect();
+            if !chars.is_empty() {
+                let glyph_font = element_font(&e.style, font);
+                let sweep = e.arc_degrees.to_radians();
+                let half = sweep / 2.;
+                let font_px = mm(e.font_mm).max(1.);
+                let radius = ((ew as f32 - font_px) / 2. / half.sin())
+                    .min((eh as f32 - font_px) / (1. - half.cos()).max(0.1))
+                    .max(1.);
+                let patch_size = (font_px * 2.5).ceil().max(8.) as u32;
+                for (index, letter) in chars.iter().enumerate() {
+                    let fraction = (index as f32 + 0.5) / chars.len() as f32;
+                    let angle = -half + fraction * sweep;
+                    let cx = ew as f32 / 2. + radius * angle.sin();
+                    let cy = eh as f32 - font_px - radius * (angle.cos() - half.cos());
+                    let mut glyph =
+                        RgbaImage::from_pixel(patch_size, patch_size, Rgba([0, 0, 0, 0]));
+                    let scale = px_scale(&glyph_font, font_px);
+                    let letter = letter.to_string();
+                    let lw = line_width(&glyph_font, scale, &letter);
+                    let scaled = glyph_font.as_scaled(scale);
+                    draw_line(
+                        &mut glyph,
+                        &glyph_font,
+                        scale,
+                        &letter,
+                        (patch_size as f32 - lw) / 2.,
+                        (patch_size as f32 - scaled.height()) / 2. + scaled.ascent(),
+                        1.,
+                        0.,
+                    );
+                    let rotated = rotate_about_center(
+                        &glyph,
+                        angle,
+                        Interpolation::Bilinear,
+                        Rgba([0, 0, 0, 0]),
+                    );
+                    image::imageops::overlay(
+                        &mut layer,
+                        &rotated,
+                        (cx - patch_size as f32 / 2.) as i64,
+                        (cy - patch_size as f32 / 2.) as i64,
+                    );
+                }
+            }
+        }
+    }
+    Ok((layer, overflow))
+}
+
+fn fill_rect(layer: &mut RgbaImage, x: u32, y: u32, w: u32, h: u32) {
+    for yy in y..(y + h).min(layer.height()) {
+        for xx in x..(x + w).min(layer.width()) {
+            layer.put_pixel(xx, yy, BLACK);
+        }
+    }
+}
+
+/// Renders many pages using every CPU core; results keep page order.
+pub fn render_pages(
+    p: &Project,
+    c: Calibration,
+    dpi: f32,
+    font: &FontArc,
+    calibration: bool,
+    pages: &[usize],
+    progress: &(dyn Fn(usize) + Sync),
+) -> Result<Vec<RgbaImage>, String> {
+    let threads = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .clamp(1, 16);
+    let chunk = pages.len().div_ceil(threads).max(1);
+    let done = std::sync::atomic::AtomicUsize::new(0);
+    let results: Vec<Result<Vec<RgbaImage>, String>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = pages
+            .chunks(chunk)
+            .map(|part| {
+                let done = &done;
+                scope.spawn(move || {
+                    part.iter()
+                        .map(|page| {
+                            let image = render_row(p, c, dpi, font, calibration, *page)
+                                .map_err(|e| format!("Page {}: {e}", page + 1));
+                            progress(done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
+                            image
+                        })
+                        .collect()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| {
+                h.join()
+                    .unwrap_or_else(|_| Err("Render thread failed".into()))
+            })
+            .collect()
+    });
+    let mut out = Vec::with_capacity(pages.len());
+    for part in results {
+        out.extend(part?);
+    }
+    Ok(out)
+}
+
+pub fn data_row_for_element(project: &Project, page: usize, element: &Element) -> usize {
+    let cell = project.grid.cell_at(
+        project.width,
+        project.height,
+        element.x + element.width / 2.,
+        element.y + element.height / 2.,
+    );
+    page * project.grid.count() + cell
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn element(kind: Kind, content: &str, x: f32, y: f32, w: f32, h: f32) -> Element {
+        Element::new(kind, content, x, y, w, h)
+    }
+    #[test]
+    fn hidden_and_nonprinting_objects_have_distinct_output_rules() {
+        let mut project = Project::default();
+        project.elements[0].kind = Kind::Rectangle;
+        project.elements[0].printable = false;
+        let font = load_font().unwrap();
+        let printed = render_row(&project, Calibration::default(), 203., &font, false, 0).unwrap();
+        let preview =
+            render_preview_row(&project, Calibration::default(), 203., &font, false, 0).unwrap();
+        assert!(printed.pixels().all(|p| p[0] == 255));
+        assert!(preview.pixels().any(|p| p[0] == 0));
+        project.elements[0].visible = false;
+        assert!(
+            render_preview_row(&project, Calibration::default(), 203., &font, false, 0)
+                .unwrap()
+                .pixels()
+                .all(|p| p[0] == 255)
+        );
+    }
+    fn png_bytes(color: [u8; 4], w: u32, h: u32) -> Vec<u8> {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        RgbaImage::from_pixel(w, h, Rgba(color))
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    }
+    fn embedded(kind: Kind, color: [u8; 4], x: f32, y: f32, w: f32, h: f32) -> Element {
+        let mut e = element(kind, "embedded.png", x, y, w, h);
+        e.image = Some(EmbeddedImage {
+            source: e.content.clone(),
+            bytes: png_bytes(color, 8, 8),
+        });
+        e
+    }
+    #[test]
+    fn element_order_controls_printed_stacking() {
+        let font = load_font().unwrap();
+        let mut p = Project::default();
+        let red = embedded(Kind::Image, [255, 0, 0, 255], 0., 0., 15., 15.);
+        let blue = embedded(Kind::Image, [0, 0, 255, 255], 0., 0., 15., 15.);
+        p.elements = vec![red, blue];
+        let first = render(&p, Calibration::default(), 300., &font, false).unwrap();
+        assert_eq!(first.get_pixel(80, 80).0, [0, 0, 255, 255]);
+        p.elements.swap(0, 1);
+        let second = render(&p, Calibration::default(), 300., &font, false).unwrap();
+        assert_eq!(second.get_pixel(80, 80).0, [255, 0, 0, 255]);
+    }
+    #[test]
+    fn text_antialiasing_preserves_opaque_content_beneath_it() {
+        let font = load_font().unwrap();
+        let mut p = Project::default();
+        p.width = 40.;
+        p.height = 20.;
+        let mut base = embedded(Kind::Image, [0, 0, 0, 255], 0., 0., 40., 20.);
+        base.image.as_mut().unwrap().bytes = png_bytes([0, 0, 0, 255], 40, 20);
+        let mut label = element(Kind::Text, "A", 0., 0., 40., 20.);
+        label.font_mm = 8.;
+        p.elements = vec![base, label];
+        let rendered = render(&p, Calibration::default(), 300., &font, false).unwrap();
+        assert!(rendered.pixels().all(|pixel| pixel.0 == [0, 0, 0, 255]));
+    }
+    #[test]
+    fn calibrated_raster_and_codes() {
+        let font = load_font().unwrap();
+        let mut p = Project::default();
+        p.elements = vec![element(Kind::Qr, "TEST", 1., 1., 12., 12.)];
+        let img = render(&p, Calibration::default(), 300., &font, false).unwrap();
+        assert_eq!(img.dimensions(), (591, 177));
+        assert!(img.pixels().any(|p| p[0] == 0));
+        let shifted = render(
+            &p,
+            Calibration {
+                x: 2.,
+                ..Default::default()
+            },
+            300.,
+            &font,
+            false,
+        )
+        .unwrap();
+        assert_ne!(img, shifted);
+    }
+    #[test]
+    fn excessive_raster_rejected() {
+        let font = load_font().unwrap();
+        let p = Project {
+            width: 1000.,
+            height: 1000.,
+            ..Default::default()
+        };
+        assert!(render(&p, Calibration::default(), 600., &font, false).is_err());
+    }
+    #[test]
+    fn embedded_image_and_logo_render_without_original_files() {
+        let font = load_font().unwrap();
+        for kind in [Kind::Image, Kind::Logo] {
+            let mut project = Project::default();
+            project.elements = vec![embedded(kind, [10, 100, 220, 255], 2., 2., 10., 10.)];
+            let image = render(&project, Calibration::default(), 300., &font, false).unwrap();
+            assert!(image
+                .pixels()
+                .any(|p| p[0] == 10 && p[1] == 100 && p[2] == 220));
+        }
+    }
+    #[test]
+    fn all_menu_barcode_formats_render() {
+        let font = load_font().unwrap();
+        for (format, value) in [
+            (BarcodeFormat::Code128, "ABC123"),
+            (BarcodeFormat::Code39, "ABC123"),
+            (BarcodeFormat::Itf25, "123456"),
+            (BarcodeFormat::Ean13, "5901234123457"),
+            (BarcodeFormat::Ean8, "96385074"),
+            (BarcodeFormat::UpcA, "036000291452"),
+            (BarcodeFormat::UpcE, "04252614"),
+            (BarcodeFormat::Codabar, "A1234B"),
+            (BarcodeFormat::Itf14, "10012345000017"),
+            (BarcodeFormat::Code93, "ABC123"),
+            (BarcodeFormat::DataMatrix, "ABC123"),
+            (BarcodeFormat::Pdf417, "ABC123"),
+            (BarcodeFormat::Aztec, "ABC123"),
+        ] {
+            let mut e = element(Kind::Barcode, value, 2., 2., 96., 21.);
+            e.barcode_format = format.clone();
+            e.human_readable = true;
+            let p = Project {
+                width: 100.,
+                height: 25.,
+                elements: vec![e],
+                ..Default::default()
+            };
+            let img = render(&p, Calibration::default(), 300., &font, false)
+                .unwrap_or_else(|e| panic!("{}: {e}", format.label()));
+            assert!(img.pixels().any(|px| px[0] == 0), "{}", format.label());
+        }
+    }
+    #[test]
+    fn qr_text_sits_right_under_the_symbol() {
+        let font = load_font().unwrap();
+        // Tall box (sized by width, spare height) and wide box (whole-dot modules leave
+        // the symbol smaller than its room).
+        for (w, h) in [(11., 20.), (30., 12.)] {
+            let mut e = element(Kind::Qr, "LMX1P0926-101203", 0., 0., w, h);
+            e.human_readable = true;
+            e.font_mm = 1.6;
+            let p = Project {
+                width: w,
+                height: h,
+                elements: vec![e],
+                ..Default::default()
+            };
+            let img = render(&p, Calibration::default(), 203., &font, false).unwrap();
+            let inked: Vec<u32> = (0..img.height())
+                .filter(|&y| (0..img.width()).any(|x| img.get_pixel(x, y)[0] < 128))
+                .collect();
+            // The widest run of blank rows is the code-to-text gap: the symbol's quiet
+            // zone (4 modules, about 1.5 mm here) and a little of the text's line spacing.
+            let widest = inked.windows(2).map(|w| w[1] - w[0] - 1).max().unwrap();
+            assert!(
+                widest as f32 <= 2.3 * 203. / 25.4,
+                "{w}×{h}: {widest} blank rows between QR and text"
+            );
+            // The pair is centred: similar space above and below.
+            let (top, bottom) = (inked[0], img.height() - 1 - inked[inked.len() - 1]);
+            assert!(
+                top.abs_diff(bottom) <= 14,
+                "{w}×{h}: top {top}, bottom {bottom}"
+            );
+        }
+    }
+    #[test]
+    fn linear_bars_use_whole_dots_per_module() {
+        let font = load_font().unwrap();
+        let e = element(Kind::Barcode, "ABC123", 0., 0., 40., 10.);
+        let modules = barcode_modules(&e.barcode_format, &e.content).unwrap();
+        let p = Project {
+            width: 40.,
+            height: 10.,
+            elements: vec![e],
+            ..Default::default()
+        };
+        let img = render(&p, Calibration::default(), 203., &font, false).unwrap();
+        // Count run lengths along the middle row: all must be multiples of the module.
+        let module = img.width() / modules;
+        let row: Vec<bool> = (0..img.width())
+            .map(|x| img.get_pixel(x, 20)[0] < 128)
+            .collect();
+        let mut run = 1;
+        for pair in row.windows(2) {
+            if pair[0] == pair[1] {
+                run += 1;
+            } else {
+                if pair[0] {
+                    assert_eq!(run % module, 0, "bar width {run} not multiple of {module}");
+                }
+                run = 1;
+            }
+        }
+    }
+    #[test]
+    fn table_time_arc_text_and_shapes_render() {
+        let font = load_font().unwrap();
+        for (kind, content, shape) in [
+            (Kind::Table, "Item\tQty\nWidget\t2", ShapeKind::Rectangle),
+            (Kind::Time, "%Y-%m-%d", ShapeKind::Rectangle),
+            (Kind::ArcText, "CURVED", ShapeKind::Rectangle),
+            (Kind::Rectangle, "", ShapeKind::Chevron),
+            (Kind::Rectangle, "", ShapeKind::Ellipse),
+            (Kind::Line, "", ShapeKind::Rectangle),
+        ] {
+            let mut project = Project::default();
+            project.width = 60.;
+            project.height = 30.;
+            let mut e = element(kind, content, 3., 3., 54., 25.);
+            e.shape = shape;
+            project.elements = vec![e];
+            let image = render(&project, Calibration::default(), 300., &font, false).unwrap();
+            assert!(image.pixels().any(|pixel| pixel[0] < 100));
+        }
+    }
+    #[test]
+    fn text_alignment_and_measurement() {
+        let font = load_font().unwrap();
+        let style = TextStyle::default();
+        let (w, h) = measure_text("Hello", &style, 3., None, &font);
+        assert!(w > 5. && w < 15., "width {w}");
+        assert!(h > 2.5 && h < 4.5, "height {h}");
+        let (_, wrapped) = measure_text("Hello there world", &style, 3., Some(10.), &font);
+        assert!(wrapped > h * 2., "wrapped height {wrapped}");
+        let mut p = Project::default();
+        p.width = 40.;
+        p.height = 10.;
+        let mut e = element(Kind::Text, "X", 0., 0., 40., 10.);
+        e.style.align = Align::Right;
+        p.elements = vec![e];
+        let img = render(&p, Calibration::default(), 203., &font, false).unwrap();
+        let first_dark =
+            (0..img.width()).find(|&x| (0..img.height()).any(|y| img.get_pixel(x, y)[0] < 128));
+        assert!(first_dark.unwrap() > img.width() * 3 / 4);
+    }
+    #[test]
+    fn every_symbology_scans_at_thermal_resolutions() {
+        use rxing::BarcodeFormat as R;
+        let font = load_font().unwrap();
+        let cases = [
+            (BarcodeFormat::Code128, "LMX1PYW-42", R::CODE_128),
+            (BarcodeFormat::Code39, "ABC-123", R::CODE_39),
+            (BarcodeFormat::Itf25, "12345678", R::ITF),
+            (BarcodeFormat::Ean13, "5901234123457", R::EAN_13),
+            (BarcodeFormat::Ean8, "96385074", R::EAN_8),
+            (BarcodeFormat::UpcA, "036000291452", R::UPC_A),
+            (BarcodeFormat::UpcE, "04252614", R::UPC_E),
+            (BarcodeFormat::Codabar, "A1234B", R::CODABAR),
+            (BarcodeFormat::Itf14, "10012345000017", R::ITF),
+            (BarcodeFormat::Code93, "ABC123", R::CODE_93),
+            (BarcodeFormat::DataMatrix, "LMB0125-1000702", R::DATA_MATRIX),
+            (BarcodeFormat::Pdf417, "LMB0125-1000702", R::PDF_417),
+            (BarcodeFormat::Aztec, "LMB0125-1000702", R::AZTEC),
+        ];
+        for dpi in [203., 300.] {
+            for (format, value, expected) in &cases {
+                // Symbols sit well inside the label so every format has its quiet zone.
+                let mut e = element(Kind::Barcode, value, 15., 4., 40., 17.);
+                e.barcode_format = format.clone();
+                e.human_readable = !format.is_2d();
+                let p = Project {
+                    width: 70.,
+                    height: 25.,
+                    elements: vec![e],
+                    ..Default::default()
+                };
+                let img = render(&p, Calibration::default(), dpi, &font, false).unwrap();
+                let luma: Vec<u8> = img.pixels().map(|p| p[0]).collect();
+                let decoded = rxing::helpers::detect_in_luma(
+                    luma,
+                    img.width(),
+                    img.height(),
+                    Some(*expected),
+                )
+                .unwrap_or_else(|err| {
+                    panic!("{} at {dpi} dpi did not scan: {err}", format.label())
+                });
+                let text = decoded.getText();
+                // Codabar readers drop the A-D start/stop guards.
+                let value = if *format == BarcodeFormat::Codabar {
+                    value.trim_matches(|c| "ABCD".contains(c))
+                } else {
+                    value
+                };
+                // UPC/EAN readers may report the normalised GTIN form.
+                assert!(
+                    text.ends_with(value.trim_start_matches('0')) || text == value,
+                    "{}: {text} != {value}",
+                    format.label()
+                );
+            }
+            for ecc in QrEcc::ALL {
+                let mut e = element(
+                    Kind::Qr,
+                    "https://www.lumevo.in/claim-warranty?code=LMB0125-1000702",
+                    2.,
+                    2.,
+                    20.,
+                    20.,
+                );
+                e.qr_ecc = ecc.clone();
+                let p = Project {
+                    width: 24.,
+                    height: 24.,
+                    elements: vec![e],
+                    ..Default::default()
+                };
+                let img = render(&p, Calibration::default(), dpi, &font, false).unwrap();
+                let luma: Vec<u8> = img.pixels().map(|p| p[0]).collect();
+                let decoded = rxing::helpers::detect_in_luma(
+                    luma,
+                    img.width(),
+                    img.height(),
+                    Some(R::QR_CODE),
+                )
+                .unwrap_or_else(|err| panic!("QR {} at {dpi} dpi: {err}", ecc.label()));
+                assert!(decoded.getText().ends_with("LMB0125-1000702"));
+            }
+        }
+    }
+    #[test]
+    fn alignment_sheet_has_numbered_ruler() {
+        let font = load_font().unwrap();
+        let p = Project {
+            width: 110.,
+            height: 15.,
+            elements: vec![],
+            ..Default::default()
+        };
+        let img = render_row(&p, Calibration::default(), 203., &font, true, 0).unwrap();
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bench/out");
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = img.save(dir.join("alignment-110x15.png"));
+        // Ink appears across the whole width, including near the right edge.
+        let right = (img.width() - 40..img.width())
+            .any(|x| (0..img.height()).any(|y| img.get_pixel(x, y)[0] < 128));
+        assert!(right);
+    }
+    #[test]
+    fn every_border_style_draws_ink_inside_its_box() {
+        let font = load_font().unwrap();
+        let styles = crate::borders::BorderStyle::ALL;
+        let cols = 6;
+        let (cw, ch) = (50., 30.);
+        let rows = styles.len().div_ceil(cols);
+        let mut p = Project {
+            width: cw * cols as f32,
+            height: ch * rows as f32,
+            elements: vec![],
+            ..Default::default()
+        };
+        for (i, &style) in styles.iter().enumerate() {
+            let (x, y) = ((i % cols) as f32 * cw, (i / cols) as f32 * ch);
+            let mut e = Element::new(Kind::Rectangle, "", x + 2., y + 2., cw - 4., ch - 4.);
+            e.shape = ShapeKind::Border(style);
+            e.stroke_mm = style.stroke_mm();
+            p.elements.push(e);
+            let mut label = Element::new(Kind::Text, style.name(), x + 8., y + 12., cw - 16., 5.);
+            label.font_mm = 2.5;
+            label.style.align = Align::Center;
+            p.elements.push(label);
+        }
+        let img = render_row(&p, Calibration::default(), 203., &font, false, 0).unwrap();
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bench/out");
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = img.save(dir.join("borders.png"));
+        let dots = 203. / 25.4;
+        for i in 0..styles.len() {
+            let (x0, y0) = (
+                ((i % cols) as f32 * cw + 2.) * dots,
+                ((i / cols) as f32 * ch + 2.) * dots,
+            );
+            // Ink near the left edge of each box: the border is drawn.
+            let ink = (y0 as u32..(y0 + (ch - 4.) * dots) as u32).any(|y| {
+                (x0 as u32..(x0 + 3. * dots) as u32).any(|x| img.get_pixel(x, y)[0] < 128)
+            });
+            assert!(ink, "{}", styles[i].name());
+        }
+    }
+    #[test]
+    fn multi_up_fields_advance_per_section() {
+        let mut project = Project::default();
+        project.grid.columns = 3;
+        project.grid.gap_x = 1.;
+        let cell = project.grid.cell(project.width, project.height, 0);
+        let mut e = project.elements[0].clone();
+        e.width = cell.width;
+        e.height = cell.height;
+        for index in 0..3 {
+            e.x = project.grid.cell(project.width, project.height, index).x;
+            assert_eq!(data_row_for_element(&project, 2, &e), 6 + index);
+        }
+    }
+}
+
+/// Saves a rendered label as PNG, or JPG (by the path's extension) laid on white.
+pub fn save_picture(page: &RgbaImage, path: &std::path::Path) -> Result<(), String> {
+    let jpg = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"));
+    let result = if jpg {
+        // JPG has no transparency: lay the label on white.
+        let mut rgb = image::RgbImage::new(page.width(), page.height());
+        for (x, y, p) in page.enumerate_pixels() {
+            let a = p[3] as u32;
+            let mix = |c: u8| ((c as u32 * a + 255 * (255 - a)) / 255) as u8;
+            rgb.put_pixel(x, y, image::Rgb([mix(p[0]), mix(p[1]), mix(p[2])]));
+        }
+        std::fs::File::create(path)
+            .map_err(image::ImageError::IoError)
+            .and_then(|f| {
+                let mut out = std::io::BufWriter::new(f);
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 92).encode_image(&rgb)
+            })
+    } else {
+        page.save_with_format(path, image::ImageFormat::Png)
+    };
+    result.map_err(|e| format!("Could not save {}: {e}", path.display()))
+}

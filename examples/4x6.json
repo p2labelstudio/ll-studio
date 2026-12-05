@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "width": 101.6,
+  "height": 152.4,
+  "elements": [
+    {"kind":"Text","content":"SHIP TO","x":8.0,"y":8.0,"width":85.0,"height":10.0,"font_mm":6.0},
+    {"kind":"Text","content":"Your customer\nStreet address\nCity, postal code","x":8.0,"y":24.0,"width":85.0,"height":36.0,"font_mm":5.0},
+    {"kind":"Qr","content":"SHIPMENT-DEMO-001","x":8.0,"y":72.0,"width":30.0,"height":30.0,"font_mm":3.0},
+    {"kind":"Text","content":"TRACKING\nDEMO-001","x":44.0,"y":78.0,"width":50.0,"height":20.0,"font_mm":4.0},
+    {"kind":"Barcode","content":"DEMO001","x":8.0,"y":114.0,"width":85.0,"height":18.0,"font_mm":3.0},
+    {"kind":"Text","content":"DEMO001","x":8.0,"y":135.0,"width":85.0,"height":8.0,"font_mm":3.0}
+  ]
+}

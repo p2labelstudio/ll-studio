@@ -1,0 +1,79 @@
+[package]
+name = "label-studio"
+version = "0.8.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Windows label designer and printing tool with native BarTender, Weida and printer-language support"
+
+[features]
+default = ["desktop"]
+# The desktop editor. The mobile core builds the library without it.
+desktop = ["lan", "dep:pdfium-render", "dep:raw-window-handle", "dep:eframe", "dep:egui_extras", "dep:rfd", "dep:ureq", "dep:btleplug", "dep:tokio", "dep:mdns-sd", "dep:futures", "dep:uuid"]
+# Printing straight to the account's other devices on the local network.
+lan = ["dep:mdns-sd", "dep:chacha20poly1305", "dep:getrandom"]
+
+[dependencies]
+eframe = { version = "0.31.1", optional = true, default-features = false, features = ["glow", "default_fonts", "persistence"] }
+egui_extras = { version = "0.31.1", optional = true, default-features = false, features = ["svg"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
+imageproc = { version = "0.25", default-features = false }
+ab_glyph = "0.2"
+qrcode = { version = "0.14", default-features = false }
+rfd = { version = "0.15", optional = true }
+rxing = { version = "0.9.3", default-features = false, features = ["encoders", "encoding_rs", "oned", "datamatrix", "pdf417", "aztec"] }
+calamine = "0.36.1"
+csv = "1.4"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+base64 = "0.22"
+roxmltree = "0.20"
+flate2 = "1.1"
+ttf-parser = "0.25"
+sha2 = "0.10"
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+btleplug = { version = "0.11", optional = true }
+raw-window-handle = { version = "0.6", optional = true }
+# PDF pages (the PDFium library ships next to the app; see tools/fetch-pdfium.sh).
+pdfium-render = { version = "=0.8.31", optional = true, default-features = false, features = ["pdfium_7123", "thread_safe"] }
+
+tokio = { version = "1", optional = true, default-features = false, features = ["rt", "time", "macros"] }
+mdns-sd = { version = "0.13", optional = true }
+chacha20poly1305 = { version = "0.10", optional = true }
+getrandom = { version = "0.2", optional = true }
+futures = { version = "0.3", optional = true }
+uuid = { version = "1", optional = true }
+ureq = { version = "3", optional = true, default-features = false, features = ["native-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = "=0.21.0"
+
+# Linux needs a windowing backend (Windows and macOS have theirs built in).
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.31.1", optional = true, default-features = false, features = ["x11", "wayland"] }
+
+[dev-dependencies]
+egui_kittest = { version = "0.31.1", features = ["wgpu", "snapshot", "eframe"] }
+# Decoders verify that rendered codes scan; test builds only.
+rxing = { version = "0.9.3", default-features = false, features = ["encoders", "decoders", "encoding_rs", "oned", "qrcode", "datamatrix", "pdf417", "aztec"] }
+
+[profile.release]
+opt-level = 2
+strip = true
+
+[lib]
+name = "label_studio"
+path = "src/lib.rs"
+
+[[bin]]
+name = "label-studio"
+path = "src/main.rs"
+required-features = ["desktop"]
+
+[[bin]]
+name = "bench"
+path = "src/bin/bench.rs"
+required-features = ["desktop"]
+
+[build-dependencies]
+embed-resource = "3"

@@ -1,0 +1,1350 @@
+//! Cloud sync shared by the desktop and phone apps: one account, and the same labels,
+//! printers, settings, data files and print history on every device signed in to it.
+//!
+//! Templates the user marks "keep in cloud" travel as their `.lsp` file. Everything else
+//! is a small JSON document in a local store (`<dir>/store/<kind>/<id>.json`) that the
+//! apps read and write through [`Cloud::put`], [`Cloud::get`] and [`Cloud::list`].
+//!
+//! A sync has three steps so the template library is never locked during network calls:
+//! [`Cloud::outgoing`] (what changed here), [`Cloud::exchange`] (send it, fetch what
+//! changed elsewhere) and [`Cloud::apply`] (store what arrived). [`Cloud::sync`] runs all
+//! three. The newest change to a document wins.
+//!
+//! The service is Convex for now (`sync/` in this repository); only this file talks to it.
+pub mod account;
+#[cfg(feature = "lan")]
+pub mod lan;
+pub mod relay;
+
+use crate::library::Library;
+use ab_glyph::FontArc;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+
+/// Kinds of document in the local store.
+pub const PRINTER: &str = "printer";
+pub const SETTINGS: &str = "settings";
+pub const DATA: &str = "data";
+pub const HISTORY: &str = "history";
+const TEMPLATE: &str = "template";
+
+/// Documents larger than this are uploaded as files rather than inline.
+const INLINE_LIMIT: usize = 200_000;
+const BATCH: usize = 25;
+
+/// The network, supplied by each app (ureq on the desktop, Android's own HTTP stack on
+/// the phone).
+pub trait Http {
+    fn post(&self, url: &str, content_type: &str, body: &[u8]) -> Result<Vec<u8>, String>;
+    fn get(&self, url: &str) -> Result<Vec<u8>, String>;
+}
+
+/// A whole number from the service. Convex sends every number as a float (`3.0`), so
+/// `as_u64` alone reads them as missing.
+pub fn uint(v: &Value) -> Option<u64> {
+    v.as_u64()
+        .or_else(|| v.as_f64().filter(|f| *f >= 0.0).map(|f| f.round() as u64))
+}
+
+/// Where the Windows app keeps its account and sync state (`LABEL_STUDIO_CLOUD` overrides).
+pub fn desktop_folder() -> PathBuf {
+    if let Some(dir) = std::env::var_os("LABEL_STUDIO_CLOUD") {
+        return dir.into();
+    }
+    let base = crate::paths::local_data_or_temp();
+    base.join("Label Studio").join("Cloud")
+}
+
+/// The service a build connects to by default: `LL_SYNC_URL` at build time (official
+/// builds set their cloud), else none: the community edition asks for a server.
+pub fn default_service() -> String {
+    option_env!("LL_SYNC_URL").unwrap_or("").trim().trim_end_matches('/').to_string()
+}
+
+/// Address of the sync service: `LABEL_STUDIO_SYNC_URL`, else the build's default.
+pub fn service_url() -> String {
+    std::env::var("LABEL_STUDIO_SYNC_URL")
+        .ok()
+        .filter(|u| !u.trim().is_empty())
+        .map(|u| u.trim().trim_end_matches('/').to_string())
+        .unwrap_or_else(default_service)
+}
+
+/// Where a service's HTTP routes live (sign-in pages, the Print API, webhooks from shops):
+/// Convex Cloud serves them on `.convex.site`, a self-hosted Convex on the next port
+/// (3210 → 3211), and LL Studio Cloud on the same address.
+pub fn site_url(service: &str) -> String {
+    let s = service.trim_end_matches('/');
+    if let Some(head) = s.strip_suffix(".convex.cloud") {
+        return format!("{head}.convex.site");
+    }
+    if let Some((head, port)) = s.rsplit_once(':') {
+        if let Ok(p) = port.parse::<u16>() {
+            if p == 3210 {
+                return format!("{head}:3211");
+            }
+        }
+    }
+    s.to_string()
+}
+
+/// A server address as typed: trimmed, with a scheme (http for local addresses, else https).
+pub fn normalize_server(input: &str) -> Result<String, String> {
+    let t = input.trim().trim_end_matches('/');
+    if t.is_empty() {
+        return Err("Enter the server's address".into());
+    }
+    let with_scheme = if t.contains("://") {
+        t.to_string()
+    } else {
+        let local = t.starts_with("localhost") || t.starts_with("127.") || t.starts_with("10.") || t.starts_with("192.168.") || t.starts_with("172.") || t.ends_with(".local") || t.contains(":3210");
+        format!("{}://{t}", if local { "http" } else { "https" })
+    };
+    if !(with_scheme.starts_with("http://") || with_scheme.starts_with("https://")) || with_scheme.contains(char::is_whitespace) {
+        return Err("That is not a web address".into());
+    }
+    Ok(with_scheme)
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, Debug)]
+struct Entry {
+    /// When it last changed here or elsewhere (ms).
+    updated: u64,
+    #[serde(default)]
+    deleted: bool,
+    /// Changed here since the cloud last had it.
+    #[serde(default)]
+    dirty: bool,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct State {
+    /// The server this device uses, when not the build's default (a self-hosted one).
+    #[serde(default)]
+    server: String,
+    #[serde(default)]
+    token: String,
+    #[serde(default)]
+    email: String,
+    /// Revision of the newest change already fetched.
+    #[serde(default)]
+    cursor: u64,
+    /// Signed in to an account (or a server) that may not have this device's labels yet:
+    /// the next sync sends every label kept in the cloud, whatever went to the last one.
+    #[serde(default)]
+    resend_labels: bool,
+    #[serde(default)]
+    last_sync: u64,
+    /// Keyed "kind/id".
+    #[serde(default)]
+    entries: BTreeMap<String, Entry>,
+    /// The cloud revision of each label as this device last saw it, sent with an upload so
+    /// the service refuses to overwrite a change made elsewhere meanwhile.
+    #[serde(default)]
+    revs: BTreeMap<String, u64>,
+}
+
+pub struct Cloud {
+    dir: PathBuf,
+    url: String,
+    state: State,
+}
+
+/// One change to send.
+#[derive(Debug)]
+pub struct Outgoing {
+    kind: String,
+    id: String,
+    updated: u64,
+    deleted: bool,
+    keep: bool,
+    payload: Option<Vec<u8>>,
+    /// Template revision this upload carries.
+    revision: u64,
+}
+
+/// One change that arrived.
+#[derive(Debug)]
+pub struct Incoming {
+    kind: String,
+    id: String,
+    updated: u64,
+    deleted: bool,
+    keep: bool,
+    payload: Option<Vec<u8>>,
+}
+
+/// What [`Cloud::exchange`] learned, for [`Cloud::apply`].
+#[derive(Default, Debug)]
+pub struct Exchange {
+    incoming: Vec<Incoming>,
+    /// Templates the cloud accepted: (id, revision; 0 = no longer held).
+    accepted: Vec<(String, u64)>,
+    sent: usize,
+    cursor: u64,
+    pub problems: Vec<String>,
+    /// Cloud revisions seen for labels: (id, revision).
+    revs: Vec<(String, u64)>,
+}
+
+#[derive(Default, Debug, Clone, PartialEq)]
+pub struct Report {
+    pub sent: usize,
+    pub received: usize,
+    /// Kinds whose local documents changed ("template", "printer", …).
+    pub changed: Vec<String>,
+    pub problems: Vec<String>,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// File-name-safe form of a document id.
+fn safe(id: &str) -> String {
+    id.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "-_.".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// A Convex "optimistic concurrency" give-up (the mutation changed nothing).
+fn busy(reply: &Value) -> bool {
+    reply["code"] == "OptimisticConcurrencyControlFailure"
+        || reply["errorMessage"].as_str().is_some_and(|m| m.contains("OptimisticConcurrencyControlFailure"))
+}
+
+fn friendly(code: &str) -> String {
+    match code {
+        "signed_out" => "You are signed out. Sign in again to sync.",
+        "wrong_login" => "That email and password do not match an account.",
+        "email_taken" => "An account with this email already exists. Sign in instead.",
+        "bad_email" => "That does not look like an email address.",
+        "weak_password" => "Use a password of at least 8 characters.",
+        "locked" => "Too many wrong passwords. Try again in 15 minutes.",
+        "signups_closed" => "This server takes new accounts by invitation only. Ask its owner to invite this address.",
+        "no_email" => "This server cannot send email, so ask its owner to reset your password.",
+        "account_disabled" => "This account is suspended. Ask the server's owner.",
+        "sso_required" => "Your organization signs in with single sign-on. Use \"Continue with single sign-on\".",
+        "sso_expired" => "The single sign-on took too long. Start again.",
+        "sso_failed" => "Single sign-on did not work. Try again, or ask your administrator.",
+        other if account::friendly(other).is_some() => account::friendly(other).unwrap_or_default(),
+        // Messages written for people (relay.ts) are shown as they are.
+        other if other.contains(' ') => return other.to_string(),
+        other => return format!("Sync service: {other}"),
+    }
+    .to_string()
+}
+
+impl Cloud {
+    pub fn open(dir: PathBuf) -> Self {
+        let _ = std::fs::create_dir_all(&dir);
+        let state = std::fs::read(dir.join("sync.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let mut cloud = Self { dir, url: service_url(), state };
+        cloud.keep_previous_default(option_env!("LL_SYNC_PREVIOUS_URL").unwrap_or(""));
+        if !cloud.state.server.is_empty() && std::env::var("LABEL_STUDIO_SYNC_URL").is_err() {
+            cloud.url = cloud.state.server.clone();
+        }
+        cloud
+    }
+
+    /// When a build changes its default server, a device already signed in through the
+    /// old default stays on it (its account lives there): the old address becomes this
+    /// device's chosen server. New sign-ins use the new default.
+    fn keep_previous_default(&mut self, previous: &str) {
+        let previous = previous.trim().trim_end_matches('/');
+        if previous.is_empty()
+            || previous == default_service()
+            || !self.state.server.is_empty()
+            || self.state.token.is_empty()
+        {
+            return;
+        }
+        self.state.server = previous.to_string();
+        let _ = self.save();
+    }
+
+    /// The service this device talks to ("" when none is chosen yet).
+    pub fn service(&self) -> &str {
+        &self.url
+    }
+
+    /// Whether this device uses a server other than the build's default.
+    pub fn custom_server(&self) -> bool {
+        !self.state.server.is_empty()
+    }
+
+    /// Chooses the server (signed out only); "" goes back to the build's default.
+    pub fn set_server(&mut self, server: &str) -> Result<(), String> {
+        if self.signed_in() {
+            return Err("Sign out first".into());
+        }
+        let server = if server.trim().is_empty() { String::new() } else { normalize_server(server)? };
+        self.url = if server.is_empty() { service_url() } else { server.clone() };
+        self.state.server = server;
+        self.save()
+    }
+
+    /// Uses a session made another way (single sign-on in the browser, for example).
+    pub fn adopt_session(&mut self, token: &str, email: &str) -> Result<(), String> {
+        if token.len() < 32 {
+            return Err("The sign-in did not give a session".into());
+        }
+        self.state.token = token.to_string();
+        self.state.email = email.to_string();
+        self.state.cursor = 0;
+        for e in self.state.entries.values_mut() {
+            e.dirty = true;
+        }
+        self.state.resend_labels = true;
+        self.save()
+    }
+
+    /// Changes the password; the account's other devices are signed out.
+    pub fn change_password(&self, http: &dyn Http, current: &str, new: &str) -> Result<(), String> {
+        self.call(http, "action", "auth:changePassword", json!({ "token": self.state.token, "current": current, "password": new }))
+            .map(|_| ())
+    }
+
+    /// Asks the server to email a reset code (`no_email` when it cannot send email).
+    pub fn request_reset(&self, http: &dyn Http, email: &str) -> Result<(), String> {
+        self.call(http, "action", "auth:requestReset", json!({ "email": email })).map(|_| ())
+    }
+
+    /// Sets a new password with an emailed code, then signs in with it.
+    pub fn reset_password(&mut self, http: &dyn Http, email: &str, code: &str, password: &str, device: &str) -> Result<(), String> {
+        self.call(http, "action", "auth:resetPassword", json!({ "email": email, "code": code, "password": password }))?;
+        self.sign_in(http, email, password, device, false)
+    }
+
+    fn save(&self) -> Result<(), String> {
+        let json = serde_json::to_vec(&self.state).map_err(|e| e.to_string())?;
+        crate::formats::write_atomic(&self.dir.join("sync.json"), &json)
+    }
+
+    fn path(&self, kind: &str, id: &str) -> PathBuf {
+        self.dir
+            .join("store")
+            .join(safe(kind))
+            .join(format!("{}.json", safe(id)))
+    }
+
+    pub fn signed_in(&self) -> bool {
+        !self.state.token.is_empty()
+    }
+
+    pub fn email(&self) -> Option<&str> {
+        self.signed_in().then_some(self.state.email.as_str())
+    }
+
+    /// When the last successful sync finished (ms since 1970), 0 if never.
+    pub fn last_sync(&self) -> u64 {
+        self.state.last_sync
+    }
+
+    // ---------------- the service ----------------
+
+    fn call(&self, http: &dyn Http, kind: &str, path: &str, args: Value) -> Result<Value, String> {
+        if self.url.is_empty() {
+            return Err("Choose a server first (Account › Server)".into());
+        }
+        let body = json!({ "path": path, "args": args, "format": "json" }).to_string();
+        let mut attempt = 0;
+        let reply = loop {
+            let raw = http
+                .post(
+                    &format!("{}/api/{kind}", self.url),
+                    "application/json",
+                    body.as_bytes(),
+                )
+                .map_err(|e| format!("Could not reach the sync service: {e}"))?;
+            let reply: Value = serde_json::from_slice(&raw)
+                .map_err(|_| "The sync service gave an unreadable answer".to_string())?;
+            // Convex gives up on a mutation when other calls of the same account kept
+            // changing what it read (several devices syncing at once). Nothing was
+            // written then, so trying again shortly is safe.
+            attempt += 1;
+            if busy(&reply) && attempt < 4 {
+                std::thread::sleep(std::time::Duration::from_millis(150 * attempt));
+                continue;
+            }
+            break reply;
+        };
+        if reply["status"] == "success" {
+            return Ok(reply["value"].clone());
+        }
+        if busy(&reply) {
+            return Err("The sync service is busy with your other devices. Try again in a moment.".into());
+        }
+        Err(match reply["errorData"].as_str() {
+            Some(code) => friendly(code),
+            None => format!(
+                "Sync service: {}",
+                reply["errorMessage"].as_str().unwrap_or("unknown error")
+            ),
+        })
+    }
+
+    /// Signs in (`create`: makes the account first). Everything already on this device
+    /// is then sent on the next sync, and merged with what the account holds.
+    pub fn sign_in(
+        &mut self,
+        http: &dyn Http,
+        email: &str,
+        password: &str,
+        device: &str,
+        create: bool,
+    ) -> Result<(), String> {
+        let path = if create { "auth:signUp" } else { "auth:signIn" };
+        let reply = self.call(
+            http,
+            "action",
+            path,
+            json!({ "email": email, "password": password, "device": device }),
+        )?;
+        self.state.token = reply["token"]
+            .as_str()
+            .ok_or("The sync service did not sign you in")?
+            .to_string();
+        self.state.email = reply["email"].as_str().unwrap_or(email).to_string();
+        self.state.cursor = 0;
+        for e in self.state.entries.values_mut() {
+            e.dirty = true;
+        }
+        self.state.resend_labels = true;
+        self.save()
+    }
+
+    /// Signs this device out. Labels and settings stay on it.
+    pub fn sign_out(&mut self, http: &dyn Http) -> Result<(), String> {
+        if self.signed_in() {
+            let _ = self.call(
+                http,
+                "mutation",
+                "accounts:signOut",
+                json!({ "token": self.state.token }),
+            );
+        }
+        self.forget()
+    }
+
+    fn forget(&mut self) -> Result<(), String> {
+        // The plan and the account's LAN key go with the account.
+        let _ = std::fs::remove_file(self.dir.join("plan.json"));
+        self.state.token.clear();
+        self.state.email.clear();
+        self.state.cursor = 0;
+        self.save()
+    }
+
+    /// Deletes the account and its cloud copies. This device keeps its labels.
+    pub fn delete_account(&mut self, http: &dyn Http) -> Result<(), String> {
+        loop {
+            let reply = self.call(
+                http,
+                "mutation",
+                "accounts:deleteAccount",
+                json!({ "token": self.state.token }),
+            )?;
+            if reply["done"].as_bool().unwrap_or(true) {
+                break;
+            }
+        }
+        self.forget()
+    }
+
+    /// What the account holds: `{ email, counts: {kind: n}, bytes, maxTemplates }`.
+    pub fn summary(&self, http: &dyn Http) -> Result<Value, String> {
+        self.call(
+            http,
+            "query",
+            "sync:summary",
+            json!({ "token": self.state.token }),
+        )
+    }
+
+    // ---------------- the local store ----------------
+
+    /// Stores a document. Returns whether it changed.
+    pub fn put(&mut self, kind: &str, id: &str, body: &Value) -> Result<bool, String> {
+        let path = self.path(kind, id);
+        let text = body.to_string();
+        if std::fs::read_to_string(&path).is_ok_and(|old| old == text) {
+            return Ok(false);
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        crate::formats::write_atomic(&path, text.as_bytes())?;
+        self.state.entries.insert(
+            format!("{kind}/{id}"),
+            Entry {
+                updated: now_ms(),
+                deleted: false,
+                dirty: true,
+            },
+        );
+        self.save()?;
+        Ok(true)
+    }
+
+    pub fn remove(&mut self, kind: &str, id: &str) -> Result<(), String> {
+        let _ = std::fs::remove_file(self.path(kind, id));
+        if let Some(e) = self.state.entries.get_mut(&format!("{kind}/{id}")) {
+            *e = Entry {
+                updated: now_ms(),
+                deleted: true,
+                dirty: true,
+            };
+        }
+        self.save()
+    }
+
+    pub fn get(&self, kind: &str, id: &str) -> Option<Value> {
+        let live = self
+            .state
+            .entries
+            .get(&format!("{kind}/{id}"))
+            .is_some_and(|e| !e.deleted);
+        live.then(|| std::fs::read(self.path(kind, id)).ok())
+            .flatten()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+    }
+
+    /// Documents of one kind as `(id, body)`, newest change first.
+    pub fn list(&self, kind: &str) -> Vec<(String, Value)> {
+        let prefix = format!("{kind}/");
+        let mut found: Vec<(u64, String, Value)> = self
+            .state
+            .entries
+            .iter()
+            .filter(|(k, e)| k.starts_with(&prefix) && !e.deleted)
+            .filter_map(|(k, e)| {
+                let id = &k[prefix.len()..];
+                Some((e.updated, id.to_string(), self.get(kind, id)?))
+            })
+            .collect();
+        found.sort_by(|a, b| b.0.cmp(&a.0));
+        found.into_iter().map(|(_, id, v)| (id, v)).collect()
+    }
+
+    // ---------------- syncing ----------------
+
+    /// Step 1: everything that changed on this device since the cloud last had it.
+    pub fn outgoing(&self, library: &Library) -> Vec<Outgoing> {
+        let mut out = Vec::new();
+        // After a sign-in, what went to the previous account says nothing about this one.
+        let fresh = self.state.resend_labels;
+        for m in library.entries() {
+            let updated = Library::stamp_of(m);
+            let change = |deleted: bool, keep: bool, payload: Option<Vec<u8>>| Outgoing {
+                kind: TEMPLATE.into(),
+                id: m.id.clone(),
+                updated,
+                deleted,
+                keep,
+                payload,
+                revision: m.revision,
+            };
+            if m.deleted {
+                if !fresh && m.synced != 0 && m.synced != m.revision {
+                    out.push(change(true, false, None));
+                }
+            } else if !m.cloud {
+                if !fresh && m.synced != 0 {
+                    out.push(change(true, true, None));
+                }
+            } else if fresh || m.synced != m.revision {
+                if let Ok(bytes) = std::fs::read(library.project_path(&m.id)) {
+                    out.push(change(false, false, Some(bytes)));
+                }
+            }
+        }
+        for (key, e) in self.state.entries.iter().filter(|(_, e)| e.dirty) {
+            let Some((kind, id)) = key.split_once('/') else {
+                continue;
+            };
+            let payload = (!e.deleted)
+                .then(|| std::fs::read(self.path(kind, id)).ok())
+                .flatten();
+            if !e.deleted && payload.is_none() {
+                continue;
+            }
+            out.push(Outgoing {
+                kind: kind.into(),
+                id: id.into(),
+                updated: e.updated,
+                deleted: e.deleted,
+                keep: false,
+                payload,
+                revision: 0,
+            });
+        }
+        out
+    }
+
+    fn upload(&self, http: &dyn Http, bytes: &[u8]) -> Result<Value, String> {
+        let url = self.call(
+            http,
+            "mutation",
+            "sync:uploadUrl",
+            json!({ "token": self.state.token }),
+        )?;
+        let reply = http.post(
+            url.as_str().ok_or("No upload address")?,
+            "application/octet-stream",
+            bytes,
+        )?;
+        let reply: Value =
+            serde_json::from_slice(&reply).map_err(|_| "Upload failed".to_string())?;
+        Ok(reply["storageId"].clone())
+    }
+
+    /// Step 2: sends `outgoing`, then fetches what changed on other devices. Touches no
+    /// local files other than the sync state.
+    pub fn exchange(
+        &mut self,
+        http: &dyn Http,
+        outgoing: Vec<Outgoing>,
+    ) -> Result<Exchange, String> {
+        if !self.signed_in() {
+            return Err("Sign in to sync".into());
+        }
+        let mut result = Exchange {
+            cursor: self.state.cursor,
+            ..Default::default()
+        };
+        let mut mine = HashSet::new();
+        for batch in outgoing.chunks(BATCH) {
+            let mut docs = Vec::new();
+            // The service before plans existed rejects `base`; it is known to be newer once
+            // it has answered a plan check.
+            let conflicts_checked = self.dir.join("plan.json").exists();
+            for o in batch {
+                let mut doc = json!({ "kind": o.kind, "id": o.id, "updated": o.updated, "deleted": o.deleted });
+                if o.keep {
+                    doc["keep"] = json!(true);
+                }
+                if conflicts_checked && o.kind == TEMPLATE && !o.deleted {
+                    if let Some(rev) = self.state.revs.get(&o.id) {
+                        doc["base"] = json!(rev);
+                    }
+                }
+                match &o.payload {
+                    Some(bytes) if o.kind == TEMPLATE || bytes.len() > INLINE_LIMIT => {
+                        doc["storageId"] = self.upload(http, bytes)?
+                    }
+                    Some(bytes) => doc["body"] = json!(String::from_utf8_lossy(bytes)),
+                    None => {}
+                }
+                docs.push(doc);
+            }
+            let reply = self.call(
+                http,
+                "mutation",
+                "sync:push",
+                json!({ "token": self.state.token, "docs": docs }),
+            )?;
+            for (o, r) in batch
+                .iter()
+                .zip(reply["results"].as_array().into_iter().flatten())
+            {
+                let key = format!("{}/{}", o.kind, o.id);
+                match r["status"].as_str().unwrap_or("") {
+                    "ok" => {
+                        result.sent += 1;
+                        mine.insert(uint(&r["rev"]).unwrap_or(0));
+                        if o.kind == TEMPLATE {
+                            result.revs.push((o.id.clone(), uint(&r["rev"]).unwrap_or(0)));
+                            result.accepted.push((o.id.clone(), if o.keep { 0 } else { o.revision }));
+                        } else if let Some(e) = self.state.entries.get_mut(&key) {
+                            // Unless it changed again while this was being sent.
+                            if e.updated == o.updated {
+                                e.dirty = false;
+                            }
+                        }
+                    }
+                    // A newer copy exists; the fetch below brings it.
+                    "stale" => {}
+                    // Changed on another device meanwhile: the fetch below brings that
+                    // version, and this device's edits are kept as a copy (see `apply`).
+                    "conflict" => {}
+                    "plan" => {
+                        if !result.problems.iter().any(|p| p.starts_with("Cloud sync is part")) {
+                            result.problems.push("Cloud sync is part of the Solo plan and up. Your labels stay on this device, and what is already in the cloud stays there.".into());
+                        }
+                    }
+                    "role" => {
+                        if !result.problems.iter().any(|p| p.starts_with("Print-only")) {
+                            result.problems.push("Print-only members cannot save labels to the cloud.".into());
+                        }
+                    }
+                    "limit" => result.problems.push("The cloud holds as many labels as your plan allows. Upgrade, or take some out of the cloud to add more.".into()),
+                    "too_large" => result.problems.push(format!("“{}” is too large to sync.", o.id)),
+                    other => result.problems.push(format!("“{}” was not accepted ({other}).", o.id)),
+                }
+            }
+        }
+        loop {
+            let reply = self.call(
+                http,
+                "query",
+                "sync:pull",
+                json!({ "token": self.state.token, "cursor": result.cursor, "limit": 50 }),
+            )?;
+            for d in reply["docs"].as_array().into_iter().flatten() {
+                // Our own uploads come back in the list; nothing to do for those.
+                if mine.contains(&uint(&d["rev"]).unwrap_or(0)) {
+                    continue;
+                }
+                let payload = match (d["url"].as_str(), d["body"].as_str()) {
+                    (Some(url), _) => Some(http.get(url)?),
+                    (None, Some(body)) => Some(body.as_bytes().to_vec()),
+                    _ => None,
+                };
+                if d["kind"] == TEMPLATE {
+                    result.revs.push((
+                        d["id"].as_str().unwrap_or("").to_string(),
+                        uint(&d["rev"]).unwrap_or(0),
+                    ));
+                }
+                result.incoming.push(Incoming {
+                    kind: d["kind"].as_str().unwrap_or("").to_string(),
+                    id: d["id"].as_str().unwrap_or("").to_string(),
+                    updated: uint(&d["updated"]).unwrap_or(0),
+                    deleted: d["deleted"].as_bool().unwrap_or(false),
+                    keep: d["keep"].as_bool().unwrap_or(false),
+                    payload,
+                });
+            }
+            result.cursor = uint(&reply["cursor"]).unwrap_or(result.cursor);
+            if !reply["more"].as_bool().unwrap_or(false) {
+                break;
+            }
+        }
+        self.save()?;
+        Ok(result)
+    }
+
+    /// Step 3: stores what arrived and records what the cloud accepted.
+    pub fn apply(&mut self, library: &mut Library, font: &FontArc, exchange: Exchange) -> Report {
+        // The new account has this device's labels now (failed ones are reported and
+        // stay unsynced, so they go again on the next sync).
+        self.state.resend_labels = false;
+        let mut report = Report {
+            sent: exchange.sent,
+            problems: exchange.problems,
+            ..Default::default()
+        };
+        let mut changed = HashSet::new();
+        for (id, revision) in exchange.accepted {
+            // Only if the label was not edited again meanwhile.
+            let current = library
+                .entries()
+                .iter()
+                .find(|m| m.id == id)
+                .map(|m| m.revision);
+            if revision == 0 || current == Some(revision) {
+                let _ = library.mark_synced(&id, revision);
+            }
+        }
+        for (id, rev) in exchange.revs {
+            let seen = self.state.revs.entry(id).or_insert(0);
+            *seen = (*seen).max(rev);
+        }
+        for d in exchange.incoming {
+            if d.kind == TEMPLATE {
+                let local = library.entries().iter().find(|m| m.id == d.id).cloned();
+                let edited_here = local
+                    .as_ref()
+                    .is_some_and(|m| m.synced != m.revision && (m.cloud || m.deleted));
+                // Deleted elsewhere but changed here: the change wins and is uploaded again.
+                if edited_here && d.deleted {
+                    continue;
+                }
+                // Changed both here and elsewhere since the last sync: nothing is overwritten.
+                // This device's version becomes a copy, and the label takes the other one.
+                if edited_here && local.as_ref().is_some_and(|m| !m.deleted) {
+                    match library.duplicate(&d.id, font) {
+                        Ok(copy) => {
+                            let name = local
+                                .as_ref()
+                                .map_or("Label".to_string(), |m| m.name.clone());
+                            let tag = local.as_ref().map_or(String::new(), |m| m.tag.clone());
+                            let _ =
+                                library.rename(&copy, &format!("{name} (conflicted copy)"), &tag);
+                            let _ = library.set_cloud(&copy, true);
+                            report.problems.push(format!("“{name}” was changed on another device too. Your version is kept as “{name} (conflicted copy)”."));
+                        }
+                        Err(e) => {
+                            report.problems.push(format!("“{}” changed on two devices and could not be copied ({e}); kept this device's version.", d.id));
+                            continue;
+                        }
+                    }
+                }
+                let done = if d.deleted {
+                    library.apply_remote_delete(&d.id, d.updated, d.keep)
+                } else if let Some(bytes) = &d.payload {
+                    library.apply_remote(&d.id, bytes, d.updated, font)
+                } else {
+                    continue;
+                };
+                match done {
+                    Ok(()) => {
+                        report.received += 1;
+                        changed.insert(TEMPLATE.to_string());
+                    }
+                    Err(e) => report.problems.push(e),
+                }
+                continue;
+            }
+            let key = format!("{}/{}", d.kind, d.id);
+            if self
+                .state
+                .entries
+                .get(&key)
+                .is_some_and(|e| e.dirty && e.updated > d.updated)
+            {
+                continue;
+            }
+            let path = self.path(&d.kind, &d.id);
+            let stored = match (&d.payload, d.deleted) {
+                (Some(bytes), false) => path
+                    .parent()
+                    .map_or(Ok(()), |p| {
+                        std::fs::create_dir_all(p).map_err(|e| e.to_string())
+                    })
+                    .and_then(|_| crate::formats::write_atomic(&path, bytes)),
+                _ => {
+                    let _ = std::fs::remove_file(&path);
+                    Ok(())
+                }
+            };
+            match stored {
+                Ok(()) => {
+                    self.state.entries.insert(
+                        key,
+                        Entry {
+                            updated: d.updated,
+                            deleted: d.deleted || d.payload.is_none(),
+                            dirty: false,
+                        },
+                    );
+                    report.received += 1;
+                    changed.insert(d.kind);
+                }
+                Err(e) => report.problems.push(e),
+            }
+        }
+        self.state.cursor = exchange.cursor;
+        self.state.last_sync = now_ms();
+        if let Err(e) = self.save() {
+            report.problems.push(e);
+        }
+        report.changed = changed.into_iter().collect();
+        report.changed.sort();
+        report
+    }
+
+    /// The three steps in one call, for callers that own the library outright.
+    pub fn sync(
+        &mut self,
+        http: &dyn Http,
+        library: &mut Library,
+        font: &FontArc,
+    ) -> Result<Report, String> {
+        let outgoing = self.outgoing(library);
+        let exchange = self.exchange(http, outgoing)?;
+        Ok(self.apply(library, font, exchange))
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+}
+
+/// [`Http`] over ureq, for the desktop app and tests against the live service.
+#[cfg(feature = "desktop")]
+pub struct UreqHttp;
+
+#[cfg(feature = "desktop")]
+impl UreqHttp {
+    /// HTTPS through the system's own TLS and certificate store.
+    fn agent(seconds: u64) -> ureq::Agent {
+        let tls = ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::NativeTls)
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build();
+        ureq::Agent::config_builder()
+            .tls_config(tls)
+            // Error replies carry a JSON body with the reason.
+            .http_status_as_error(false)
+            .timeout_global(Some(std::time::Duration::from_secs(seconds)))
+            .build()
+            .into()
+    }
+}
+
+#[cfg(feature = "desktop")]
+impl Http for UreqHttp {
+    fn post(&self, url: &str, content_type: &str, body: &[u8]) -> Result<Vec<u8>, String> {
+        let mut reply = Self::agent(60)
+            .post(url)
+            .header("Content-Type", content_type)
+            .send(body)
+            .map_err(|e| e.to_string())?;
+        reply
+            .body_mut()
+            .with_config()
+            .limit(64 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|e| e.to_string())
+    }
+
+    fn get(&self, url: &str) -> Result<Vec<u8>, String> {
+        let mut reply = Self::agent(120)
+            .get(url)
+            .call()
+            .map_err(|e| e.to_string())?;
+        if !reply.status().is_success() {
+            return Err(format!("Download failed ({})", reply.status()));
+        }
+        reply
+            .body_mut()
+            .with_config()
+            .limit(64 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_device_signed_in_through_the_old_default_stays_on_it() {
+        let dir = std::env::temp_dir().join(format!("ll-prev-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut cloud = Cloud::open(dir.clone());
+        cloud.keep_previous_default("https://old.example.test/");
+        assert!(!cloud.custom_server(), "signed out: nothing to keep");
+        cloud.state.token = "t".repeat(64);
+        cloud.keep_previous_default("https://old.example.test/");
+        assert_eq!(cloud.state.server, "https://old.example.test");
+        cloud.keep_previous_default("https://older.example.test");
+        assert_eq!(cloud.state.server, "https://old.example.test", "a chosen server is never replaced");
+        let reopened: State = serde_json::from_slice(&std::fs::read(dir.join("sync.json")).unwrap()).unwrap();
+        assert_eq!(reopened.server, "https://old.example.test");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    use super::*;
+    use crate::model::Project;
+    use std::cell::RefCell;
+
+    /// An in-memory stand-in for the service with the same rules (newest wins,
+    /// revisions per account, tombstones).
+    #[derive(Default)]
+    struct Fake {
+        docs: RefCell<Vec<Value>>,
+        files: RefCell<Vec<Vec<u8>>>,
+        rev: RefCell<u64>,
+    }
+    impl Http for Fake {
+        fn post(&self, url: &str, _ct: &str, body: &[u8]) -> Result<Vec<u8>, String> {
+            if url.starts_with("upload:") {
+                self.files.borrow_mut().push(body.to_vec());
+                return Ok(
+                    json!({ "storageId": format!("f{}", self.files.borrow().len() - 1) })
+                        .to_string()
+                        .into_bytes(),
+                );
+            }
+            let req: Value = serde_json::from_slice(body).unwrap();
+            let args = &req["args"];
+            let value = match req["path"].as_str().unwrap() {
+                "auth:signIn" | "auth:signUp" => json!({ "token": "tok", "email": args["email"] }),
+                "sync:uploadUrl" => json!("upload:1"),
+                "sync:push" => {
+                    let mut results = Vec::new();
+                    for c in args["docs"].as_array().unwrap() {
+                        let mut docs = self.docs.borrow_mut();
+                        let at = docs
+                            .iter()
+                            .position(|d| d["kind"] == c["kind"] && d["id"] == c["id"]);
+                        if at.is_some_and(|i| uint(&docs[i]["updated"]) > uint(&c["updated"])) {
+                            results.push(json!({ "status": "stale", "rev": 0 }));
+                            continue;
+                        }
+                        *self.rev.borrow_mut() += 1;
+                        let mut doc = c.clone();
+                        doc["rev"] = json!(*self.rev.borrow() as f64);
+                        doc["updated"] = json!(uint(&c["updated"]).unwrap() as f64);
+                        match at {
+                            Some(i) => docs[i] = doc,
+                            None => docs.push(doc),
+                        }
+                        results.push(json!({ "status": "ok", "rev": *self.rev.borrow() as f64 }));
+                    }
+                    json!({ "results": results })
+                }
+                "sync:pull" => {
+                    let cursor = uint(&args["cursor"]).unwrap();
+                    let mut docs: Vec<Value> = self
+                        .docs
+                        .borrow()
+                        .iter()
+                        .filter(|d| uint(&d["rev"]).unwrap() > cursor)
+                        .cloned()
+                        .collect();
+                    docs.sort_by_key(|d| uint(&d["rev"]));
+                    for d in docs.iter_mut() {
+                        d["url"] = match d["storageId"].as_str() {
+                            Some(f) if d["deleted"] == false => json!(format!("file:{}", &f[1..])),
+                            _ => Value::Null,
+                        };
+                        if d.get("body").is_none() || d["deleted"] == true {
+                            d["body"] = Value::Null;
+                        }
+                    }
+                    let cursor = docs.last().map_or(cursor, |d| uint(&d["rev"]).unwrap());
+                    json!({ "docs": docs, "cursor": cursor as f64, "more": false })
+                }
+                other => panic!("unexpected call {other}"),
+            };
+            Ok(json!({ "status": "success", "value": value })
+                .to_string()
+                .into_bytes())
+        }
+        fn get(&self, url: &str) -> Result<Vec<u8>, String> {
+            let i: usize = url.strip_prefix("file:").unwrap().parse().unwrap();
+            Ok(self.files.borrow()[i].clone())
+        }
+    }
+
+    struct Device {
+        cloud: Cloud,
+        library: Library,
+    }
+    fn device(name: &str) -> Device {
+        let dir = std::env::temp_dir().join(format!("ls-sync-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut cloud = Cloud::open(dir.join("cloud"));
+        cloud.url = "fake:".into();
+        Device {
+            cloud,
+            library: Library::open(dir.join("Templates")).unwrap(),
+        }
+    }
+
+    #[test]
+    fn two_devices_share_labels_documents_and_deletions() {
+        let font = crate::render::load_font().unwrap();
+        let net = Fake::default();
+        let (mut a, mut b) = (device("a"), device("b"));
+        a.cloud
+            .sign_in(&net, "x@example.com", "password1", "A", true)
+            .unwrap();
+        b.cloud
+            .sign_in(&net, "x@example.com", "password1", "B", false)
+            .unwrap();
+        assert_eq!(a.cloud.email(), Some("x@example.com"));
+
+        // A label kept local stays local; one marked for the cloud reaches B.
+        let mut p = Project::default();
+        p.name = "Private".into();
+        let private = a.library.store(&p, None, None, &font).unwrap();
+        p.name = "Shared".into();
+        let shared = a.library.store(&p, None, None, &font).unwrap();
+        a.library.set_cloud(&shared, true).unwrap();
+        a.cloud
+            .put(PRINTER, "p1", &json!({ "name": "Office" }))
+            .unwrap();
+        let r = a.cloud.sync(&net, &mut a.library, &font).unwrap();
+        assert_eq!((r.sent, r.received), (2, 0), "{r:?}");
+        assert_eq!(
+            a.cloud.sync(&net, &mut a.library, &font).unwrap().sent,
+            0,
+            "nothing left to send"
+        );
+
+        let r = b.cloud.sync(&net, &mut b.library, &font).unwrap();
+        assert_eq!(r.received, 2);
+        assert_eq!(r.changed, ["printer", "template"]);
+        assert_eq!(b.library.list().len(), 1);
+        assert_eq!(b.library.load(&shared).unwrap().name, "Shared");
+        assert!(b.library.get(&private).is_none());
+        assert!(b.library.thumbnail_path(&shared).exists());
+        assert_eq!(b.cloud.get(PRINTER, "p1").unwrap()["name"], "Office");
+
+        // B edits both; A receives the edits and sends nothing back.
+        let mut edited = b.library.load(&shared).unwrap();
+        edited.name = "Shared v2".into();
+        b.library
+            .store(&edited, Some(&shared), None, &font)
+            .unwrap();
+        b.cloud
+            .put(PRINTER, "p1", &json!({ "name": "Warehouse" }))
+            .unwrap();
+        assert_eq!(b.cloud.sync(&net, &mut b.library, &font).unwrap().sent, 2);
+        let r = a.cloud.sync(&net, &mut a.library, &font).unwrap();
+        assert_eq!((r.sent, r.received), (0, 2), "{r:?}");
+        assert_eq!(a.library.get(&shared).unwrap().name, "Shared v2");
+        assert_eq!(a.cloud.list(PRINTER)[0].1["name"], "Warehouse");
+
+        // Taking a label out of the cloud leaves the other device's copy in place.
+        a.library.set_cloud(&shared, false).unwrap();
+        a.cloud.sync(&net, &mut a.library, &font).unwrap();
+        b.cloud.sync(&net, &mut b.library, &font).unwrap();
+        assert!(b.library.get(&shared).is_some_and(|m| !m.cloud));
+        assert_eq!(b.cloud.sync(&net, &mut b.library, &font).unwrap().sent, 0);
+
+        // Deleting a cloud label and a document removes them everywhere.
+        b.library.set_cloud(&shared, true).unwrap();
+        b.cloud.sync(&net, &mut b.library, &font).unwrap();
+        a.cloud.sync(&net, &mut a.library, &font).unwrap();
+        assert!(a.library.get(&shared).unwrap().cloud);
+        a.library.delete(&shared).unwrap();
+        a.cloud.remove(PRINTER, "p1").unwrap();
+        assert_eq!(a.cloud.sync(&net, &mut a.library, &font).unwrap().sent, 2);
+        b.cloud.sync(&net, &mut b.library, &font).unwrap();
+        assert!(b.library.get(&shared).is_none());
+        assert!(b.cloud.list(PRINTER).is_empty());
+        assert_eq!(a.library.list().len(), 1, "the private label is untouched");
+    }
+
+    #[test]
+    fn the_newest_change_wins_a_conflict() {
+        let font = crate::render::load_font().unwrap();
+        let net = Fake::default();
+        let (mut a, mut b) = (device("ca"), device("cb"));
+        a.cloud
+            .sign_in(&net, "x@example.com", "password1", "A", true)
+            .unwrap();
+        b.cloud
+            .sign_in(&net, "x@example.com", "password1", "B", false)
+            .unwrap();
+        a.cloud
+            .put(SETTINGS, "app", &json!({ "theme": "light" }))
+            .unwrap();
+        a.cloud.sync(&net, &mut a.library, &font).unwrap();
+        b.cloud.sync(&net, &mut b.library, &font).unwrap();
+        // Both change it offline; B's change is the later one.
+        a.cloud
+            .put(SETTINGS, "app", &json!({ "theme": "dark" }))
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        b.cloud
+            .put(SETTINGS, "app", &json!({ "theme": "system" }))
+            .unwrap();
+        b.cloud.sync(&net, &mut b.library, &font).unwrap();
+        a.cloud.sync(&net, &mut a.library, &font).unwrap();
+        assert_eq!(a.cloud.get(SETTINGS, "app").unwrap()["theme"], "system");
+        b.cloud.sync(&net, &mut b.library, &font).unwrap();
+        assert_eq!(b.cloud.get(SETTINGS, "app").unwrap()["theme"], "system");
+        // Signed out, nothing syncs, and the documents stay.
+        a.cloud.forget().unwrap();
+        assert!(a.cloud.sync(&net, &mut a.library, &font).is_err());
+        assert!(a.cloud.get(SETTINGS, "app").is_some());
+    }
+
+    /// Against the real service, as the desktop app talks to it:
+    /// `SYNC_TEST_EMAIL=… SYNC_TEST_PASSWORD=… cargo test --lib sync::tests::live -- --ignored --nocapture`
+    #[cfg(feature = "desktop")]
+    #[test]
+    #[ignore]
+    fn live() {
+        let font = crate::render::load_font().unwrap();
+        let (email, password) = (
+            std::env::var("SYNC_TEST_EMAIL").unwrap(),
+            std::env::var("SYNC_TEST_PASSWORD").unwrap(),
+        );
+        let mut pc = device("live");
+        pc.cloud.url = service_url();
+        pc.cloud
+            .sign_in(&UreqHttp, &email, &password, "Desktop test", false)
+            .unwrap();
+        let report = pc.cloud.sync(&UreqHttp, &mut pc.library, &font).unwrap();
+        println!("{report:?}");
+        for m in pc.library.list() {
+            println!(
+                "label: {} {}x{} cloud={}",
+                m.name, m.width, m.height, m.cloud
+            );
+        }
+        for kind in [PRINTER, HISTORY, DATA, SETTINGS] {
+            println!("{kind}: {}", pc.cloud.list(kind).len());
+        }
+        // A label made here goes up for the phone to fetch.
+        if std::env::var("SYNC_TEST_PUSH").is_ok() {
+            let mut p = Project::default();
+            p.name = "From the PC".into();
+            let id = pc.library.store(&p, None, None, &font).unwrap();
+            pc.library.set_cloud(&id, true).unwrap();
+            println!(
+                "{:?}",
+                pc.cloud.sync(&UreqHttp, &mut pc.library, &font).unwrap()
+            );
+        }
+        pc.cloud.sign_out(&UreqHttp).unwrap();
+    }
+
+    /// Against a DEV deployment: a new account's trial, the printer meter, and a label
+    /// changed on two devices at once kept as a conflicted copy.
+    /// `LABEL_STUDIO_SYNC_URL=http://127.0.0.1:3210 cargo test --lib sync::tests::live_plans -- --ignored`
+    /// against a throwaway server only (it makes accounts): a local community server.
+    #[cfg(feature = "desktop")]
+    #[test]
+    #[ignore]
+    fn live_plans() {
+        use account::PrintCheck;
+        let url = service_url();
+        assert!(
+            url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost"),
+            "a local throwaway server only, not {url}"
+        );
+        let font = crate::render::load_font().unwrap();
+        let email = format!("conflict-{}@example.com", now_ms());
+        let (mut a, mut b) = (device("live-a"), device("live-b"));
+        a.cloud.url = url.clone();
+        b.cloud.url = url;
+        a.cloud
+            .sign_in(&UreqHttp, &email, "correct horse battery", "PC", true)
+            .unwrap();
+        b.cloud
+            .sign_in(&UreqHttp, &email, "correct horse battery", "Phone", false)
+            .unwrap();
+        let plan = a.cloud.refresh_plan(&UreqHttp).unwrap();
+        assert_eq!(
+            (plan.id.as_str(), plan.source.as_str(), plan.trial_days_left),
+            ("business", "trial", 14)
+        );
+        b.cloud.refresh_plan(&UreqHttp).unwrap();
+        assert_eq!(a.cloud.plan().printers, Some(15));
+        let key = account::printer_key("ble://AA:BB:CC:DD:EE:01");
+        assert_eq!(
+            a.cloud
+                .check_print(&UreqHttp, &key, "LD0801", "bluetooth", "Test", 1, 1, None),
+            PrintCheck::Allowed
+        );
+
+        // A label on both devices.
+        let mut p = Project::default();
+        p.name = "Shelf".into();
+        let id = a.library.store(&p, None, None, &font).unwrap();
+        a.library.set_cloud(&id, true).unwrap();
+        a.cloud.sync(&UreqHttp, &mut a.library, &font).unwrap();
+        b.cloud.sync(&UreqHttp, &mut b.library, &font).unwrap();
+        assert!(b.library.get(&id).is_some());
+        // Both change it before either syncs again.
+        let mut pa = a.library.load(&id).unwrap();
+        pa.width = 70.;
+        a.library.store(&pa, Some(&id), None, &font).unwrap();
+        let mut pb = b.library.load(&id).unwrap();
+        pb.width = 90.;
+        b.library.store(&pb, Some(&id), None, &font).unwrap();
+        a.cloud.sync(&UreqHttp, &mut a.library, &font).unwrap();
+        let report = b.cloud.sync(&UreqHttp, &mut b.library, &font).unwrap();
+        println!("{report:?}");
+        // B keeps A's version under the name and its own as a copy; nothing is lost.
+        assert_eq!(b.library.load(&id).unwrap().width, 70.);
+        let copy = b
+            .library
+            .list()
+            .into_iter()
+            .find(|m| m.name == "Shelf (conflicted copy)")
+            .expect("conflicted copy");
+        assert_eq!(b.library.load(&copy.id).unwrap().width, 90.);
+        // The copy reaches A too.
+        b.cloud.sync(&UreqHttp, &mut b.library, &font).unwrap();
+        a.cloud.sync(&UreqHttp, &mut a.library, &font).unwrap();
+        assert!(a
+            .library
+            .list()
+            .iter()
+            .any(|m| m.name == "Shelf (conflicted copy)"));
+        a.cloud.delete_account(&UreqHttp).unwrap();
+    }
+
+    /// Convex's concurrency give-ups are retried; a lasting one becomes a plain message.
+    #[test]
+    fn busy_answers_are_retried() {
+        struct Busy(std::cell::Cell<u32>, u32);
+        impl Http for Busy {
+            fn post(&self, _: &str, _: &str, _: &[u8]) -> Result<Vec<u8>, String> {
+                self.0.set(self.0.get() + 1);
+                Ok(if self.0.get() <= self.1 {
+                    br#"{"code":"OptimisticConcurrencyControlFailure","message":"changed"}"#.to_vec()
+                } else {
+                    br#"{"status":"success","value":7}"#.to_vec()
+                })
+            }
+            fn get(&self, _: &str) -> Result<Vec<u8>, String> {
+                Err("no".into())
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("ls-busy-{}", std::process::id()));
+        let mut cloud = Cloud::open(dir.clone());
+        cloud.set_server("https://sync.example.test").unwrap();
+        let twice = Busy(std::cell::Cell::new(0), 2);
+        assert_eq!(cloud.call(&twice, "mutation", "x:y", json!({})).unwrap(), json!(7));
+        assert_eq!(twice.0.get(), 3);
+        let always = Busy(std::cell::Cell::new(0), 99);
+        assert!(cloud.call(&always, "mutation", "x:y", json!({})).unwrap_err().contains("busy"));
+        assert_eq!(always.0.get(), 4);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+
+    /// Moving from one server to another (a community server to LL Studio Cloud): sign out,
+    /// choose the other server, sign up there, and everything on this device goes up.
+    /// `LL_MOVE_FROM=http://127.0.0.1:3210 LL_MOVE_TO=http://127.0.0.1:8789 cargo test --lib moving_ -- --ignored`
+    /// (throwaway local servers only: it makes accounts).
+    #[cfg(feature = "desktop")]
+    #[test]
+    #[ignore]
+    fn moving_between_servers_takes_this_devices_data() {
+        let (from, to) = (std::env::var("LL_MOVE_FROM").unwrap(), std::env::var("LL_MOVE_TO").unwrap());
+        for u in [&from, &to] {
+            assert!(u.starts_with("http://127.0.0.1"), "local throwaway servers only, not {u}");
+        }
+        let font = crate::render::load_font().unwrap();
+        let mut d = device("move");
+        d.cloud.set_server(&from).unwrap();
+        let email = format!("mover-{}@example.com", now_ms());
+        d.cloud.sign_in(&UreqHttp, &email, "correct horse battery", "PC", true).unwrap();
+        d.cloud.put(PRINTER, "p1", &json!({ "name": "Shelf printer" })).unwrap();
+        let mut p = Project::default();
+        p.name = "Moving label".into();
+        let id = d.library.store(&p, None, None, &font).unwrap();
+        d.library.set_cloud(&id, true).unwrap();
+        d.cloud.sync(&UreqHttp, &mut d.library, &font).unwrap();
+
+        // The move: sign out, the other server, a new account there.
+        d.cloud.sign_out(&UreqHttp).unwrap();
+        d.cloud.set_server(&to).unwrap();
+        d.cloud.sign_in(&UreqHttp, &email, "correct horse battery", "PC", true).unwrap();
+        let report = d.cloud.sync(&UreqHttp, &mut d.library, &font).unwrap();
+        assert!(report.sent >= 2, "{report:?}");
+
+        // A second device on the new server receives both.
+        let mut other = device("move-phone");
+        other.cloud.set_server(&to).unwrap();
+        other.cloud.sign_in(&UreqHttp, &email, "correct horse battery", "Phone", false).unwrap();
+        other.cloud.sync(&UreqHttp, &mut other.library, &font).unwrap();
+        assert_eq!(other.cloud.get(PRINTER, "p1").unwrap()["name"], "Shelf printer");
+        assert!(other.library.list().iter().any(|m| m.name == "Moving label"));
+    }
+
+}

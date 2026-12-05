@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">LL Studio</string>
+    <string name="widget_tools_name">LL Studio tools</string>
+    <string name="widget_tools_description">New label, PDF, shipping, Excel and serial labels in one tap.</string>
+    <string name="widget_shipping_name">Shipping labels</string>
+    <string name="widget_shipping_description">Print Amazon, Flipkart or Meesho shipping labels in one tap.</string>
+</resources>

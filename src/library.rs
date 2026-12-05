@@ -1,0 +1,662 @@
+//! Template library: every label the user imports or saves, kept as a self-contained
+//! copy (images and data embedded) with a thumbnail and an index.
+//!
+//! Layout of the library folder:
+//! ```text
+//! index.json          { version, templates: [Meta…] }
+//! <id>.lsp            the template (Label Studio project JSON)
+//! <id>.png            thumbnail
+//! ```
+//! Each entry has a stable id, timestamps, a revision counter and a tombstone flag so a
+//! future cloud sync can merge libraries without losing deletions.
+use crate::{
+    formats,
+    model::{Calibration, Project},
+};
+use ab_glyph::FontArc;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Meta {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub tag: String,
+    pub width: f32,
+    pub height: f32,
+    /// Original file the template was imported from or saved to, if any.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// "btw", "wdfx" or "lsp".
+    pub format: String,
+    pub created: u64,
+    pub modified: u64,
+    /// Increments on every change (for sync conflict detection).
+    pub revision: u64,
+    #[serde(default)]
+    pub records: usize,
+    #[serde(default)]
+    pub objects: usize,
+    /// Deleted locally; kept so a sync can propagate the deletion.
+    #[serde(default)]
+    pub deleted: bool,
+    /// Lower-case text of the label's objects and data, for search.
+    #[serde(default)]
+    pub text: String,
+    /// Kept in the cloud and on the account's other devices.
+    #[serde(default)]
+    pub cloud: bool,
+    /// The revision the cloud holds; 0 when it was never uploaded.
+    #[serde(default)]
+    pub synced: u64,
+    /// When it last changed, in milliseconds (the newest change wins a sync).
+    #[serde(default)]
+    pub stamp: u64,
+    /// Starred, to find it quickly.
+    #[serde(default)]
+    pub favourite: bool,
+}
+
+impl Meta {
+    /// True when every word of `query` appears somewhere in the template: its name,
+    /// tag, size, format, the text on the label or its data. Case and order do not
+    /// matter, so "x1 mrp" finds "X1 YW MRP 60x40".
+    pub fn matches(&self, query: &str) -> bool {
+        let query = query.to_lowercase();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        if words.is_empty() {
+            return true;
+        }
+        let head = format!(
+            "{} {} {} {:.0}x{:.0} {:.0}×{:.0}",
+            self.name.to_lowercase(),
+            self.tag.to_lowercase(),
+            match self.format.as_str() {
+                "btw" => "bartender",
+                "wdfx" => "weida",
+                _ => "label studio",
+            },
+            self.width,
+            self.height,
+            self.width,
+            self.height
+        );
+        words
+            .iter()
+            .all(|w| head.contains(w) || self.text.contains(w))
+    }
+}
+
+/// Searchable text of a label: object names and contents, data headers and values.
+fn search_text(project: &Project) -> String {
+    const LIMIT: usize = 64 * 1024;
+    let mut out = String::new();
+    let mut push = |s: &str| {
+        if out.len() < LIMIT && !s.trim().is_empty() {
+            out.push_str(&s.to_lowercase());
+            out.push('\n');
+        }
+    };
+    for e in &project.elements {
+        push(&e.name);
+        push(&e.content);
+    }
+    if let Some(data) = &project.data {
+        push(&data.name);
+        for h in &data.headers {
+            push(h);
+        }
+        for row in &data.rows {
+            push(&row.join("\t"));
+        }
+    }
+    out.truncate(out.floor_char_boundary(LIMIT));
+    out
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct Index {
+    version: u32,
+    templates: Vec<Meta>,
+}
+
+pub struct Library {
+    dir: PathBuf,
+    index: Index,
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn new_id() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!("t{nanos:x}")
+}
+
+fn same_path(a: &str, b: &Path) -> bool {
+    let b = b.to_string_lossy();
+    a.eq_ignore_ascii_case(&b)
+}
+
+/// Default library location: `Documents\Label Studio\Templates`, or the folder in the
+/// `LABEL_STUDIO_LIBRARY` environment variable.
+pub fn default_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("LABEL_STUDIO_LIBRARY") {
+        return PathBuf::from(dir);
+    }
+    crate::paths::documents()
+        .join("Label Studio")
+        .join("Templates")
+}
+
+impl Library {
+    pub fn open(dir: PathBuf) -> Result<Self, String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let index = std::fs::read(dir.join("index.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or(Index {
+                version: 1,
+                templates: Vec::new(),
+            });
+        let mut library = Self { dir, index };
+        library.backfill_search_text();
+        Ok(library)
+    }
+
+    /// Libraries from before search covered label contents get their text added once.
+    fn backfill_search_text(&mut self) {
+        let missing: Vec<String> = self
+            .index
+            .templates
+            .iter()
+            .filter(|m| !m.deleted && m.text.is_empty())
+            .map(|m| m.id.clone())
+            .collect();
+        let mut changed = false;
+        for id in missing {
+            if let Ok(project) = self.load(&id) {
+                let text = search_text(&project);
+                if let Some(m) = self.index.templates.iter_mut().find(|m| m.id == id) {
+                    m.text = if text.is_empty() { " ".into() } else { text };
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let _ = self.write_index();
+        }
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn write_index(&self) -> Result<(), String> {
+        let json = serde_json::to_vec_pretty(&self.index).map_err(|e| e.to_string())?;
+        formats::write_atomic(&self.dir.join("index.json"), &json)
+    }
+
+    /// Visible templates, most recently changed first.
+    pub fn list(&self) -> Vec<Meta> {
+        let mut out: Vec<Meta> = self
+            .index
+            .templates
+            .iter()
+            .filter(|m| !m.deleted)
+            .cloned()
+            .collect();
+        // Newest first; ties (saved in the same moment) by creation, then id, so the list
+        // never reorders by itself between frames or runs.
+        out.sort_by(|a, b| {
+            (Self::stamp_of(b), b.created, &b.id).cmp(&(Self::stamp_of(a), a.created, &a.id))
+        });
+        out
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Meta> {
+        self.index
+            .templates
+            .iter()
+            .find(|m| m.id == id && !m.deleted)
+    }
+
+    pub fn find_by_source(&self, path: &Path) -> Option<&Meta> {
+        self.index
+            .templates
+            .iter()
+            .find(|m| !m.deleted && m.source.as_deref().is_some_and(|s| same_path(s, path)))
+    }
+
+    pub fn project_path(&self, id: &str) -> PathBuf {
+        self.dir.join(format!("{id}.lsp"))
+    }
+
+    pub fn thumbnail_path(&self, id: &str) -> PathBuf {
+        self.dir.join(format!("{id}.png"))
+    }
+
+    /// Stores a template. Reuses `id` when given, else the entry imported from `source`,
+    /// else creates a new one. Returns the id.
+    pub fn store(
+        &mut self,
+        project: &Project,
+        id: Option<&str>,
+        source: Option<&Path>,
+        font: &FontArc,
+    ) -> Result<String, String> {
+        let existing = id
+            .and_then(|i| self.get(i))
+            .or_else(|| source.and_then(|s| self.find_by_source(s)))
+            .map(|m| m.id.clone());
+        let id = existing.clone().unwrap_or_else(new_id);
+        let mut copy = project.clone();
+        copy.wdfx_meta.retain(|k, _| !k.starts_with("bt"));
+        let json = serde_json::to_vec(&copy).map_err(|e| e.to_string())?;
+        formats::write_atomic(&self.project_path(&id), &json)?;
+        let _ = self.write_thumbnail(&id, project, font);
+        let format = source
+            .map(|s| match formats::Format::of(s) {
+                formats::Format::Btw => "btw",
+                formats::Format::Wdfx => "wdfx",
+                formats::Format::Project => "lsp",
+            })
+            .unwrap_or("lsp")
+            .to_string();
+        let t = now();
+        let meta = Meta {
+            id: id.clone(),
+            name: if project.name.trim().is_empty() {
+                source
+                    .map(formats::file_stem)
+                    .unwrap_or_else(|| "Untitled label".into())
+            } else {
+                project.name.clone()
+            },
+            tag: project.tag.clone(),
+            width: project.width,
+            height: project.height,
+            source: source.map(|s| s.to_string_lossy().into_owned()),
+            format,
+            created: t,
+            modified: t,
+            revision: 1,
+            records: project.data.as_ref().map_or(0, |d| d.count()),
+            objects: project.elements.len(),
+            deleted: false,
+            text: search_text(project),
+            cloud: false,
+            synced: 0,
+            stamp: now_ms(),
+            favourite: false,
+        };
+        match self.index.templates.iter_mut().find(|m| m.id == id) {
+            Some(old) => {
+                let created = old.created;
+                let revision = old.revision + 1;
+                let source = meta.source.clone().or(old.source.clone());
+                let format = if meta.source.is_some() {
+                    meta.format.clone()
+                } else {
+                    old.format.clone()
+                };
+                *old = Meta {
+                    created,
+                    revision,
+                    source,
+                    format,
+                    cloud: old.cloud,
+                    synced: old.synced,
+                    favourite: old.favourite,
+                    ..meta
+                };
+            }
+            None => self.index.templates.push(meta),
+        }
+        self.write_index()?;
+        Ok(id)
+    }
+
+    fn write_thumbnail(&self, id: &str, project: &Project, font: &FontArc) -> Result<(), String> {
+        // Render at printer resolution and scale down: fine barcodes cannot be drawn at
+        // thumbnail resolution and would fail the whole render.
+        let longest = project.width.max(project.height).max(1.);
+        let dpi = (360. / longest * 25.4).clamp(72., 300.);
+        let image = [dpi, 203., 300., 600.]
+            .into_iter()
+            .filter(|d| *d >= dpi)
+            .find_map(|d| {
+                crate::render::render_preview_row(
+                    project,
+                    Calibration::default(),
+                    d,
+                    font,
+                    false,
+                    0,
+                )
+                .ok()
+            })
+            .ok_or("Label cannot be rendered")?;
+        let k = (360. / image.width().max(image.height()) as f32).min(1.);
+        let (w, h) = (
+            (image.width() as f32 * k).round().max(1.),
+            (image.height() as f32 * k).round().max(1.),
+        );
+        image::imageops::resize(
+            &image,
+            w as u32,
+            h as u32,
+            image::imageops::FilterType::Triangle,
+        )
+        .save(self.thumbnail_path(id))
+        .map_err(|e| e.to_string())
+    }
+
+    /// Recreates a missing thumbnail. Returns whether one now exists.
+    pub fn ensure_thumbnail(&self, id: &str, font: &FontArc) -> bool {
+        self.thumbnail_path(id).exists()
+            || self
+                .load(id)
+                .is_ok_and(|p| self.write_thumbnail(id, &p, font).is_ok())
+    }
+
+    pub fn load(&self, id: &str) -> Result<Project, String> {
+        let bytes =
+            std::fs::read(self.project_path(id)).map_err(|e| format!("Template file: {e}"))?;
+        let mut project: Project =
+            serde_json::from_slice(&bytes).map_err(|e| format!("Template file: {e}"))?;
+        project.normalize();
+        project.validate()?;
+        Ok(project)
+    }
+
+    pub fn rename(&mut self, id: &str, name: &str, tag: &str) -> Result<(), String> {
+        let mut project = self.load(id)?;
+        project.name = name.to_string();
+        project.tag = tag.to_string();
+        let json = serde_json::to_vec(&project).map_err(|e| e.to_string())?;
+        formats::write_atomic(&self.project_path(id), &json)?;
+        if let Some(m) = self.index.templates.iter_mut().find(|m| m.id == id) {
+            m.name = name.to_string();
+            m.tag = tag.to_string();
+            m.modified = now();
+            m.stamp = now_ms();
+            m.revision += 1;
+        }
+        self.write_index()
+    }
+
+    pub fn duplicate(&mut self, id: &str, font: &FontArc) -> Result<String, String> {
+        let mut project = self.load(id)?;
+        project.name = format!(
+            "{} copy",
+            self.get(id).map_or("Template", |m| m.name.as_str())
+        );
+        self.store(&project, None, None, font)
+    }
+
+    /// Removes the files and keeps a tombstone in the index.
+    pub fn delete(&mut self, id: &str) -> Result<(), String> {
+        let _ = std::fs::remove_file(self.project_path(id));
+        let _ = std::fs::remove_file(self.thumbnail_path(id));
+        if let Some(m) = self.index.templates.iter_mut().find(|m| m.id == id) {
+            m.deleted = true;
+            m.modified = now();
+            m.stamp = now_ms();
+            m.revision += 1;
+        }
+        self.write_index()
+    }
+
+    // ---------------- cloud sync ----------------
+
+    /// Every entry, deleted ones included (a sync sends deletions too).
+    pub fn entries(&self) -> &[Meta] {
+        &self.index.templates
+    }
+
+    /// When an entry last changed, in milliseconds.
+    pub fn stamp_of(m: &Meta) -> u64 {
+        if m.stamp > 0 {
+            m.stamp
+        } else {
+            m.modified * 1000
+        }
+    }
+
+    /// Chooses whether a template is kept in the cloud.
+    pub fn set_cloud(&mut self, id: &str, on: bool) -> Result<(), String> {
+        let m = self
+            .index
+            .templates
+            .iter_mut()
+            .find(|m| m.id == id && !m.deleted)
+            .ok_or("No such template")?;
+        if m.cloud != on {
+            m.cloud = on;
+            m.stamp = now_ms();
+        }
+        self.write_index()
+    }
+
+    pub fn set_favourite(&mut self, id: &str, on: bool) -> Result<(), String> {
+        let m = self
+            .index
+            .templates
+            .iter_mut()
+            .find(|m| m.id == id && !m.deleted)
+            .ok_or("No such template")?;
+        m.favourite = on;
+        self.write_index()
+    }
+
+    /// Records that the cloud now holds `revision` of a template (0: it holds none).
+    pub fn mark_synced(&mut self, id: &str, revision: u64) -> Result<(), String> {
+        if let Some(m) = self.index.templates.iter_mut().find(|m| m.id == id) {
+            m.synced = revision;
+        }
+        self.write_index()
+    }
+
+    /// Stores a template that arrived from another device under its own id.
+    pub fn apply_remote(
+        &mut self,
+        id: &str,
+        bytes: &[u8],
+        stamp: u64,
+        font: &FontArc,
+    ) -> Result<(), String> {
+        let mut project: Project =
+            serde_json::from_slice(bytes).map_err(|e| format!("Template from the cloud: {e}"))?;
+        project.normalize();
+        project.validate()?;
+        formats::write_atomic(&self.project_path(id), bytes)?;
+        let _ = self.write_thumbnail(id, &project, font);
+        let old = self.index.templates.iter().find(|m| m.id == id).cloned();
+        let revision = old.as_ref().map_or(1, |m| m.revision + 1);
+        let meta = Meta {
+            id: id.to_string(),
+            name: if project.name.trim().is_empty() {
+                "Untitled label".into()
+            } else {
+                project.name.clone()
+            },
+            tag: project.tag.clone(),
+            width: project.width,
+            height: project.height,
+            source: old.as_ref().and_then(|m| m.source.clone()),
+            format: old
+                .as_ref()
+                .map_or_else(|| "lsp".to_string(), |m| m.format.clone()),
+            created: old.as_ref().map_or(stamp / 1000, |m| m.created),
+            modified: stamp / 1000,
+            revision,
+            records: project.data.as_ref().map_or(0, |d| d.count()),
+            objects: project.elements.len(),
+            deleted: false,
+            text: search_text(&project),
+            cloud: true,
+            synced: revision,
+            stamp,
+            favourite: old.as_ref().is_some_and(|m| m.favourite),
+        };
+        match self.index.templates.iter_mut().find(|m| m.id == id) {
+            Some(slot) => *slot = meta,
+            None => self.index.templates.push(meta),
+        }
+        self.write_index()
+    }
+
+    /// A template was deleted on another device (`keep`: only taken out of the cloud).
+    pub fn apply_remote_delete(&mut self, id: &str, stamp: u64, keep: bool) -> Result<(), String> {
+        let Some(m) = self.index.templates.iter_mut().find(|m| m.id == id) else {
+            return Ok(());
+        };
+        if keep || m.deleted {
+            m.cloud = false;
+            m.synced = 0;
+        } else {
+            m.deleted = true;
+            m.modified = stamp / 1000;
+            m.stamp = stamp;
+            m.revision += 1;
+            m.synced = m.revision;
+            let _ = std::fs::remove_file(self.project_path(id));
+            let _ = std::fs::remove_file(self.thumbnail_path(id));
+        }
+        self.write_index()
+    }
+
+    /// Imports files into the library; returns (imported, errors).
+    pub fn import_files(&mut self, paths: &[PathBuf], font: &FontArc) -> (usize, Vec<String>) {
+        let mut ok = 0;
+        let mut errors = Vec::new();
+        for path in paths {
+            match formats::open(path, font)
+                .and_then(|(p, _)| self.store(&p, None, Some(path), font))
+            {
+                Ok(_) => ok += 1,
+                Err(e) => errors.push(format!("{}: {e}", formats::file_stem(path))),
+            }
+        }
+        (ok, errors)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Element, Kind};
+
+    fn temp_library(name: &str) -> Library {
+        let dir = std::env::temp_dir().join(format!("ls-library-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Library::open(dir).unwrap()
+    }
+
+    #[test]
+    fn search_matches_words_in_any_order_and_inside_labels() {
+        let font = crate::render::load_font().unwrap();
+        let mut lib = temp_library("search");
+        let mut p = Project {
+            name: "X1 YW MRP 60x40".into(),
+            width: 60.,
+            height: 40.,
+            ..Default::default()
+        };
+        p.elements = vec![Element::new(
+            Kind::Text,
+            "Country of Origin: India",
+            2.,
+            2.,
+            40.,
+            6.,
+        )];
+        p.data = Some(std::sync::Arc::new(crate::data::DataSource {
+            source_rows: Vec::new(),
+            name: "stock.csv".into(),
+            sheet: String::new(),
+            headers: vec!["SKU".into()],
+            rows: vec![vec!["LMX2PTPU-BL".into()]],
+        }));
+        let id = lib.store(&p, None, None, &font).unwrap();
+        let m = lib.get(&id).unwrap();
+        for q in [
+            "x1 mrp", "MRP x1", "60x40", "  ", "india", "lmx2ptpu", "x1 india",
+        ] {
+            assert!(m.matches(q), "{q}");
+        }
+        for q in ["x9 mrp", "mrp zebra"] {
+            assert!(!m.matches(q), "{q}");
+        }
+        // Older index entries without text get it on the next open.
+        lib.index.templates[0].text.clear();
+        lib.write_index().unwrap();
+        let reopened = Library::open(lib.dir().to_path_buf()).unwrap();
+        assert!(reopened.get(&id).unwrap().matches("india"));
+    }
+
+    #[test]
+    fn stores_updates_renames_duplicates_and_deletes() {
+        let font = crate::render::load_font().unwrap();
+        let mut lib = temp_library("crud");
+        let mut p = Project::default();
+        p.name = "Price tag".into();
+        let id = lib.store(&p, None, None, &font).unwrap();
+        assert!(lib.thumbnail_path(&id).exists());
+        assert_eq!(lib.list().len(), 1);
+
+        p.elements.push(Element::new(Kind::Qr, "X", 1., 1., 8., 8.));
+        let same = lib.store(&p, Some(&id), None, &font).unwrap();
+        assert_eq!(same, id);
+        let meta = lib.get(&id).unwrap().clone();
+        assert_eq!((meta.revision, meta.objects), (2, 2));
+        assert_eq!(lib.load(&id).unwrap().elements.len(), 2);
+
+        lib.rename(&id, "Shelf tag", "retail").unwrap();
+        assert_eq!(lib.load(&id).unwrap().name, "Shelf tag");
+        let copy = lib.duplicate(&id, &font).unwrap();
+        assert_ne!(copy, id);
+        assert_eq!(lib.list().len(), 2);
+
+        lib.delete(&id).unwrap();
+        assert_eq!(lib.list().len(), 1);
+        assert!(!lib.project_path(&id).exists());
+        // The index survives a reload, tombstone included.
+        let reopened = Library::open(lib.dir().to_path_buf()).unwrap();
+        assert_eq!(reopened.list().len(), 1);
+        assert!(reopened
+            .index
+            .templates
+            .iter()
+            .any(|m| m.id == id && m.deleted));
+        let _ = std::fs::remove_dir_all(lib.dir());
+    }
+
+    #[test]
+    fn importing_the_same_file_twice_updates_one_entry() {
+        let font = crate::render::load_font().unwrap();
+        let mut lib = temp_library("import");
+        let Some(sample) = crate::fixtures::path("btw/Yellow-Yellow.btw") else { return };
+        let (ok, errors) = lib.import_files(&[sample.clone(), sample.clone()], &font);
+        assert_eq!((ok, errors.len()), (2, 0));
+        let list = lib.list();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].format, "btw");
+        assert_eq!(list[0].revision, 2);
+        assert!(lib.find_by_source(&sample).is_some());
+        let _ = std::fs::remove_dir_all(lib.dir());
+    }
+}

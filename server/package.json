@@ -1,0 +1,21 @@
+{
+  "name": "ll-studio-server",
+  "private": true,
+  "version": "0.1.0",
+  "description": "LL Studio community server: sync, printing through other devices and a shared team library, on your own self-hosted Convex",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "deploy": "convex deploy -y",
+    "typecheck": "tsc -p convex --noEmit",
+    "test": "node test/smoke.mjs && node test/community.mjs && node test/relay.mjs http://127.0.0.1:3210"
+  },
+  "dependencies": {
+    "convex": "^1.51.0",
+    "nodemailer": "^7.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/nodemailer": "^6.4.0",
+    "typescript": "^5.6.0"
+  }
+}

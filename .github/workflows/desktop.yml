@@ -1,0 +1,52 @@
+# Builds the desktop app for Windows, Linux and macOS (Intel and Apple silicon) with the
+# PDF engine next to it. Run by hand (Actions > Desktop builds > Run workflow) once the
+# repository is on GitHub. macOS builds are unsigned until an Apple developer certificate
+# is added (codesign + notarytool).
+name: Desktop builds
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            pdfium: win-x64
+            lib: bin/pdfium.dll
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            pdfium: linux-x64
+            lib: lib/libpdfium.so
+          - os: macos-14
+            target: aarch64-apple-darwin
+            pdfium: mac-arm64
+            lib: lib/libpdfium.dylib
+          - os: macos-13
+            target: x86_64-apple-darwin
+            pdfium: mac-x64
+            lib: lib/libpdfium.dylib
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libssl-dev libdbus-1-dev libudev-dev libgtk-3-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev
+      - name: Build
+        run: cargo build --release --bin label-studio --target ${{ matrix.target }}
+      - name: PDF engine (PDFium 7123)
+        shell: bash
+        run: |
+          mkdir -p pdfium out
+          curl -sSL "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F7123/pdfium-${{ matrix.pdfium }}.tgz" | tar -xz -C pdfium
+          cp pdfium/${{ matrix.lib }} out/
+          cp target/${{ matrix.target }}/release/label-studio* out/ || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ll-studio-${{ matrix.target }}
+          path: out/

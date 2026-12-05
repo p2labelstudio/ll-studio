@@ -1,0 +1,7 @@
+node_modules
+.next
+out
+.taste-skill
+next-env.d.ts
+*.tsbuildinfo
+.wrangler

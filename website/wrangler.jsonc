@@ -1,0 +1,18 @@
+// The website (p2label.com) on Cloudflare Workers: `npm run build`, then `npx wrangler deploy`.
+{
+  "name": "llstudio-website",
+  "account_id": "c7d17bcdb92f1d1424042e26a45ddf94",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "out",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*"]
+  },
+  "routes": [
+    { "pattern": "p2label.com", "custom_domain": true },
+    { "pattern": "www.p2label.com", "custom_domain": true }
+  ],
+  "workers_dev": true
+}

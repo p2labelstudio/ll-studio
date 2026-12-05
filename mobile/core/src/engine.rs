@@ -1,0 +1,705 @@
+//! The label engine behind the Android app: template library, the open label with
+//! undo, rendering and printer-language encoding. Plain Rust (tested on the desktop);
+//! `lib.rs` exposes it over JNI with JSON and byte arrays.
+use label_studio::{
+    data,
+    formats,
+    library::{Library, Meta},
+    model::{BarcodeFormat, Calibration, Element, Kind, Project, ShapeKind, MAX_ELEMENTS},
+    print::lang::{self, MediaSettings},
+    render,
+};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+const HISTORY: usize = 60;
+
+pub struct Doc {
+    pub project: Project,
+    pub id: Option<String>,
+    undo: Vec<Project>,
+    redo: Vec<Project>,
+    pub dirty: bool,
+}
+
+impl Doc {
+    pub fn new(project: Project, id: Option<String>, dirty: bool) -> Self {
+        Self { project, id, undo: Vec::new(), redo: Vec::new(), dirty }
+    }
+}
+
+pub struct Engine {
+    pub(crate) font: ab_glyph::FontArc,
+    pub(crate) library: Library,
+    pub(crate) doc: Option<Doc>,
+    /// Folder for thumbnails and files made to share.
+    pub(crate) cache: PathBuf,
+}
+
+fn meta_json(m: &Meta, library: &Library) -> Value {
+    json!({
+        "id": m.id,
+        "name": m.name,
+        "tag": m.tag,
+        "width": m.width,
+        "height": m.height,
+        "format": m.format,
+        "records": m.records,
+        "objects": m.objects,
+        "modified": m.modified,
+        "revision": m.revision,
+        "favourite": m.favourite,
+        "cloud": m.cloud,
+        "synced": m.cloud && m.synced == m.revision,
+        "thumb": library.thumbnail_path(&m.id).to_string_lossy(),
+    })
+}
+
+/// Merges `patch` into `target` (objects recursively, everything else replaced).
+fn merge(target: &mut Value, patch: &Value) {
+    match (target, patch) {
+        (Value::Object(t), Value::Object(p)) => {
+            for (k, v) in p {
+                merge(t.entry(k.clone()).or_insert(Value::Null), v);
+            }
+        }
+        (t, p) => *t = p.clone(),
+    }
+}
+
+pub(crate) fn pages(p: &Project) -> usize {
+    p.records().div_ceil(p.grid.count().max(1)).max(1)
+}
+
+impl Engine {
+    /// `files`: app storage (the library lives in `files/Templates`); `cache`: for the
+    /// font index; `fonts`: extra fonts shipped with the app.
+    pub fn new(files: &Path, cache: &Path, fonts: Option<&Path>) -> Result<Self, String> {
+        // The library and font modules read their locations from the environment.
+        unsafe {
+            std::env::set_var("LABEL_STUDIO_CACHE", cache);
+            if let Some(f) = fonts {
+                std::env::set_var("LABEL_STUDIO_FONTS", f);
+            }
+            std::env::set_var("LABEL_STUDIO_USER_FONTS", files.join("Fonts"));
+        }
+        let font = render::load_font()?;
+        let library = Library::open(files.join("Templates"))?;
+        Ok(Self {
+            font,
+            library,
+            doc: None,
+            cache: cache.to_path_buf(),
+        })
+    }
+
+    // ---------------- library ----------------
+
+    pub fn list(&self, query: &str) -> Value {
+        let items: Vec<Value> = self
+            .library
+            .list()
+            .iter()
+            .filter(|m| m.matches(query))
+            .map(|m| meta_json(m, &self.library))
+            .collect();
+        Value::Array(items)
+    }
+
+    /// Imports a .btw, .wdfx or .lsp file; returns its template id.
+    pub fn import(&mut self, path: &Path) -> Result<String, String> {
+        let (project, _) = formats::open(path, &self.font)?;
+        self.library.store(&project, None, Some(path), &self.font)
+    }
+
+    pub fn rename(&mut self, id: &str, name: &str, tag: &str) -> Result<(), String> {
+        self.library.rename(id, name, tag)
+    }
+
+    pub fn duplicate_template(&mut self, id: &str) -> Result<String, String> {
+        self.library.duplicate(id, &self.font)
+    }
+
+    pub fn delete_template(&mut self, id: &str) -> Result<(), String> {
+        if self.doc.as_ref().and_then(|d| d.id.as_deref()) == Some(id) {
+            self.doc = None;
+        }
+        self.library.delete(id)
+    }
+
+    // ---------------- the open label ----------------
+
+    pub fn open(&mut self, id: &str) -> Result<Value, String> {
+        let project = self.library.load(id)?;
+        self.doc = Some(Doc {
+            project,
+            id: Some(id.to_string()),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            dirty: false,
+        });
+        self.info()
+    }
+
+    pub fn create(&mut self, width: f32, height: f32, name: &str) -> Result<Value, String> {
+        let project = Project {
+            name: name.to_string(),
+            width: width.clamp(5., 300.),
+            height: height.clamp(5., 1000.),
+            elements: Vec::new(),
+            ..Default::default()
+        };
+        self.doc = Some(Doc {
+            project,
+            id: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            dirty: true,
+        });
+        self.info()
+    }
+
+    pub(crate) fn doc(&self) -> Result<&Doc, String> {
+        self.doc.as_ref().ok_or_else(|| "No label is open".to_string())
+    }
+
+    /// Records an undo step and returns the project for editing.
+    pub(crate) fn edit(&mut self) -> Result<&mut Project, String> {
+        let doc = self.doc.as_mut().ok_or("No label is open")?;
+        doc.undo.push(doc.project.clone());
+        if doc.undo.len() > HISTORY {
+            doc.undo.remove(0);
+        }
+        doc.redo.clear();
+        doc.dirty = true;
+        Ok(&mut doc.project)
+    }
+
+    pub fn info(&self) -> Result<Value, String> {
+        let doc = self.doc()?;
+        let p = &doc.project;
+        let elements: Vec<Value> = p
+            .elements
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let mut v = serde_json::to_value(e).unwrap_or(Value::Null);
+                // Embedded image bytes are large and not needed by the UI.
+                if let Value::Object(o) = &mut v {
+                    o.remove("image");
+                    o.remove("native");
+                    o.remove("wdfx_meta");
+                    o.insert("index".into(), json!(i));
+                    o.insert("display".into(), json!(render::display_name(e)));
+                    o.insert("kind_label".into(), json!(e.kind.label()));
+                    if let ShapeKind::Border(style) = e.shape {
+                        o.insert("shape".into(), json!("Border"));
+                        o.insert("border".into(), json!(style.id()));
+                    }
+                }
+                v
+            })
+            .collect();
+        let data = p.data.as_ref().map(|d| {
+            json!({ "name": d.name, "headers": d.headers, "records": d.count() })
+        });
+        Ok(json!({
+            "id": doc.id,
+            "name": p.name,
+            "tag": p.tag,
+            "width": p.width,
+            "height": p.height,
+            "columns": p.grid.columns,
+            "rows": p.grid.rows,
+            "darkness": p.print_darkness,
+            "speed": p.print_speed,
+            "gap": p.gap_mm,
+            "gap_x": p.grid.gap_x,
+            "offset_x": p.offset_x,
+            "offset_y": p.offset_y,
+            "flip": p.print_flip,
+            "rotate": p.print_rotate,
+            "round": p.corner_radius_mm > 0. && p.corner_radius_mm >= p.width.min(p.height) / 2. - 0.01,
+            "series": p.series,
+            "copies_column": p.copies_column,
+            "edit_each": p.edit_each,
+            "pages": pages(p),
+            "data": data,
+            "elements": elements,
+            "dirty": doc.dirty,
+            "can_undo": !doc.undo.is_empty(),
+            "can_redo": !doc.redo.is_empty(),
+        }))
+    }
+
+    /// The label for one page (data record row) as opaque RGBA on white.
+    pub fn render(&self, page: usize, dpi: f32) -> Result<(u32, u32, Vec<u8>), String> {
+        let doc = self.doc()?;
+        let page = page.min(pages(&doc.project) - 1);
+        let mut img = render::render_preview_row(&doc.project, Calibration::default(), dpi.clamp(20., 600.), &self.font, false, page)?;
+        for p in img.pixels_mut() {
+            let a = p[3] as u32;
+            for c in 0..3 {
+                p[c] = ((p[c] as u32 * a + 255 * (255 - a)) / 255) as u8;
+            }
+            p[3] = 255;
+        }
+        Ok((img.width(), img.height(), img.into_raw()))
+    }
+
+    /// Changes one object: `patch` holds the fields to change, in the project's JSON form.
+    pub fn update(&mut self, index: usize, patch: &Value) -> Result<(), String> {
+        let current = self.doc()?.project.elements.get(index).cloned().ok_or("No such object")?;
+        let before = serde_json::to_value(&current).map_err(|e| e.to_string())?;
+        let mut value = before.clone();
+        let mut patch = patch.clone();
+        // A border style is sent by its id.
+        if let Some(id) = patch.get("border").and_then(Value::as_str).map(str::to_string) {
+            let style = label_studio::borders::BorderStyle::from_id(&id).ok_or("Unknown border")?;
+            if let Value::Object(o) = &mut patch {
+                o.remove("border");
+                o.insert("shape".into(), serde_json::to_value(ShapeKind::Border(style)).map_err(|e| e.to_string())?);
+            }
+        }
+        merge(&mut value, &patch);
+        let mut updated: Element = serde_json::from_value(value).map_err(|e| format!("Invalid change: {e}"))?;
+        updated.width = updated.width.max(0.5);
+        updated.height = updated.height.max(0.2);
+        if serde_json::to_value(&updated).ok().as_ref() == Some(&before) {
+            return Ok(());
+        }
+        self.edit()?.elements[index] = updated;
+        Ok(())
+    }
+
+    /// Changes label settings: name, tag, width, height, columns, rows, darkness, speed, gap.
+    pub fn update_label(&mut self, patch: &Value) -> Result<(), String> {
+        let p = self.edit()?;
+        let f = |k: &str| patch.get(k).and_then(Value::as_f64);
+        if let Some(v) = patch.get("name").and_then(Value::as_str) {
+            p.name = v.to_string();
+        }
+        if let Some(v) = patch.get("tag").and_then(Value::as_str) {
+            p.tag = v.to_string();
+        }
+        if let Some(v) = f("width") {
+            p.width = (v as f32).clamp(5., 300.);
+        }
+        if let Some(v) = f("height") {
+            p.height = (v as f32).clamp(5., 1000.);
+        }
+        if let Some(v) = f("columns") {
+            p.grid.columns = (v as u8).clamp(1, 20);
+        }
+        if let Some(v) = f("rows") {
+            p.grid.rows = (v as u8).clamp(1, 20);
+        }
+        if let Some(v) = f("darkness") {
+            p.print_darkness = (v as u8).clamp(1, 15);
+        }
+        if let Some(v) = f("speed") {
+            p.print_speed = (v as u8).min(14);
+        }
+        if let Some(v) = f("gap") {
+            p.gap_mm = (v as f32).clamp(0., 30.);
+        }
+        if let Some(v) = f("offset_x") {
+            p.offset_x = (v as f32).clamp(-30., 30.);
+        }
+        if let Some(v) = f("offset_y") {
+            p.offset_y = (v as f32).clamp(-30., 30.);
+        }
+        if let Some(v) = patch.get("flip").and_then(Value::as_bool) {
+            p.print_flip = v;
+        }
+        if let Some(v) = f("rotate") {
+            p.print_rotate = if v < 0. { -1 } else { ((v as i16) / 90 * 90) % 360 };
+        }
+        if let Some(v) = f("gap_x") {
+            p.grid.gap_x = (v as f32).clamp(0., 30.);
+        }
+        if let Some(v) = f("series") {
+            p.series = (v as u32).clamp(0, label_studio::model::MAX_SERIES);
+        }
+        if let Some(v) = patch.get("edit_each").and_then(Value::as_bool) {
+            p.edit_each = v;
+        }
+        if let Some(v) = patch.get("round").and_then(Value::as_bool) {
+            p.corner_radius_mm = if v { p.width.min(p.height) / 2. } else { 0. };
+        }
+        if let Some(v) = patch.get("copies_column") {
+            p.copies_column = v.as_str().filter(|s| !s.is_empty()).map(str::to_string);
+        }
+        Ok(())
+    }
+
+    /// Adds an object near the top-left of the label; returns its index.
+    pub fn add(&mut self, kind: &str) -> Result<usize, String> {
+        let p = &self.doc()?.project;
+        if p.elements.len() >= MAX_ELEMENTS {
+            return Err("This label already holds the maximum number of objects".into());
+        }
+        let (w, h) = (p.width, p.height);
+        let fit = |v: f32, max: f32| v.min(max - 2.).max(2.);
+        let e = match kind {
+            "barcode" => {
+                let mut e = Element::new(Kind::Barcode, "123456789012", 2., 2., fit(w * 0.6, w), fit(h * 0.4, h));
+                e.human_readable = true;
+                e
+            }
+            "qr" => {
+                let side = fit(w.min(h) * 0.5, w.min(h));
+                Element::new(Kind::Qr, "https://example.com", 2., 2., side, side)
+            }
+            "rect" => {
+                let mut e = Element::new(Kind::Rectangle, "", 2., 2., fit(w * 0.4, w), fit(h * 0.4, h));
+                e.shape = ShapeKind::default();
+                e
+            }
+            "line" => Element::new(Kind::Line, "", 2., h / 2., fit(w * 0.6, w), 0.3),
+            "date" => Element::new(Kind::Time, "%d.%m.%Y", 2., 2., fit(w * 0.4, w), fit(5., h)),
+            _ => Element::new(Kind::Text, "Text", 2., 2., fit(w * 0.5, w), fit(5., h)),
+        };
+        let p = self.edit()?;
+        p.elements.push(e);
+        Ok(p.elements.len() - 1)
+    }
+
+    /// Adds a picture from a file: embedded, kept in proportion within the label, with a
+    /// black-and-white look suggested for thermal printing. Returns its index.
+    pub fn add_image(&mut self, path: &Path, name: &str) -> Result<usize, String> {
+        let p = &self.doc()?.project;
+        if p.elements.len() >= MAX_ELEMENTS {
+            return Err("This label already holds the maximum number of objects".into());
+        }
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let img = image::load_from_memory(&bytes).map_err(|_| "That file is not a picture LL Studio can read".to_string())?;
+        let ratio = img.height() as f32 / img.width().max(1) as f32;
+        let (mut w, mut h) = (p.width * 0.6, p.width * 0.6 * ratio);
+        if h > p.height * 0.9 {
+            h = p.height * 0.9;
+            w = h / ratio.max(0.01);
+        }
+        let mut e = Element::new(Kind::Image, name, (p.width - w) / 2., (p.height - h) / 2., w, h);
+        e.image = Some(label_studio::model::EmbeddedImage { source: name.to_string(), bytes });
+        e.image_look = label_studio::model::ImageLook::suggest(&img);
+        let p = self.edit()?;
+        p.elements.push(e);
+        Ok(p.elements.len() - 1)
+    }
+
+    pub fn remove(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.doc()?.project.elements.len() {
+            return Err("No such object".into());
+        }
+        self.edit()?.elements.remove(index);
+        Ok(())
+    }
+
+    pub fn duplicate(&mut self, index: usize) -> Result<usize, String> {
+        let mut e = self.doc()?.project.elements.get(index).cloned().ok_or("No such object")?;
+        e.x += 1.;
+        e.y += 1.;
+        e.native = None;
+        let p = self.edit()?;
+        p.elements.push(e);
+        Ok(p.elements.len() - 1)
+    }
+
+    /// Moves an object to the front (`true`) or back.
+    pub fn arrange(&mut self, index: usize, front: bool) -> Result<usize, String> {
+        let len = self.doc()?.project.elements.len();
+        if index >= len {
+            return Err("No such object".into());
+        }
+        let p = self.edit()?;
+        let e = p.elements.remove(index);
+        if front {
+            p.elements.push(e);
+            Ok(len - 1)
+        } else {
+            p.elements.insert(0, e);
+            Ok(0)
+        }
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(doc) = self.doc.as_mut() else { return false };
+        let Some(previous) = doc.undo.pop() else { return false };
+        doc.redo.push(std::mem::replace(&mut doc.project, previous));
+        doc.dirty = true;
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(doc) = self.doc.as_mut() else { return false };
+        let Some(next) = doc.redo.pop() else { return false };
+        doc.undo.push(std::mem::replace(&mut doc.project, next));
+        doc.dirty = true;
+        true
+    }
+
+    /// Saves the open label to the library; returns its id.
+    pub fn save(&mut self) -> Result<String, String> {
+        let doc = self.doc.as_ref().ok_or("No label is open")?;
+        let id = self.library.store(&doc.project, doc.id.as_deref(), None, &self.font)?;
+        let doc = self.doc.as_mut().unwrap();
+        doc.id = Some(id.clone());
+        doc.dirty = false;
+        Ok(id)
+    }
+
+    /// Attaches a CSV or Excel file as the label's records.
+    pub fn import_data(&mut self, path: &Path) -> Result<usize, String> {
+        let source = data::load(path, 0)?;
+        let count = source.count();
+        self.edit()?.data = Some(std::sync::Arc::new(source));
+        Ok(count)
+    }
+
+    pub fn clear_data(&mut self) -> Result<(), String> {
+        self.edit()?.data = None;
+        Ok(())
+    }
+
+    /// A complete print job in the printer's language.
+    ///
+    /// Options: `language` ("tspl" | "zpl" | "escpos"), `dpi`, `copies`, `pages` (page
+    /// indexes), `darkness`, `speed`, `flip`, `offset_x`/`offset_y` (mm), `max_width_mm`
+    /// (print-head width; wider labels are cropped around the centre, as the media is
+    /// centred on the head), `alignment` (print the numbered ruler instead).
+    pub fn encode(&self, opts: &Value) -> Result<Vec<u8>, String> {
+        // A job from another device brings its own label (with its data and pictures);
+        // the label open here is left alone.
+        let sent: Option<Project> = match opts.get("project").and_then(Value::as_str) {
+            Some(text) => Some(serde_json::from_str(text).map_err(|e| format!("The label sent from the other device could not be read: {e}"))?),
+            None => None,
+        };
+        let p = match &sent {
+            Some(p) => p,
+            None => &self.doc()?.project,
+        };
+        let num = |k: &str, d: f64| opts.get(k).and_then(Value::as_f64).unwrap_or(d);
+        let dpi = num("dpi", 203.).clamp(100., 600.) as u32;
+        let copies = num("copies", 1.).clamp(1., 999.) as u32;
+        let alignment = opts.get("alignment").and_then(Value::as_bool).unwrap_or(false);
+        let total = pages(p);
+        let mut list: Vec<usize> = opts
+            .get("pages")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_f64).map(|v| v as usize).filter(|v| *v < total).collect())
+            .unwrap_or_else(|| vec![0]);
+        // A copies column prints each record its own number of times (0 skips it).
+        if p.copies_column.is_some() && p.grid.count() == 1 && !alignment {
+            list = list.into_iter().flat_map(|row| std::iter::repeat(row).take(p.copies_of(row) as usize)).collect();
+            if list.is_empty() {
+                return Err("The copies column is 0 or blank for every selected label".into());
+            }
+        }
+        if list.is_empty() || alignment {
+            list = vec![0];
+        }
+        let cal = Calibration {
+            // The label's own offsets (from Weida files) plus the printer's adjustment.
+            x: p.offset_x + num("offset_x", 0.) as f32,
+            y: p.offset_y + num("offset_y", 0.) as f32,
+            scale: 100.,
+        };
+        let mut images = list
+            .iter()
+            .map(|row| render::render_row(p, cal, dpi as f32, &self.font, alignment, *row))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut media = MediaSettings {
+            width_mm: p.width,
+            height_mm: p.height,
+            gap_mm: num("gap", p.gap_mm as f64) as f32,
+            darkness: num("darkness", p.print_darkness as f64).clamp(1., 15.) as u8,
+            speed: num("speed", p.print_speed as f64).clamp(0., 14.) as u8,
+            dpi,
+            // The printer's setting and the label's: two flips cancel out.
+            flip: opts.get("flip").and_then(Value::as_bool).unwrap_or(false) ^ p.print_flip,
+        };
+        let head = num("max_width_mm", 0.) as f32;
+        let language = opts.get("language").and_then(Value::as_str).unwrap_or("tspl");
+        if language == "ipp" {
+            // AirPrint / IPP: the printer takes pages, sent from here.
+            let uri = opts.get("uri").and_then(Value::as_str).ok_or("No printer address")?;
+            let target = label_studio::print::ipp::Target::parse(uri)?;
+            for img in images.iter_mut() {
+                label_studio::density::adjust(img, media.darkness);
+            }
+            label_studio::print::ipp::print(&target, &images, dpi, copies)?;
+            return Ok(Vec::new());
+        }
+        let label_maker = matches!(language, "dothan" | "niimbot" | "phomemo_mini" | "phomemo_label" | "cat");
+        if label_maker {
+            // Label makers print across a narrow head: a label wider than the head but
+            // short enough is turned to run along the tape.
+            let head_dots = (head > 1.).then(|| (head * dpi as f32 / 25.4).round() as u32);
+            // The label's own turn, unless the job names one.
+            let label_turn = (p.print_rotate >= 0).then_some(p.print_rotate as u64);
+            let turn = match opts.get("rotate").and_then(Value::as_u64).or(label_turn) {
+                Some(r) => r as u32 % 360,
+                // Only labels much wider than the head turn (tape-style label makers); a
+                // 50 mm label on a 48 mm head prints straight with the edges trimmed.
+                None => match head_dots {
+                    Some(h) if images[0].width() * 4 > h * 5 && images[0].height() <= h => 90,
+                    _ => 0,
+                },
+            };
+            for img in images.iter_mut() {
+                *img = match turn {
+                    90 => image::imageops::rotate90(img),
+                    180 => image::imageops::rotate180(img),
+                    270 => image::imageops::rotate270(img),
+                    _ => continue,
+                };
+            }
+            if language != "dothan" {
+                // Fit the head: crop around the centre, then encode in the brand's protocol.
+                if let Some(h) = head_dots {
+                    for img in images.iter_mut().filter(|i| i.width() > h) {
+                        let x = (img.width() - h) / 2;
+                        *img = image::imageops::crop_imm(img, x, 0, h, img.height()).to_image();
+                    }
+                }
+                use label_studio::print::brands;
+                return Ok(match language {
+                    "niimbot" => brands::niimbot(&images, copies, media.darkness.div_ceil(3)).concat(),
+                    "phomemo_mini" => brands::phomemo_mini(&images, copies),
+                    "phomemo_label" => brands::phomemo_label(&images, copies, media.darkness),
+                    _ => brands::cat(&images, copies, media.darkness),
+                });
+            }
+            // Our darkness is the number WePrint shows (1–15); like WePrint, the printer
+            // gets one less, within the levels it has.
+            let levels = num("darkness_levels", 15.).clamp(2., 255.) as u8;
+            let density = Some(media.darkness.saturating_sub(1).min(levels - 1));
+            let opts = lang::DothanOptions {
+                head_dots,
+                density,
+                keep: match opts.get("keep").and_then(Value::as_str) {
+                    Some("left") => lang::Keep::Left,
+                    Some("centre") => lang::Keep::Centre,
+                    _ => lang::Keep::Right,
+                },
+            };
+            return Ok(lang::dothan(&images, copies, opts));
+        }
+        if head > 1. && head < media.width_mm {
+            let dots = |mm: f32| (mm * dpi as f32 / 25.4).round() as u32;
+            for img in images.iter_mut() {
+                let x = dots((media.width_mm - head) / 2.).min(img.width() - 1);
+                let w = dots(head).min(img.width() - x).max(1);
+                *img = image::imageops::crop_imm(img, x, 0, w, img.height()).to_image();
+            }
+            media.width_mm = head;
+        }
+        Ok(match language {
+            "zpl" => lang::zpl(&images, copies, &media),
+            "escpos" => lang::escpos(&images, copies, &media),
+            _ => lang::tspl(&images, copies, &media),
+        })
+    }
+
+    pub fn barcode_formats() -> Value {
+        Value::Array(
+            BarcodeFormat::ALL
+                .iter()
+                .map(|f| json!({ "value": serde_json::to_value(f).unwrap_or(Value::Null), "label": f.label() }))
+                .collect(),
+        )
+    }
+
+    pub fn fonts() -> Value {
+        json!(label_studio::fonts::families())
+    }
+}
+
+/// Copies an imported document to a private folder under its own name, so formats are
+/// recognised by extension.
+pub fn stage(src: &Path, dir: &Path, name: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let safe: String = name
+        .chars()
+        .map(|c| if "<>:\"/\\|?*".contains(c) { '_' } else { c })
+        .collect();
+    let dest = dir.join(safe);
+    std::fs::copy(src, &dest).map_err(|e| e.to_string())?;
+    Ok(dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn engine(name: &str) -> (Engine, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("labelcore-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        (Engine::new(&dir, &dir, None).unwrap(), dir)
+    }
+    /// A sample label (private fixtures, see src/fixtures.rs of the library).
+    fn fixture(rel: &str) -> Option<PathBuf> {
+        label_studio::fixtures::path(rel)
+    }
+
+    #[test]
+    fn import_open_edit_undo_save_and_print() {
+        let (mut e, _dir) = engine("flow");
+        let Some(sample) = fixture("btw/Protection Plus Black 4 up.btw") else { return };
+        let id = e.import(&sample).unwrap();
+        assert_eq!(e.list("protection black").as_array().unwrap().len(), 1);
+        assert_eq!(e.list("zebra").as_array().unwrap().len(), 0);
+        let info = e.open(&id).unwrap();
+        assert_eq!(info["elements"].as_array().unwrap().len(), 4);
+        assert_eq!(info["elements"][0]["kind"], "Qr");
+
+        e.update(0, &json!({ "x": 20.5, "content": "NEW" })).unwrap();
+        let info = e.info().unwrap();
+        assert_eq!(info["elements"][0]["x"], 20.5);
+        assert_eq!(info["elements"][0]["content"], "NEW");
+        assert!(info["can_undo"].as_bool().unwrap());
+        assert!(e.undo());
+        assert_eq!(e.info().unwrap()["elements"][0]["content"], "LMPR-BL");
+        assert!(e.redo());
+
+        let added = e.add("barcode").unwrap();
+        assert_eq!(added, 4);
+        e.update(added, &json!({ "style": { "bold": true } })).unwrap();
+        assert!(e.update(added, &json!({ "kind": "Nonsense" })).is_err());
+
+        let (w, h, rgba) = e.render(0, 203.).unwrap();
+        assert_eq!(rgba.len(), (w * h * 4) as usize);
+        assert!(rgba.chunks(4).any(|p| p[0] == 0), "ink rendered");
+        assert!(rgba.chunks(4).all(|p| p[3] == 255), "opaque for Android bitmaps");
+
+        let job = e.encode(&json!({ "language": "tspl", "copies": 2, "max_width_mm": 106 })).unwrap();
+        let text = String::from_utf8_lossy(&job);
+        assert!(text.starts_with("SIZE 4.173,"), "{}", &text[..40]);
+        assert!(text.contains("PRINT 1,2"));
+        let zpl = e.encode(&json!({ "language": "zpl" })).unwrap();
+        assert!(zpl.starts_with(b"~SD"));
+
+        let saved = e.save().unwrap();
+        assert_eq!(saved, id);
+        assert!(!e.info().unwrap()["dirty"].as_bool().unwrap());
+        assert_eq!(e.list("").as_array().unwrap()[0]["objects"], 5);
+    }
+
+    #[test]
+    fn new_label_with_data_has_one_page_per_record() {
+        let (mut e, dir) = engine("data");
+        e.create(50., 25., "Stock").unwrap();
+        let csv = dir.join("stock.csv");
+        std::fs::write(&csv, "SKU,Price\nA1,10\nA2,20\nA3,30\n").unwrap();
+        assert_eq!(e.import_data(&csv).unwrap(), 3);
+        let i = e.add("text").unwrap();
+        e.update(i, &json!({ "content": "{{SKU}} ₹{{Price}}" })).unwrap();
+        assert_eq!(e.info().unwrap()["pages"], 3);
+        let job = e.encode(&json!({ "pages": [0, 2] })).unwrap();
+        assert_eq!(String::from_utf8_lossy(&job).matches("PRINT 1,1").count(), 2);
+        let id = e.save().unwrap();
+        assert!(e.list("a2").as_array().unwrap().iter().any(|m| m["id"] == id.as_str()), "data is searchable");
+    }
+}

@@ -1,0 +1,903 @@
+//! Account and sync on the desktop: sign in, keep chosen templates, printers and print
+//! history the same as on the phone app. Network calls run on a worker thread; the
+//! template library is only touched on the UI thread (see `crate::sync`).
+use super::theme;
+use ab_glyph::FontArc;
+use eframe::egui::{self, RichText};
+use crate::{
+    library::Library,
+    print::direct,
+    sync::{
+        account::Plan, uint, Cloud, Exchange, Report, UreqHttp, DATA, HISTORY, PRINTER, SETTINGS,
+    },
+};
+use serde_json::{json, Value};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Where suggestions and problem reports go.
+const SUPPORT_EMAIL: &str = "support@example.com";
+
+enum Done {
+    Account(Result<String, String>),
+    Exchanged(Result<Exchange, String>),
+    Summary(Option<Value>),
+    Plan(Result<Plan, String>),
+}
+
+/// How often the plan is checked while the app runs.
+const PLAN_EVERY: Duration = Duration::from_secs(3 * 3600);
+
+pub struct CloudPanel {
+    cloud: Arc<Mutex<Cloud>>,
+    email: String,
+    password: String,
+    creating: bool,
+    working: Option<mpsc::Receiver<Done>>,
+    /// What the worker is doing, shown beside the spinner.
+    stage: &'static str,
+    summary: Option<Value>,
+    /// Whether this PC's printers are offered to the account's other devices.
+    pub share: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    last_attempt: Instant,
+    confirm_delete: bool,
+    /// Account state as last read. The worker holds the cloud while it is on the
+    /// network, so the screen draws from this copy and never waits for it.
+    signed_in: bool,
+    account: String,
+    last_sync: u64,
+    history: Vec<Value>,
+    data_files: Vec<(String, serde_json::Value)>,
+    /// A theme chosen on another device, not yet applied here.
+    theme: Option<bool>,
+    /// Print jobs noted while a sync was running.
+    waiting: Vec<(String, Value)>,
+    /// Set when something worth syncing changed (a save, a print, a cloud toggle).
+    pub dirty: bool,
+    /// The plan as last known (cached on disk; Free when unknown or too old).
+    plan: Plan,
+    /// The plan as the service sent it (usage lists), for the plan window.
+    plan_details: Option<Value>,
+    plan_checked: Option<Instant>,
+    /// The server field on the sign-in page, and whether "Your own server" is chosen.
+    server_input: String,
+    own_server: bool,
+    /// Forgotten password: None, or whether the code was sent.
+    reset: Option<bool>,
+    reset_code: String,
+    /// Changing the password while signed in.
+    change_open: bool,
+    current_password: String,
+    new_password: String,
+}
+
+fn log_plan_problem(e: &str) {
+    eprintln!("plan check: {e}");
+}
+
+fn folder() -> std::path::PathBuf {
+    crate::sync::desktop_folder()
+}
+
+fn device_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .map(|n| format!("PC {n}"))
+        .unwrap_or_else(|_| "Windows PC".into())
+}
+
+fn ago(ms: u64) -> String {
+    if ms == 0 {
+        return "never".into();
+    }
+    chrono::DateTime::from_timestamp_millis(ms as i64)
+        .map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%d %b %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+/// A direct printer in the form the phone app keeps printers, when the phone can reach
+/// the same printer (network, Bluetooth LE, AirPrint).
+fn shared_printer(p: &direct::DirectPrinter) -> Option<(String, Value)> {
+    let (scheme, rest) = p.address.split_once("://")?;
+    let (link, address) = match scheme {
+        "tcp" => ("Tcp", rest.trim_end_matches(":9100").to_string()),
+        "ble" => ("Ble", rest.to_string()),
+        "ipp" => ("Ipp", p.address.clone()),
+        _ => return None,
+    };
+    let id: String = format!("pc-{link}-{address}")
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    Some((
+        id.clone(),
+        json!({ "id": id, "name": p.name, "link": link, "address": address, "dpi": 203, "v2": true }),
+    ))
+}
+
+/// The desktop address of a printer the phone added, if the PC can reach it.
+fn local_address(body: &Value) -> Option<String> {
+    let address = body["address"].as_str().filter(|a| !a.is_empty())?;
+    match body["link"].as_str()? {
+        "Tcp" => Some(format!(
+            "tcp://{address}{}",
+            if address.contains(':') { "" } else { ":9100" }
+        )),
+        "Ble" => Some(format!("ble://{address}")),
+        "Ipp" => Some(if address.contains("://") {
+            address.to_string()
+        } else {
+            format!("ipp://{address}")
+        }),
+        _ => None,
+    }
+}
+
+impl CloudPanel {
+    pub fn new() -> Self {
+        let mut panel = Self {
+            cloud: Arc::new(Mutex::new(Cloud::open(folder()))),
+            email: String::new(),
+            password: String::new(),
+            creating: false,
+            working: None,
+            stage: "",
+            summary: None,
+            share: None,
+            last_attempt: Instant::now() - Duration::from_secs(3600),
+            confirm_delete: false,
+            signed_in: false,
+            account: String::new(),
+            last_sync: 0,
+            history: Vec::new(),
+            data_files: Vec::new(),
+            theme: None,
+            waiting: Vec::new(),
+            dirty: true,
+            plan: Plan::device(),
+            plan_details: None,
+            plan_checked: None,
+            server_input: String::new(),
+            own_server: false,
+            reset: None,
+            reset_code: String::new(),
+            change_open: false,
+            current_password: String::new(),
+            new_password: String::new(),
+        };
+        {
+            let (custom, service) = {
+                let c = panel.cloud();
+                (c.custom_server(), c.service().to_string())
+            };
+            panel.own_server = custom || crate::sync::default_service().is_empty();
+            panel.server_input = if custom { service } else { String::new() };
+        }
+        panel.refresh();
+        panel
+    }
+
+    /// Only while no worker is running (it holds the lock for its whole job).
+    fn cloud(&self) -> std::sync::MutexGuard<'_, Cloud> {
+        self.cloud.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Re-reads the account state after work finished.
+    fn refresh(&mut self) {
+        for (id, body) in std::mem::take(&mut self.waiting) {
+            let _ = self.cloud().put(HISTORY, &id, &body);
+        }
+        let (signed_in, account, last_sync, mut history, data_files) = {
+            let c = self.cloud();
+            (
+                c.signed_in(),
+                c.email().unwrap_or("").to_string(),
+                c.last_sync(),
+                c.list(HISTORY)
+                    .into_iter()
+                    .map(|(_, b)| b)
+                    .collect::<Vec<_>>(),
+                c.list(DATA),
+            )
+        };
+        self.data_files = data_files;
+        let (plan, details) = {
+            let c = self.cloud();
+            (c.plan(), c.plan_details())
+        };
+        (self.plan, self.plan_details) = (plan, details);
+        history.sort_by_key(|b| std::cmp::Reverse(uint(&b["time"]).unwrap_or(0)));
+        (self.signed_in, self.account, self.last_sync, self.history) =
+            (signed_in, account, last_sync, history);
+    }
+
+    pub fn signed_in(&self) -> bool {
+        self.signed_in
+    }
+
+    /// Re-reads the account after an edition signed it in another way (single sign-on).
+    pub fn signed_in_elsewhere(&mut self, ctx: &egui::Context, library: &Library) {
+        self.refresh();
+        self.plan_checked = None;
+        self.dirty = true;
+        self.sync(ctx, library);
+    }
+
+    /// The server chosen on the sign-in page: shows the field, applies a change.
+    fn server_choice(&mut self, ui: &mut egui::Ui) {
+        let pal = theme::palette(ui.ctx());
+        if !crate::sync::default_service().is_empty() {
+            ui.horizontal(|ui| {
+                let mut own = self.own_server;
+                ui.radio_value(&mut own, false, "LL Studio Cloud");
+                ui.radio_value(&mut own, true, "Your own server");
+                if own != self.own_server {
+                    self.own_server = own;
+                    if !own {
+                        let _ = self.cloud().set_server("");
+                    }
+                }
+            });
+        }
+        if !self.own_server {
+            return;
+        }
+        let current = self.cloud().service().to_string();
+        let mut problem = None;
+        ui.horizontal(|ui| {
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut self.server_input)
+                    .hint_text("Server address, e.g. 192.168.1.20:3210")
+                    .desired_width(ui.available_width() - 70.),
+            );
+            let changed = crate::sync::normalize_server(&self.server_input).is_ok_and(|s| s != current);
+            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (ui.add_enabled(changed, egui::Button::new("Use")).clicked() || (changed && enter)) && !self.busy() {
+                let input = self.server_input.clone();
+                let result = self.cloud().set_server(&input);
+                match result {
+                    Ok(()) => {
+                        let now = self.cloud().service().to_string();
+                        self.server_input = now;
+                    }
+                    Err(e) => problem = Some(e),
+                }
+            }
+        });
+        if let Some(e) = problem {
+            ui.colored_label(pal.danger, e);
+        }
+        let current = self.cloud().service().to_string();
+        let note = if current.is_empty() {
+            "Run your own LL Studio server (see server/README.md), then enter its address.".to_string()
+        } else {
+            format!("Signing in to {current}")
+        };
+        ui.label(RichText::new(note).color(pal.muted).small());
+    }
+
+    /// "Forgot your password?": an emailed code, then a new password.
+    fn reset_form(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let code_sent = self.reset.unwrap_or(false);
+        ui.label(RichText::new("Reset your password").strong());
+        ui.add(egui::TextEdit::singleline(&mut self.email).hint_text("Email").desired_width(f32::INFINITY));
+        if !code_sent {
+            let can = self.email.contains('@') && !self.busy();
+            if ui.add_enabled(can, egui::Button::new("Email me a code")).clicked() {
+                let email = self.email.trim().to_string();
+                self.reset = Some(true);
+                self.spawn("Sending…", ctx, move |cloud| {
+                    let sent = cloud.request_reset(&UreqHttp, &email);
+                    Done::Account(sent.map(|_| "If the address has an account, a code is on its way. It works for 30 minutes.".to_string()))
+                });
+            }
+        } else {
+            ui.add(egui::TextEdit::singleline(&mut self.reset_code).hint_text("Code from the email").desired_width(f32::INFINITY));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.password)
+                    .password(true)
+                    .hint_text("New password (at least 8 characters)")
+                    .desired_width(f32::INFINITY),
+            );
+            let ready = self.reset_code.trim().len() >= 6 && self.password.len() >= 8 && !self.busy();
+            if ui.add_enabled(ready, egui::Button::new("Set password and sign in")).clicked() {
+                let (email, code, password) = (self.email.trim().to_string(), self.reset_code.trim().to_string(), self.password.clone());
+                self.reset = None;
+                self.reset_code.clear();
+                self.spawn("Signing in…", ctx, move |cloud| {
+                    let done = cloud.reset_password(&UreqHttp, &email, &code, &password, &device_name());
+                    Done::Account(done.map(|_| "Password changed. Signed in.".to_string()))
+                });
+            }
+        }
+        if ui.link("Back to sign in").clicked() {
+            self.reset = None;
+        }
+    }
+
+    /// Signed in: change the password (other devices are signed out).
+    fn change_password_form(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if !self.change_open {
+            if ui.link("Change password").clicked() {
+                self.change_open = true;
+            }
+            return;
+        }
+        theme::section(ui, "Change password");
+        ui.add(egui::TextEdit::singleline(&mut self.current_password).password(true).hint_text("Current password").desired_width(f32::INFINITY));
+        ui.add(
+            egui::TextEdit::singleline(&mut self.new_password)
+                .password(true)
+                .hint_text("New password (at least 8 characters)")
+                .desired_width(f32::INFINITY),
+        );
+        ui.horizontal(|ui| {
+            let ready = !self.current_password.is_empty() && self.new_password.len() >= 8 && !self.busy();
+            if ui.add_enabled(ready, egui::Button::new("Change")).clicked() {
+                let (current, new) = (std::mem::take(&mut self.current_password), std::mem::take(&mut self.new_password));
+                self.change_open = false;
+                self.spawn("Saving…", ctx, move |cloud| {
+                    let done = cloud.change_password(&UreqHttp, &current, &new);
+                    Done::Account(done.map(|_| "Password changed. Your other devices sign in again.".to_string()))
+                });
+            }
+            if ui.button("Cancel").clicked() {
+                self.change_open = false;
+                self.current_password.clear();
+                self.new_password.clear();
+            }
+        });
+    }
+
+    /// The plan to work with now.
+    pub fn plan(&self) -> &Plan {
+        &self.plan
+    }
+
+    /// The account, for screens that run their own network calls on a worker thread.
+    pub fn handle(&self) -> Arc<Mutex<Cloud>> {
+        self.cloud.clone()
+    }
+
+    /// Asks for the plan again soon (after a purchase, a team change).
+    pub fn recheck_plan(&mut self) {
+        self.plan_checked = None;
+    }
+
+    /// Re-reads the cached plan after another screen changed it.
+    pub fn reload_plan(&mut self) {
+        if !self.busy() {
+            let (plan, details) = {
+                let c = self.cloud();
+                (c.plan(), c.plan_details())
+            };
+            (self.plan, self.plan_details) = (plan, details);
+        } else {
+            self.plan_checked = None;
+        }
+    }
+
+    pub fn plan_details(&self) -> Option<&Value> {
+        self.plan_details.as_ref()
+    }
+
+    pub fn busy(&self) -> bool {
+        self.working.is_some()
+    }
+
+    fn spawn(
+        &mut self,
+        stage: &'static str,
+        ctx: &egui::Context,
+        work: impl FnOnce(&mut Cloud) -> Done + Send + 'static,
+    ) {
+        let (tx, rx) = mpsc::channel();
+        let cloud = self.cloud.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let done = work(&mut cloud.lock().unwrap_or_else(|e| e.into_inner()));
+            let _ = tx.send(done);
+            ctx.request_repaint();
+        });
+        self.working = Some(rx);
+        self.stage = stage;
+        self.last_attempt = Instant::now();
+    }
+
+    /// Starts a sync: what changed here is collected now, the network part runs aside.
+    pub fn sync(&mut self, ctx: &egui::Context, library: &Library) {
+        if self.busy() || !self.signed_in() {
+            return;
+        }
+        // Printers the phone can also use travel with the account.
+        for (id, body) in direct::saved().iter().filter_map(shared_printer) {
+            let _ = self.cloud().put(PRINTER, &id, &body);
+        }
+        let outgoing = self.cloud().outgoing(library);
+        self.dirty = false;
+        self.spawn("Syncing…", ctx, move |cloud| {
+            Done::Exchanged(cloud.exchange(&UreqHttp, outgoing))
+        });
+    }
+
+    /// Keeps a spreadsheet that labels were printed from, so the phone can use it too.
+    pub fn keep_data(&mut self, table: &crate::data::DataSource) {
+        if self.busy() || !self.signed_in() || table.rows.is_empty() {
+            return;
+        }
+        let id: String = table
+            .name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || ".-_".contains(c) {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .take(80)
+            .collect();
+        let id = if id.is_empty() {
+            "data".to_string()
+        } else {
+            id
+        };
+        let body = json!({ "name": table.name, "sheet": table.sheet, "headers": table.headers, "rows": table.rows });
+        if self.cloud().put(DATA, &id, &body).unwrap_or(false) {
+            self.dirty = true;
+            self.refresh();
+        }
+    }
+
+    /// Data files kept in the account (from this PC or the phone): (id, document).
+    pub fn data_files(&self) -> &[(String, serde_json::Value)] {
+        &self.data_files
+    }
+
+    pub fn forget_data(&mut self, id: &str) {
+        if self.busy() {
+            return;
+        }
+        let _ = self.cloud().remove(DATA, id);
+        self.dirty = true;
+        self.refresh();
+    }
+
+    /// Light or dark, shared with the phone. Keeps the phone's language setting.
+    pub fn set_theme(&mut self, dark: bool) {
+        if self.busy() || !self.signed_in() {
+            return;
+        }
+        let mut body = self
+            .cloud()
+            .get(SETTINGS, "app")
+            .unwrap_or_else(|| json!({}));
+        body["theme"] = json!(if dark { "dark" } else { "light" });
+        if self.cloud().put(SETTINGS, "app", &body).unwrap_or(false) {
+            self.dirty = true;
+        }
+    }
+
+    /// A theme chosen on another device since the last call: Some(dark).
+    pub fn take_theme(&mut self) -> Option<bool> {
+        self.theme.take()
+    }
+
+    /// Notes a finished print job in the shared history.
+    pub fn record_print(&mut self, label: &str, printer: &str, template: Option<&str>) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let body = json!({ "name": label, "printer": printer, "labels": 1, "copies": 1, "time": now, "device": device_name(), "template": template.unwrap_or("") });
+        self.waiting.push((format!("h{now}"), body));
+        if !self.busy() {
+            self.refresh();
+        }
+        self.dirty = true;
+    }
+
+    /// Finishes background work; returns a message to show (text, is an error). Call
+    /// every frame.
+    pub fn poll(
+        &mut self,
+        ctx: &egui::Context,
+        library: &mut Library,
+        font: &FontArc,
+    ) -> Option<(String, bool)> {
+        // Sync by itself: soon after a change, and every few minutes otherwise.
+        let wait = if self.dirty { 5 } else { 300 };
+        let plan_due = self.plan_checked.is_none_or(|t| t.elapsed() > PLAN_EVERY);
+        if !self.busy() && self.signed_in() && plan_due {
+            self.plan_checked = Some(Instant::now());
+            self.spawn("", ctx, |cloud| Done::Plan(cloud.refresh_plan(&UreqHttp)));
+        } else if !self.busy()
+            && self.signed_in()
+            && self.last_attempt.elapsed() > Duration::from_secs(wait)
+        {
+            self.sync(ctx, library);
+        }
+        let done = self.working.as_ref()?.try_recv().ok()?;
+        self.working = None;
+        let message = self.finish(ctx, library, font, done);
+        if !self.busy() {
+            self.refresh();
+        }
+        message
+    }
+
+    fn finish(
+        &mut self,
+        ctx: &egui::Context,
+        library: &mut Library,
+        font: &FontArc,
+        done: Done,
+    ) -> Option<(String, bool)> {
+        match done {
+            Done::Plan(result) => {
+                if let Err(e) = result {
+                    // Offline: the cached plan carries on; try again in a while.
+                    log_plan_problem(&e);
+                    self.plan_checked =
+                        Some(Instant::now() - PLAN_EVERY + Duration::from_secs(600));
+                }
+                None
+            }
+            Done::Account(Ok(text)) => {
+                self.password.clear();
+                self.plan_checked = None;
+                self.dirty = true;
+                self.last_attempt = Instant::now() - Duration::from_secs(3600);
+                Some((text, false))
+            }
+            Done::Account(Err(e)) | Done::Exchanged(Err(e)) => Some((e, true)),
+            Done::Summary(v) => {
+                self.summary = v;
+                None
+            }
+            Done::Exchanged(Ok(exchange)) => {
+                let report: Report = self.cloud().apply(library, font, exchange);
+                if report.changed.iter().any(|k| k == SETTINGS) {
+                    let theme = self
+                        .cloud()
+                        .get(SETTINGS, "app")
+                        .and_then(|b| b["theme"].as_str().map(str::to_string));
+                    self.theme = match theme.as_deref() {
+                        Some("dark") => Some(true),
+                        Some("light") => Some(false),
+                        _ => None,
+                    };
+                }
+                if report.changed.iter().any(|k| k == PRINTER) {
+                    // Printers added on the phone that this PC can reach.
+                    let have = direct::saved();
+                    for (_, body) in self.cloud().list(PRINTER) {
+                        if let Some(address) =
+                            local_address(&body).filter(|a| !have.iter().any(|p| p.address == *a))
+                        {
+                            let _ =
+                                direct::add(body["name"].as_str().unwrap_or("Printer"), &address);
+                        }
+                    }
+                }
+                self.refresh();
+                self.spawn("", ctx, |cloud| {
+                    Done::Summary(cloud.summary(&UreqHttp).ok())
+                });
+                match (report.problems.first(), report.sent + report.received) {
+                    (Some(problem), _) => Some((problem.clone(), true)),
+                    (None, 0) => None,
+                    (None, _) => Some((
+                        format!("Synced: {} sent, {} received", report.sent, report.received),
+                        false,
+                    )),
+                }
+            }
+        }
+    }
+
+    /// The account page inside the Templates tab; scrolls when the window is short.
+    pub fn ui(&mut self, ui: &mut egui::Ui, library: &Library) {
+        self.ui_with(ui, library, &mut |_, _| {});
+    }
+
+    /// The same, with an edition's other sign-in methods drawn under the password form
+    /// (`more` gets the address typed so far).
+    pub fn ui_with(&mut self, ui: &mut egui::Ui, library: &Library, more: &mut dyn FnMut(&mut egui::Ui, &str)) {
+        egui::ScrollArea::vertical()
+            .id_salt("account")
+            .auto_shrink([false, false])
+            .show(ui, |ui| self.page(ui, library, more));
+    }
+
+    fn page(&mut self, ui: &mut egui::Ui, library: &Library, more: &mut dyn FnMut(&mut egui::Ui, &str)) {
+        let pal = theme::palette(ui.ctx());
+        let ctx = ui.ctx().clone();
+        let (signed_in, email, last) = (self.signed_in, self.account.clone(), self.last_sync);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Suggestions or problems?").color(pal.muted));
+            let subject =
+                format!("LL Studio {} for Windows", env!("CARGO_PKG_VERSION")).replace(' ', "%20");
+            ui.hyperlink_to(
+                SUPPORT_EMAIL,
+                format!("mailto:{SUPPORT_EMAIL}?subject={subject}"),
+            );
+        });
+        if !signed_in {
+            ui.add_space(6.);
+            ui.label(
+                RichText::new(if self.creating {
+                    "Create an account"
+                } else {
+                    "Sign in"
+                })
+                .strong()
+                .size(15.),
+            );
+            ui.label(RichText::new("One account keeps your labels, printers and print history the same on this PC and in LL Studio on your phone.").color(pal.muted));
+            ui.add_space(6.);
+            self.server_choice(ui);
+            ui.add_space(4.);
+            if self.reset.is_some() {
+                self.reset_form(ui, &ctx);
+                if self.busy() {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(self.stage);
+                    });
+                }
+                return;
+            }
+            ui.add(
+                egui::TextEdit::singleline(&mut self.email)
+                    .hint_text("Email")
+                    .desired_width(f32::INFINITY),
+            );
+            let entered = ui.add(
+                egui::TextEdit::singleline(&mut self.password)
+                    .password(true)
+                    .hint_text(if self.creating {
+                        "Password (at least 8 characters)"
+                    } else {
+                        "Password"
+                    })
+                    .desired_width(f32::INFINITY),
+            );
+            ui.add_space(4.);
+            let ready = self.email.contains('@')
+                && self.password.len() >= if self.creating { 8 } else { 1 }
+                && !self.busy();
+            let go = ui
+                .add_enabled_ui(ready, |ui| {
+                    theme::primary_button(
+                        ui,
+                        Some("user"),
+                        if self.creating {
+                            "Create account"
+                        } else {
+                            "Sign in"
+                        },
+                    )
+                    .on_hover_text("Connect this PC to your account")
+                })
+                .inner;
+            if (go.clicked()
+                || (entered.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
+                && ready
+            {
+                let (email, password, create) = (
+                    self.email.trim().to_string(),
+                    self.password.clone(),
+                    self.creating,
+                );
+                self.spawn("Signing in…", &ctx, move |cloud| {
+                    Done::Account(
+                        cloud
+                            .sign_in(&UreqHttp, &email, &password, &device_name(), create)
+                            .map(|_| {
+                                if create {
+                                    "Account created".to_string()
+                                } else {
+                                    "Signed in".to_string()
+                                }
+                            }),
+                    )
+                });
+            }
+            ui.horizontal_wrapped(|ui| {
+                let switch = if self.creating { "I already have an account" } else { "New here? Create an account" };
+                if ui.link(switch).clicked() {
+                    self.creating = !self.creating;
+                }
+                if !self.creating && ui.link("Forgot your password?").clicked() {
+                    self.reset = Some(false);
+                }
+            });
+            let typed = self.email.trim().to_string();
+            more(ui, &typed);
+            if self.busy() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(self.stage);
+                });
+            }
+            ui.add_space(6.);
+            return;
+        }
+        ui.add_space(6.);
+        ui.label(RichText::new(email).strong().size(15.));
+        ui.label(RichText::new(format!("{} plan", self.plan.title())).color(pal.accent));
+        ui.horizontal(|ui| {
+            if self.busy() && !self.stage.is_empty() {
+                ui.spinner();
+                ui.label(RichText::new(self.stage).color(pal.muted));
+            } else {
+                ui.label(RichText::new(format!("Last synced {}", ago(last))).color(pal.muted));
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled_ui(!self.busy(), |ui| {
+                    theme::primary_button(ui, Some("refresh"), "Sync now").on_hover_text(
+                        "Send what changed here and fetch what changed on your other devices",
+                    )
+                })
+                .inner
+                .clicked()
+            {
+                self.sync(&ctx, library);
+            }
+            if theme::secondary_button(ui, Some("log-out"), "Sign out")
+                .on_hover_text("Stop syncing on this PC; your labels stay here")
+                .clicked()
+                && !self.busy()
+            {
+                self.summary = None;
+                self.spawn("Signing out…", &ctx, |cloud| {
+                    Done::Account(
+                        cloud
+                            .sign_out(&UreqHttp)
+                            .map(|_| "Signed out. Your labels stay on this PC.".to_string()),
+                    )
+                });
+            }
+        });
+        self.change_password_form(ui, &ctx);
+        if let Some(share) = &self.share {
+            ui.add_space(8.);
+            theme::section(ui, "Printers");
+            let mut on = share.load(std::sync::atomic::Ordering::Relaxed);
+            if ui.checkbox(&mut on, "Let my other devices print on this PC's printers")
+                .on_hover_text("While LL Studio is open here, your phone and other PCs signed in to this account can print on the printers of this PC")
+                .changed()
+            {
+                share.store(on, std::sync::atomic::Ordering::Relaxed);
+            }
+            ui.label(RichText::new("Printers on your other devices appear in the printer list of the Print tab, under “On your other devices”.").color(pal.muted).small());
+        }
+        ui.add_space(8.);
+        theme::section(ui, "In the cloud");
+        let count = |kind: &str| {
+            self.summary
+                .as_ref()
+                .and_then(|s| uint(&s["counts"][kind]))
+                .unwrap_or(0)
+        };
+        for (kind, label) in [
+            ("template", "Labels"),
+            ("printer", "Printers"),
+            ("data", "Data files"),
+            ("history", "Print history"),
+        ] {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(label).color(pal.muted));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(if kind == "template" {
+                        Plan::of(count(kind) as u32, self.plan.templates)
+                    } else {
+                        count(kind).to_string()
+                    });
+                });
+            });
+        }
+        ui.add_space(4.);
+        ui.label(RichText::new("A label syncs once you turn on its cloud button under Mine, so you choose which labels leave this PC. Printers and print history sync by themselves.").color(pal.muted).small());
+        ui.add_space(8.);
+        theme::section(ui, "Printed recently, on any device");
+        if self.history.is_empty() {
+            ui.label(RichText::new("Nothing yet.").color(pal.muted));
+        }
+        for b in self.history.iter().take(40) {
+            ui.label(format!(
+                "{} · {}",
+                b["name"].as_str().unwrap_or("Label"),
+                b["printer"].as_str().unwrap_or("")
+            ));
+            ui.label(
+                RichText::new(format!(
+                    "{} · {}",
+                    ago(uint(&b["time"]).unwrap_or(0)),
+                    b["device"].as_str().unwrap_or("")
+                ))
+                .color(pal.muted)
+                .small(),
+            );
+            ui.add_space(3.);
+        }
+        ui.separator();
+        if self.confirm_delete {
+            ui.horizontal(|ui| {
+                ui.colored_label(pal.danger, "Delete the account and its cloud copies?");
+                if ui
+                    .button("Delete")
+                    .on_hover_text("Labels on this PC stay")
+                    .clicked()
+                {
+                    self.confirm_delete = false;
+                    self.summary = None;
+                    self.spawn("Deleting…", &ctx, |cloud| {
+                        Done::Account(
+                            cloud.delete_account(&UreqHttp).map(|_| {
+                                "Account deleted. Your labels stay on this PC.".to_string()
+                            }),
+                        )
+                    });
+                }
+                if ui.button("Keep").on_hover_text("Cancel").clicked() {
+                    self.confirm_delete = false;
+                }
+            });
+        } else if ui
+            .link(RichText::new("Delete account…").color(pal.danger))
+            .clicked()
+        {
+            self.confirm_delete = true;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn printers_convert_between_the_pc_and_phone_forms() {
+        let net = direct::DirectPrinter {
+            name: "Office".into(),
+            address: "tcp://192.168.1.50:9100".into(),
+        };
+        let (id, body) = shared_printer(&net).unwrap();
+        assert_eq!(
+            (body["link"].as_str(), body["address"].as_str()),
+            (Some("Tcp"), Some("192.168.1.50"))
+        );
+        assert!(id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        assert_eq!(
+            local_address(&body).as_deref(),
+            Some("tcp://192.168.1.50:9100")
+        );
+        let ble = json!({ "link": "Ble", "address": "AA:BB:CC:DD:EE:FF" });
+        assert_eq!(
+            local_address(&ble).as_deref(),
+            Some("ble://AA:BB:CC:DD:EE:FF")
+        );
+        // Serial and USB printers belong to one machine.
+        assert!(shared_printer(&direct::DirectPrinter {
+            name: "COM".into(),
+            address: "com://COM5?baud=9600".into()
+        })
+        .is_none());
+        assert!(local_address(&json!({ "link": "Usb", "address": "1" })).is_none());
+        assert!(local_address(&json!({ "link": "Classic", "address": "AA" })).is_none());
+    }
+}

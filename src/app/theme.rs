@@ -1,0 +1,488 @@
+//! Visual design: palette, typography, icons and small shared widgets.
+use eframe::egui::{
+    self, Color32, CornerRadius, FontFamily, FontId, ImageSource, Margin, RichText, Stroke,
+    TextStyle, Vec2,
+};
+
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub panel: Color32,
+    pub raised: Color32,
+    pub border: Color32,
+    pub text: Color32,
+    pub muted: Color32,
+    pub accent: Color32,
+    pub accent_soft: Color32,
+    pub on_accent: Color32,
+    pub canvas: Color32,
+    pub canvas_dot: Color32,
+    pub guide: Color32,
+    pub danger: Color32,
+    pub success: Color32,
+    pub warning: Color32,
+    pub section_guide: Color32,
+}
+
+pub const LIGHT: Palette = Palette {
+    panel: Color32::from_rgb(255, 255, 255),
+    raised: Color32::from_rgb(247, 248, 250),
+    border: Color32::from_rgb(226, 229, 234),
+    text: Color32::from_rgb(28, 33, 41),
+    muted: Color32::from_rgb(104, 112, 124),
+    accent: Color32::from_rgb(47, 106, 237),
+    accent_soft: Color32::from_rgb(228, 236, 253),
+    on_accent: Color32::WHITE,
+    canvas: Color32::from_rgb(232, 234, 238),
+    canvas_dot: Color32::from_rgb(208, 212, 219),
+    guide: Color32::from_rgb(232, 54, 143),
+    danger: Color32::from_rgb(214, 51, 51),
+    success: Color32::from_rgb(24, 140, 84),
+    warning: Color32::from_rgb(196, 122, 8),
+    section_guide: Color32::from_rgb(120, 170, 255),
+};
+
+pub const DARK: Palette = Palette {
+    panel: Color32::from_rgb(33, 36, 41),
+    raised: Color32::from_rgb(41, 45, 51),
+    border: Color32::from_rgb(52, 57, 65),
+    text: Color32::from_rgb(230, 233, 237),
+    muted: Color32::from_rgb(150, 157, 167),
+    accent: Color32::from_rgb(92, 140, 255),
+    accent_soft: Color32::from_rgb(38, 52, 82),
+    on_accent: Color32::WHITE,
+    canvas: Color32::from_rgb(19, 21, 24),
+    canvas_dot: Color32::from_rgb(44, 48, 55),
+    guide: Color32::from_rgb(255, 92, 170),
+    danger: Color32::from_rgb(255, 107, 107),
+    success: Color32::from_rgb(76, 200, 132),
+    warning: Color32::from_rgb(240, 172, 60),
+    section_guide: Color32::from_rgb(90, 140, 230),
+};
+
+pub fn palette(ctx: &egui::Context) -> Palette {
+    if ctx.style().visuals.dark_mode {
+        DARK
+    } else {
+        LIGHT
+    }
+}
+
+pub fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let windows = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+    let dir = std::path::PathBuf::from(windows).join("Fonts");
+    for (name, file) in [("ui", "SegUIVar.ttf"), ("ui", "segoeui.ttf")] {
+        if fonts.font_data.contains_key(name) {
+            break;
+        }
+        if let Ok(bytes) = std::fs::read(dir.join(file)) {
+            fonts
+                .font_data
+                .insert(name.into(), egui::FontData::from_owned(bytes).into());
+            fonts
+                .families
+                .entry(FontFamily::Proportional)
+                .or_default()
+                .insert(0, name.into());
+        }
+    }
+    if let Ok(bytes) = std::fs::read(dir.join("seguisb.ttf")) {
+        fonts
+            .font_data
+            .insert("ui-strong".into(), egui::FontData::from_owned(bytes).into());
+        let mut family = vec!["ui-strong".to_string()];
+        family.extend(fonts.families[&FontFamily::Proportional].iter().cloned());
+        fonts
+            .families
+            .insert(FontFamily::Name("strong".into()), family);
+    } else {
+        let family = fonts.families[&FontFamily::Proportional].clone();
+        fonts
+            .families
+            .insert(FontFamily::Name("strong".into()), family);
+    }
+    ctx.set_fonts(fonts);
+}
+
+pub fn apply(ctx: &egui::Context, dark: bool) {
+    let p = if dark { DARK } else { LIGHT };
+    let mut v = if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    v.panel_fill = p.panel;
+    v.window_fill = p.panel;
+    v.extreme_bg_color = p.raised;
+    v.faint_bg_color = p.raised;
+    v.window_stroke = Stroke::new(1.0_f32, p.border);
+    v.window_corner_radius = CornerRadius::same(12);
+    v.menu_corner_radius = CornerRadius::same(10);
+    v.window_shadow = egui::epaint::Shadow {
+        offset: [0, 8],
+        blur: 28,
+        spread: 0,
+        color: Color32::from_black_alpha(if dark { 110 } else { 38 }),
+    };
+    v.popup_shadow = egui::epaint::Shadow {
+        offset: [0, 4],
+        blur: 16,
+        spread: 0,
+        color: Color32::from_black_alpha(if dark { 90 } else { 30 }),
+    };
+    v.selection.bg_fill = p.accent;
+    v.selection.stroke = Stroke::new(1.0_f32, p.on_accent);
+    v.hyperlink_color = p.accent;
+    v.override_text_color = Some(p.text);
+    let radius = CornerRadius::same(7);
+    for (w, fill, stroke) in [
+        (&mut v.widgets.noninteractive, p.panel, p.border),
+        (&mut v.widgets.inactive, p.raised, p.border),
+        (&mut v.widgets.hovered, p.accent_soft, p.accent),
+        (&mut v.widgets.active, p.accent_soft, p.accent),
+        (&mut v.widgets.open, p.accent_soft, p.border),
+    ] {
+        w.corner_radius = radius;
+        w.bg_fill = fill;
+        w.weak_bg_fill = fill;
+        w.bg_stroke = Stroke::new(1.0_f32, stroke);
+        w.fg_stroke = Stroke::new(1.2_f32, p.text);
+    }
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text);
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border);
+    ctx.set_visuals(v);
+    ctx.style_mut(|style| {
+        style.spacing.item_spacing = Vec2::new(8., 6.);
+        style.spacing.button_padding = Vec2::new(10., 5.);
+        style.spacing.interact_size = Vec2::new(36., 28.);
+        style.spacing.combo_height = 320.;
+        style.spacing.window_margin = Margin::same(16);
+        style.spacing.menu_margin = Margin::same(6);
+        style
+            .text_styles
+            .insert(TextStyle::Body, FontId::proportional(14.));
+        style
+            .text_styles
+            .insert(TextStyle::Button, FontId::proportional(14.));
+        style
+            .text_styles
+            .insert(TextStyle::Small, FontId::proportional(12.));
+        style.text_styles.insert(
+            TextStyle::Heading,
+            FontId::new(17., FontFamily::Name("strong".into())),
+        );
+        style
+            .text_styles
+            .insert(TextStyle::Monospace, FontId::monospace(13.));
+        style.interaction.tooltip_delay = 0.35;
+    });
+}
+
+macro_rules! icons {
+    ($($name:literal),* $(,)?) => {
+        /// SVG icon by file name (white strokes, tinted when drawn).
+        pub fn icon(name: &str) -> ImageSource<'static> {
+            match name {
+                $($name => egui::include_image!(concat!("../../assets/icons/", $name, ".svg")),)*
+                _ => egui::include_image!("../../assets/icons/more.svg"),
+            }
+        }
+    };
+}
+icons!(
+    "star",
+    "move",
+    "history",
+    "list-ordered",
+    "frame",
+    "smile",
+    "cloud",
+    "cloud-off",
+    "cloud-upload",
+    "layout-grid",
+    "log-out",
+    "locate",
+    "scan",
+    "user",
+    "align-bottom",
+    "align-hcenter",
+    "align-left",
+    "align-right",
+    "align-top",
+    "align-vcenter",
+    "alert",
+    "barcode",
+    "bold",
+    "bring-front",
+    "calendar-days",
+    "case-upper",
+    "check",
+    "chevron-down",
+    "chevron-left",
+    "chevron-right",
+    "chevrons-left",
+    "chevrons-right",
+    "circle",
+    "copy",
+    "database",
+    "distribute-h",
+    "distribute-v",
+    "eye",
+    "eye-off",
+    "file-down",
+    "file-plus",
+    "fit",
+    "folder-open",
+    "grid",
+    "group",
+    "image",
+    "italic",
+    "keyboard",
+    "layers",
+    "lock",
+    "magnet",
+    "minus",
+    "moon",
+    "more",
+    "plus",
+    "pointer",
+    "printer",
+    "qr-code",
+    "redo",
+    "refresh",
+    "rotate-ccw",
+    "rotate-cw",
+    "save",
+    "search",
+    "send-back",
+    "shapes",
+    "sliders",
+    "square",
+    "sun",
+    "table",
+    "tag",
+    "templates",
+    "text-center",
+    "text-left",
+    "text-right",
+    "trash",
+    "type",
+    "undo",
+    "ungroup",
+    "unlock",
+    "wrap",
+    "x",
+    "zoom-in",
+    "zoom-out",
+);
+
+pub fn icon_image(ui: &egui::Ui, name: &str, size: f32, color: Color32) -> egui::Image<'static> {
+    let _ = ui;
+    egui::Image::new(icon(name))
+        .fit_to_exact_size(Vec2::splat(size))
+        .tint(color)
+}
+
+/// Square icon-only button with a tooltip.
+pub fn icon_button(ui: &mut egui::Ui, name: &str, tip: &str) -> egui::Response {
+    icon_toggle(ui, name, tip, false)
+}
+
+pub fn icon_toggle(ui: &mut egui::Ui, name: &str, tip: &str, on: bool) -> egui::Response {
+    let p = palette(ui.ctx());
+    let color = if on { p.accent } else { p.text };
+    let button = egui::Button::image(icon_image(ui, name, 16., color))
+        .min_size(Vec2::splat(30.))
+        .frame(on)
+        .fill(if on {
+            p.accent_soft
+        } else {
+            Color32::TRANSPARENT
+        })
+        .stroke(Stroke::NONE);
+    // Frameless buttons paint no hover state, so draw one behind the icon.
+    let backdrop = ui.painter().add(egui::Shape::Noop);
+    let response = ui.add(button);
+    if response.hovered() && !on {
+        ui.painter().set(
+            backdrop,
+            egui::Shape::rect_filled(
+                response.rect,
+                CornerRadius::same(6),
+                ui.visuals().widgets.hovered.weak_bg_fill,
+            ),
+        );
+    }
+    // Name the button for screen readers (and UI tests) after its tooltip.
+    let label = tip.lines().next().unwrap_or(tip).to_string();
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &label)
+    });
+    response.on_hover_text(tip)
+}
+
+pub fn icon_toggle_enabled(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    name: &str,
+    tip: &str,
+    on: bool,
+) -> egui::Response {
+    let p = palette(ui.ctx());
+    let color = if !enabled {
+        p.muted
+    } else if on {
+        p.accent
+    } else {
+        p.text
+    };
+    let button = egui::Button::image(icon_image(ui, name, 16., color))
+        .min_size(Vec2::splat(30.))
+        .frame(on)
+        .fill(if on {
+            p.accent_soft
+        } else {
+            Color32::TRANSPARENT
+        })
+        .stroke(Stroke::NONE);
+    ui.add_enabled(enabled, button).on_hover_text(tip)
+}
+
+pub fn primary_button(ui: &mut egui::Ui, icon_name: Option<&str>, text: &str) -> egui::Response {
+    let p = palette(ui.ctx());
+    let label = RichText::new(text).color(p.on_accent).strong();
+    let button = match icon_name {
+        Some(name) => egui::Button::image_and_text(icon_image(ui, name, 16., p.on_accent), label),
+        None => egui::Button::new(label),
+    };
+    ui.add(
+        button
+            .fill(p.accent)
+            .stroke(Stroke::NONE)
+            .corner_radius(CornerRadius::same(8))
+            .min_size(Vec2::new(0., 32.)),
+    )
+}
+
+pub fn secondary_button(ui: &mut egui::Ui, icon_name: Option<&str>, text: &str) -> egui::Response {
+    let p = palette(ui.ctx());
+    let button = match icon_name {
+        Some(name) => egui::Button::image_and_text(icon_image(ui, name, 16., p.text), text),
+        None => egui::Button::new(text),
+    };
+    ui.add(
+        button
+            .fill(p.raised)
+            .stroke(Stroke::new(1.0_f32, p.border))
+            .corner_radius(CornerRadius::same(8))
+            .min_size(Vec2::new(0., 30.)),
+    )
+}
+
+/// Small uppercase section title with a divider.
+pub fn section(ui: &mut egui::Ui, title: &str) {
+    let p = palette(ui.ctx());
+    ui.add_space(10.);
+    ui.label(
+        RichText::new(title.to_uppercase())
+            .size(11.)
+            .color(p.muted)
+            .family(FontFamily::Name("strong".into())),
+    );
+    ui.add_space(2.);
+}
+
+/// A labelled row: fixed-width caption, then the control.
+pub fn row<R>(ui: &mut egui::Ui, caption: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        let p = palette(ui.ctx());
+        ui.add_sized(
+            [72., 24.],
+            egui::Label::new(RichText::new(caption).color(p.muted)).truncate(),
+        );
+        add(ui)
+    })
+    .inner
+}
+
+/// Coloured pill used for status and file-type badges.
+pub fn chip(ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_string(), FontId::proportional(11.5), color);
+    let size = galley.size() + Vec2::new(14., 6.);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(255), color.gamma_multiply(0.14));
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2., galley, color);
+    response
+}
+
+pub fn panel_frame(ctx: &egui::Context) -> egui::Frame {
+    let p = palette(ctx);
+    egui::Frame::new()
+        .fill(p.panel)
+        .stroke(Stroke::new(1.0_f32, p.border))
+        .inner_margin(Margin::symmetric(12, 8))
+}
+
+/// Context-menu row: full-width hover highlight, icon, label and shortcut.
+pub fn menu_item(
+    ui: &mut egui::Ui,
+    icon_name: &str,
+    text: &str,
+    shortcut: &str,
+    enabled: bool,
+) -> egui::Response {
+    let p = palette(ui.ctx());
+    let width = ui.available_width().max(220.);
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 28.), sense);
+    let hovered = enabled && response.hovered();
+    if hovered {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), p.accent_soft);
+    }
+    let color = if !enabled {
+        p.muted.gamma_multiply(0.6)
+    } else if hovered {
+        p.accent
+    } else {
+        p.text
+    };
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 16., rect.center().y),
+        Vec2::splat(14.),
+    );
+    icon_image(ui, icon_name, 14., color).paint_at(ui, icon_rect);
+    ui.painter().text(
+        egui::pos2(rect.left() + 32., rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        text,
+        FontId::proportional(13.5),
+        color,
+    );
+    if !shortcut.is_empty() {
+        ui.painter().text(
+            egui::pos2(rect.right() - 8., rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            shortcut,
+            FontId::proportional(12.),
+            if enabled {
+                p.muted
+            } else {
+                p.muted.gamma_multiply(0.6)
+            },
+        );
+    }
+    if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response
+}

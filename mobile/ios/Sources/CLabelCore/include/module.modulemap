@@ -1,0 +1,5 @@
+module CLabelCore {
+    header "labelcore.h"
+    link "labelcore"
+    export *
+}

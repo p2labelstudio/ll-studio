@@ -1,0 +1,114 @@
+[
+  {
+    "format": "Code128",
+    "expected": "ABC123",
+    "status": "pass",
+    "decoded": [
+      "ABC123"
+    ]
+  },
+  {
+    "format": "Code39",
+    "expected": "ABC123",
+    "status": "pass",
+    "decoded": [
+      "ABC123"
+    ]
+  },
+  {
+    "format": "Itf25",
+    "expected": "123456",
+    "status": "pass",
+    "decoded": [
+      "123456"
+    ]
+  },
+  {
+    "format": "Ean13",
+    "expected": "5901234123457",
+    "status": "pass",
+    "decoded": [
+      "5901234123457"
+    ]
+  },
+  {
+    "format": "Ean8",
+    "expected": "96385074",
+    "status": "pass",
+    "decoded": [
+      "96385074"
+    ]
+  },
+  {
+    "format": "UpcA",
+    "expected": "036000291452",
+    "status": "pass",
+    "decoded": [
+      "0036000291452"
+    ]
+  },
+  {
+    "format": "UpcE",
+    "expected": "04252614",
+    "status": "pass",
+    "decoded": [
+      "0042100005264"
+    ]
+  },
+  {
+    "format": "Codabar",
+    "expected": "A1234B",
+    "status": "pass",
+    "decoded": [
+      "A1234B"
+    ]
+  },
+  {
+    "format": "Itf14",
+    "expected": "10012345000017",
+    "status": "pass",
+    "decoded": [
+      "10012345000017"
+    ]
+  },
+  {
+    "format": "Code93",
+    "expected": "ABC123",
+    "status": "pass",
+    "decoded": [
+      "ABC123"
+    ]
+  },
+  {
+    "format": "DataMatrix",
+    "expected": "ABC123",
+    "status": "pass",
+    "decoded": [
+      "ABC123"
+    ]
+  },
+  {
+    "format": "Pdf417",
+    "expected": "ABC123",
+    "status": "pass",
+    "decoded": [
+      "ABC123"
+    ]
+  },
+  {
+    "format": "Aztec",
+    "expected": "ABC123",
+    "status": "pass",
+    "decoded": [
+      "ABC123"
+    ]
+  },
+  {
+    "format": "QR",
+    "expected": "https://example.com/test",
+    "status": "pass",
+    "decoded": [
+      "https://example.com/test"
+    ]
+  }
+]

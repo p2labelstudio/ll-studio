@@ -1,0 +1,39 @@
+# Xcode project for LL Studio on iPhone (XcodeGen: `brew install xcodegen && xcodegen`).
+# The Rust engine comes from scripts/build-core.sh (build/core/LabelCore.xcframework).
+name: LLStudio
+options:
+  bundleIdPrefix: com.lumevo
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  LLStudioPackage:
+    path: .
+targets:
+  LLStudio:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources/LLStudio
+    dependencies:
+      - package: LLStudioPackage
+        product: LLCore
+      - framework: build/core/LabelCore.xcframework
+        embed: false
+    info:
+      path: build/Info.plist
+      properties:
+        CFBundleDisplayName: LL Studio
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSBluetoothAlwaysUsageDescription: LL Studio connects to your Bluetooth label printer to print.
+        NSLocalNetworkUsageDescription: LL Studio talks to your own LL Studio server and network printers.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSAllowsArbitraryLoads: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lumevo.labelstudio.community
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        OTHER_LDFLAGS: ["-lc++", "-framework", "Security", "-framework", "SystemConfiguration"]

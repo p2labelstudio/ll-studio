@@ -1,0 +1,32 @@
+Inter|inter|Sans
+Roboto|roboto|Sans
+Open Sans|opensans|Sans
+Poppins|poppins|Sans
+Lato|lato|Sans
+Montserrat|montserrat|Sans
+Nunito|nunito|Sans
+Rubik|rubik|Sans
+Work Sans|worksans|Sans
+Fira Sans|firasans|Sans
+Oswald|oswald|Condensed
+Bebas Neue|bebasneue|Condensed
+Anton|anton|Condensed
+Archivo Black|archivoblack|Condensed
+Barlow Condensed|barlowcondensed|Condensed
+Teko|teko|Condensed
+Merriweather|merriweather|Serif
+Playfair Display|playfairdisplay|Serif
+Lora|lora|Serif
+Roboto Slab|robotoslab|Serif
+Noto Serif|notoserif|Serif
+Pacifico|pacifico|Script
+Dancing Script|dancingscript|Script
+Caveat|caveat|Script
+Lobster|lobster|Script
+Great Vibes|greatvibes|Script
+Roboto Mono|robotomono|Mono
+Source Code Pro|sourcecodepro|Mono
+JetBrains Mono|jetbrainsmono|Mono
+Libre Barcode 39|librebarcode39|Barcode
+Libre Barcode 128|librebarcode128|Barcode
+Noto Emoji|notoemoji|Symbols

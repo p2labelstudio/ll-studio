@@ -1,0 +1,1376 @@
+//! Print dialog and background print jobs.
+use super::theme::{self, row};
+use ab_glyph::FontArc;
+use eframe::egui::{self, RichText, Vec2};
+use crate::{
+    model::{Calibration, Project},
+    print::{self, JobState, Language, MediaSettings, PrinterInfo, Profile},
+    render,
+};
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc,
+    },
+};
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Range {
+    Current,
+    All,
+    From,
+    Picked,
+}
+
+pub(super) enum Msg {
+    Progress(usize, usize, &'static str),
+    /// The plan's printer limit is reached: (in use, limit).
+    Limit(u32, u32),
+    Done(Result<String, String>),
+}
+
+/// What the print panel asks the app to open after a plan limit.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PlanRequest {
+    /// The plan window, at its usage.
+    Usage,
+    /// Billing: one more printer on the plan.
+    AddPrinter,
+    /// Billing: choose a bigger plan.
+    Upgrade,
+}
+
+/// Asks the plan before printing on `info` (it counts once it prints) and logs the print
+/// for the team. Err((in use, limit)) when the plan's printers are all taken; a printer
+/// removed from the plan lately is Err((0, 0)).
+pub(super) fn plan_allows(
+    info: &PrinterInfo,
+    label: &str,
+    labels: usize,
+    copies: u32,
+    via: Option<&str>,
+) -> Result<(), (u32, u32)> {
+    use crate::sync::account::{printer_key, PrintCheck};
+    if cfg!(test) {
+        return Ok(());
+    }
+    let address = if print::direct::is_direct(&info.port) {
+        info.port.as_str()
+    } else {
+        info.name.as_str()
+    };
+    // Its own handle: a sync running meanwhile never holds up a print.
+    let mut cloud = crate::sync::Cloud::open(crate::sync::desktop_folder());
+    match cloud.check_print(
+        &crate::sync::UreqHttp,
+        &printer_key(address),
+        &info.name,
+        super::relay::kind_of(info),
+        label,
+        labels as u64,
+        copies,
+        via,
+    ) {
+        PrintCheck::Allowed => Ok(()),
+        PrintCheck::PrinterLimit { used, limit } => Err((used, limit)),
+        PrintCheck::Removed { .. } => Err((0, 0)),
+    }
+}
+
+struct Job {
+    rx: mpsc::Receiver<Msg>,
+    cancel: Arc<AtomicBool>,
+    progress: (usize, usize),
+    stage: &'static str,
+}
+
+pub struct PrintDialog {
+    pub printers: Vec<PrinterInfo>,
+    pub printer: String,
+    pub profiles: BTreeMap<String, Profile>,
+    pub copies: u32,
+    pub range: Range,
+    pub from: usize,
+    pub to: usize,
+    pub repeat: u32,
+    pub history: Vec<String>,
+    job: Option<Job>,
+    pub last: Option<(bool, String)>,
+    /// Render check of the first page to print, keyed by document state.
+    validated: Option<(Option<String>, (u64, usize, String))>,
+    /// Move to the next record after a successful one-by-one print.
+    pub advance: bool,
+    advance_on_success: bool,
+    advance_ready: bool,
+    paper_check: Option<String>,
+    adder: super::add_printer::AddPrinter,
+    /// A printer on another device of the account, chosen instead of one on this PC.
+    pub remote: Option<super::relay::RemoteChoice>,
+    remotes: super::relay::RemoteList,
+    /// The printer settings, as the host side (printing for other devices) sees them.
+    pub shared_profiles: Arc<std::sync::Mutex<BTreeMap<String, Profile>>>,
+    /// Whether this PC's printers are offered to the account's other devices.
+    pub share: Arc<AtomicBool>,
+    /// The plan's printer limit stopped the last print: (in use, limit).
+    limit: Option<(u32, u32)>,
+    /// What to open for the plan (read by the app with `take_plan_request`).
+    plan_request: Option<PlanRequest>,
+    /// The plan allows printing through other devices, and the owner may buy more.
+    pub remote_allowed: bool,
+    pub can_bill: bool,
+}
+
+/// One unit of output: which data page of which (possibly filtered) project.
+fn pages_for(
+    project: &Project,
+    range: Range,
+    current: usize,
+    from: usize,
+    to: usize,
+    picked: &[usize],
+) -> (Project, Vec<usize>) {
+    let per_page = project.grid.count().max(1);
+    let total = project
+        .data
+        .as_ref()
+        .map_or(1, |d| d.count().div_ceil(per_page).max(1));
+    match range {
+        Range::Current => (project.clone(), vec![current.min(total - 1)]),
+        Range::All => (project.clone(), (0..total).collect()),
+        Range::From => {
+            let a = from.clamp(1, total) - 1;
+            let b = to.clamp(a + 1, total);
+            (project.clone(), (a..b).collect())
+        }
+        Range::Picked => {
+            let mut subset = project.clone();
+            if let Some(data) = &project.data {
+                let mut d = (**data).clone();
+                d.source_rows = picked
+                    .iter()
+                    .map(|i| data.source_rows.get(*i).copied().unwrap_or(*i))
+                    .collect();
+                d.rows = picked
+                    .iter()
+                    .filter_map(|i| data.rows.get(*i).cloned())
+                    .collect();
+                if d.rows.is_empty() {
+                    return (subset, Vec::new());
+                }
+                let pages = d.rows.len().div_ceil(per_page);
+                subset.data = Some(Arc::new(d));
+                return (subset, (0..pages).collect());
+            }
+            (subset, vec![0])
+        }
+    }
+}
+
+/// For a printer added by address, whether it answers (checked in the background).
+fn reach_of(p: &PrinterInfo) -> Option<print::direct::Reach> {
+    print::direct::is_direct(&p.port).then(|| print::direct::reach(&p.port))
+}
+
+/// The printer's state in words, and whether it is ready to print.
+fn status_of(p: &PrinterInfo) -> (&'static str, bool) {
+    use print::direct::Reach;
+    match reach_of(p) {
+        Some(Reach::Yes) => ("Ready", true),
+        Some(Reach::No) => ("Not found", false),
+        Some(Reach::Checking) => ("Checking…", false),
+        None => match print::spool::status_text(p.status) {
+            Some(s) => (s, false),
+            None => ("Ready", true),
+        },
+    }
+}
+
+/// Whether labels differ from one another without data (counters).
+fn uses_counters(project: &Project) -> bool {
+    project.elements.iter().any(|e| {
+        e.content.contains("{{#}}")
+            || e.content.contains("{{serial:")
+            || e.content.contains("{{count:")
+    })
+}
+
+/// Pages and copies for a print run; without data, counters need one page per label.
+fn plan(project: &Project, pages: Vec<usize>, copies: u32, repeat: u32) -> (Vec<usize>, u32) {
+    if project.data.is_some() {
+        (pages, copies)
+    } else if uses_counters(project) {
+        ((0..repeat as usize).collect(), copies)
+    } else {
+        (pages, copies * repeat)
+    }
+}
+
+impl PrintDialog {
+    pub fn new(
+        printer: Option<String>,
+        profiles: BTreeMap<String, Profile>,
+        history: Vec<String>,
+    ) -> Self {
+        let printers = print::printers();
+        let printer = printer
+            .filter(|p| printers.iter().any(|x| &x.name == p))
+            .or_else(|| {
+                printers
+                    .iter()
+                    .find(|p| p.is_default)
+                    .map(|p| p.name.clone())
+            })
+            .or_else(|| printers.first().map(|p| p.name.clone()))
+            .unwrap_or_default();
+        Self {
+            printers,
+            printer,
+            profiles,
+            copies: 1,
+            range: Range::Current,
+            from: 1,
+            to: 1,
+            repeat: 1,
+            history,
+            job: None,
+            last: None,
+            validated: None,
+            advance: true,
+            advance_on_success: false,
+            advance_ready: false,
+            paper_check: None,
+            adder: super::add_printer::AddPrinter::new(),
+            remote: None,
+            remotes: Default::default(),
+            shared_profiles: Default::default(),
+            share: Arc::new(AtomicBool::new(true)),
+            limit: None,
+            plan_request: None,
+            remote_allowed: true,
+            can_bill: true,
+        }
+    }
+
+    /// Keeps the host side's copy of the printer settings current (call every frame).
+    pub fn share_profiles(&self) {
+        if let Ok(mut shared) = self.shared_profiles.lock() {
+            if *shared != self.profiles {
+                *shared = self.profiles.clone();
+            }
+        }
+    }
+
+    /// Whether a printer is chosen (here or on another device).
+    fn has_printer(&self) -> bool {
+        self.remote.is_some() || !self.printer.is_empty()
+    }
+
+    /// What the printer is called in messages and history.
+    pub fn printer_label(&self) -> String {
+        match &self.remote {
+            Some(r) => format!("{} on {}", r.name, r.device),
+            None => self.printer.clone(),
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+
+    pub fn info(&self) -> Option<&PrinterInfo> {
+        self.printers.iter().find(|p| p.name == self.printer)
+    }
+
+    pub fn profile(&self) -> Profile {
+        self.profiles
+            .get(&self.printer)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn calibration(&self, project: &Project) -> Calibration {
+        let mut c = self.profile().calibration;
+        c.x += project.offset_x;
+        c.y += project.offset_y;
+        c
+    }
+
+    pub fn language(&self) -> Language {
+        if self.remote.is_some() {
+            // The other device decides; offer only what works everywhere.
+            return Language::Gdi;
+        }
+        self.info()
+            .map(|i| print::effective_language(&self.profile(), i))
+            .unwrap_or(Language::Gdi)
+    }
+
+    /// Polls a running job; returns a finished message for the status bar.
+    pub fn poll(&mut self, ctx: &egui::Context) -> Option<(bool, String)> {
+        let job = self.job.as_mut()?;
+        let mut finished = None;
+        while let Ok(msg) = job.rx.try_recv() {
+            match msg {
+                Msg::Progress(done, total, stage) => {
+                    job.progress = (done, total);
+                    job.stage = stage;
+                }
+                Msg::Limit(used, limit) => self.limit = Some((used, limit)),
+                Msg::Done(result) => finished = Some(result),
+            }
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(80));
+        let result = finished?;
+        self.job = None;
+        let entry = match &result {
+            Ok(m) | Err(m) => format!("{} · {m}", chrono::Local::now().format("%d %b %H:%M")),
+        };
+        self.history.insert(0, entry);
+        self.history.truncate(200);
+        let out = match result {
+            Ok(m) => (false, m),
+            Err(m) => (true, m),
+        };
+        if !out.0 && self.advance_on_success {
+            self.advance_ready = true;
+        }
+        self.advance_on_success = false;
+        self.last = Some(out.clone());
+        self.printers = print::printers();
+        Some(out)
+    }
+
+    fn start(
+        &mut self,
+        project: Project,
+        pages: Vec<usize>,
+        copies: u32,
+        font: FontArc,
+        calibration_sheet: bool,
+    ) {
+        if let Some(choice) = self.remote.clone() {
+            self.start_remote(choice, project, pages, copies, calibration_sheet);
+            return;
+        }
+        let Some(info) = self.info().cloned() else {
+            return;
+        };
+        let profile = self.profile();
+        let calibration = self.calibration(&project);
+        let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        let total = pages.len();
+        self.last = None;
+        self.limit = None;
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Progress(0, total, "Checking the plan"));
+            let labels = pages.len()
+                * if calibration_sheet {
+                    1
+                } else {
+                    project.grid.count().max(1)
+                };
+            if let Err((used, limit)) = plan_allows(&info, &project.name, labels, copies, None) {
+                let message = if limit == 0 {
+                    format!("{} was removed from your plan in the last 30 days, so it cannot print on it yet. Nothing was sent.", info.name)
+                } else {
+                    let _ = tx.send(Msg::Limit(used, limit));
+                    format!("{} cannot print: all {limit} printers on your plan are in use. Nothing was sent.", info.name)
+                };
+                let _ = tx.send(Msg::Done(Err(message)));
+                return;
+            }
+            let result = run_job(
+                &info,
+                &profile,
+                &project,
+                &pages,
+                copies,
+                &font,
+                calibration,
+                calibration_sheet,
+                &tx,
+                &stop,
+            );
+            let _ = tx.send(Msg::Done(result));
+        });
+        self.job = Some(Job {
+            rx,
+            cancel,
+            progress: (0, total),
+            stage: "Preparing",
+        });
+    }
+
+    /// Sends the job to another device's printer and follows it.
+    fn start_remote(
+        &mut self,
+        choice: super::relay::RemoteChoice,
+        project: Project,
+        pages: Vec<usize>,
+        copies: u32,
+        alignment: bool,
+    ) {
+        let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        self.last = None;
+        std::thread::spawn(move || {
+            let progress = |step: super::relay::Step| {
+                let stage = match step {
+                    super::relay::Step::Sending => "Sending to",
+                    super::relay::Step::Waiting { online: true } => "Waiting for",
+                    super::relay::Step::Waiting { online: false } => {
+                        "Waiting for LL Studio to open on"
+                    }
+                    super::relay::Step::Printing => "Printing on",
+                };
+                let _ = tx.send(Msg::Progress(0, 1, stage));
+            };
+            let result = super::relay::send(
+                &choice, &project, &pages, copies, alignment, &stop, &progress,
+            );
+            let _ = tx.send(Msg::Done(result));
+        });
+        self.job = Some(Job {
+            rx,
+            cancel,
+            progress: (0, 1),
+            stage: "Sending to",
+        });
+    }
+
+    /// Print settings as a side panel next to the canvas, so the label stays visible and
+    /// records can be printed one after another (the canvas is the preview). Settings sit
+    /// in cards that scroll; the Print button stays pinned at the bottom.
+    #[allow(clippy::too_many_arguments)]
+    pub fn panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: &mut Project,
+        font: &FontArc,
+        current: usize,
+        picked: &[usize],
+        generation: u64,
+        print_now: bool,
+    ) -> Option<(bool, String)> {
+        let pal = theme::palette(ui.ctx());
+        let mut message = None;
+        let has_data = project.data.is_some();
+        let per_page = project.grid.count().max(1);
+        let total = project
+            .data
+            .as_ref()
+            .map_or(1, |d| d.count().div_ceil(per_page).max(1));
+        if has_data {
+            if self.to == 1 && self.from == 1 {
+                self.to = total;
+            }
+            if picked.is_empty() && self.range == Range::Picked {
+                self.range = Range::Current;
+            }
+        }
+
+        // What this print is, worked out first so the pinned footer can show it.
+        let (subset, pages) = pages_for(project, self.range, current, self.from, self.to, picked);
+        let sheets = if has_data {
+            pages.len()
+        } else {
+            self.repeat as usize
+        } * self.copies as usize;
+        let labels = sheets * per_page;
+        let length_mm = sheets as f32 * (project.height + project.gap_mm);
+        let stock = if length_mm < 1000. {
+            format!("{length_mm:.0} mm")
+        } else {
+            format!("{:.2} m", length_mm / 1000.)
+        };
+        // Validate the first page to print (the canvas shows what it looks like).
+        let first = pages.first().copied().unwrap_or(0);
+        let key = (
+            generation ^ (self.range as u64) << 40,
+            first,
+            self.printer.clone(),
+        );
+        if self.validated.as_ref().map(|(_, k)| k) != Some(&key) {
+            let problem =
+                render::render_row(&subset, Calibration::default(), 203., font, false, first).err();
+            self.validated = Some((problem, key));
+        }
+        let problem = self.validated.as_ref().and_then(|(p, _)| p.clone());
+
+        // ---------------- pinned footer: Print ----------------
+        egui::TopBottomPanel::bottom("print-footer")
+            .resizable(false)
+            .show_separator_line(true)
+            .frame(egui::Frame::new().fill(pal.panel).inner_margin(egui::Margin { left: 0, right: 0, top: 8, bottom: 2 }))
+            .show_inside(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{labels} label{} · ≈ {stock} of stock", if labels == 1 { "" } else { "s" })).color(pal.muted).small());
+                    if self.has_printer() {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add(egui::Label::new(RichText::new(format!("to {}", self.printer_label())).color(pal.muted).small()).truncate());
+                        });
+                    }
+                });
+                ui.add_space(4.);
+                if let Some((used, limit)) = self.limit.filter(|_| self.job.is_none()) {
+                    egui::Frame::new().fill(pal.warning.gamma_multiply(0.12)).corner_radius(8).inner_margin(10).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(RichText::new(format!("All {limit} printer{} on your plan {} in use", if limit == 1 { "" } else { "s" }, if limit == 1 { "is" } else { "are" })).strong().color(pal.text));
+                        ui.label(RichText::new(format!("{used} printer{} printed in the last 30 days. Add this one to your plan, or free up one you no longer use.", if used == 1 { "" } else { "s" })).color(pal.muted).small());
+                        ui.horizontal_wrapped(|ui| {
+                            if self.can_bill {
+                                if theme::primary_button(ui, Some("plus"), "Add a printer to the plan").clicked() {
+                                    self.plan_request = Some(PlanRequest::AddPrinter);
+                                }
+                                if theme::secondary_button(ui, Some("star"), "Choose a plan").clicked() {
+                                    self.plan_request = Some(PlanRequest::Upgrade);
+                                }
+                            }
+                            if theme::secondary_button(ui, None, "See printers in use").clicked() {
+                                self.plan_request = Some(PlanRequest::Usage);
+                            }
+                        });
+                    });
+                    ui.add_space(4.);
+                }
+                if let Some(job) = &self.job {
+                    let (done, total) = job.progress;
+                    let text = match &self.remote {
+                        Some(r) => format!("{} {}…", job.stage, r.device),
+                        None => format!("{} {done}/{total}", job.stage),
+                    };
+                    ui.horizontal(|ui| {
+                        ui.add(egui::ProgressBar::new(done as f32 / total.max(1) as f32).text(text).desired_width(ui.available_width() - 84.));
+                        if theme::secondary_button(ui, Some("x"), "Stop").on_hover_text("Cancel the remaining pages").clicked() {
+                            job.cancel.store(true, Ordering::Relaxed);
+                        }
+                    });
+                } else {
+                    let (pages, copies) = plan(project, pages.clone(), self.copies, self.repeat);
+                    let enabled = self.has_printer() && !pages.is_empty() && problem.is_none();
+                    let label = if has_data && self.range == Range::Current {
+                        format!("Print record {}", current + 1)
+                    } else {
+                        format!("Print {labels} label{}", if labels == 1 { "" } else { "s" })
+                    };
+                    let button = ui
+                        .add_enabled_ui(enabled, |ui| {
+                            ui.add_sized(
+                                [ui.available_width(), 42.],
+                                egui::Button::image_and_text(
+                                    theme::icon_image(ui, "printer", 18., pal.on_accent),
+                                    RichText::new(label).color(pal.on_accent).strong().size(15.),
+                                )
+                                .fill(pal.accent)
+                                .stroke(egui::Stroke::NONE)
+                                .corner_radius(egui::CornerRadius::same(10)),
+                            )
+                        })
+                        .inner
+                        .on_hover_text("Ctrl+P or Enter");
+                    if (button.clicked() || print_now) && enabled {
+                        self.advance_on_success = has_data && self.range == Range::Current && self.advance;
+                        self.start(subset.clone(), pages, copies, font.clone(), false);
+                    }
+                }
+                if !self.has_printer() {
+                    ui.colored_label(pal.warning, "Choose a printer above, or add one with +");
+                }
+                if let Some(problem) = &problem {
+                    ui.colored_label(pal.danger, format!("Cannot print yet: {problem}"));
+                }
+                if let Some((error, text)) = &self.last {
+                    ui.colored_label(if *error { pal.danger } else { pal.success }, text);
+                }
+            });
+
+        egui::CentralPanel::default().frame(egui::Frame::NONE).show_inside(ui, |ui| {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.set_width(ui.available_width() - 6.);
+            ui.add_space(4.);
+
+            // ---------------- printer ----------------
+            card(ui, |ui| {
+                card_title(ui, "printer", "Printer");
+                let refresh = ui
+                    .horizontal(|ui| {
+                        let devices = self.remotes.devices(ui.ctx());
+                        let shown = match &self.remote {
+                            Some(r) => format!("{}  ·  on {}", r.name, r.device),
+                            None if self.printer.is_empty() => "No printer".to_string(),
+                            None => self.printer.clone(),
+                        };
+                        // The list takes what the two buttons leave; a long name is cut short.
+                        let width = ui.available_width() - 92.;
+                        ui.allocate_ui(Vec2::new(width, 30.), |ui| {
+                        egui::ComboBox::from_id_salt("printer")
+                            .width(width)
+                            .truncate()
+                            .selected_text(shown)
+                            .show_ui(ui, |ui| {
+                                // Printers added by address (Bluetooth, network…) count as on
+                                // this PC only while they answer.
+                                let (here, away): (Vec<&PrinterInfo>, Vec<&PrinterInfo>) = self
+                                    .printers
+                                    .iter()
+                                    .partition(|p| reach_of(p) != Some(print::direct::Reach::No));
+                                ui.label(RichText::new("ON THIS PC").small().color(pal.muted));
+                                for p in &here {
+                                    let status = status_of(p);
+                                    let text = format!("{}{}  ·  {}", p.name, if p.is_default { " (default)" } else { "" }, status.0);
+                                    if ui.selectable_label(self.remote.is_none() && p.name == self.printer, text).on_hover_text(format!("Driver: {}\nPort: {}", p.driver, p.port)).clicked() {
+                                        self.printer = p.name.clone();
+                                        self.remote = None;
+                                        self.paper_check = None;
+                                    }
+                                }
+                                if !away.is_empty() {
+                                    ui.add_space(4.);
+                                    ui.label(RichText::new("ADDED, NOT IN REACH").small().color(pal.muted));
+                                    for p in &away {
+                                        let text = format!("{}  ·  Not found", p.name);
+                                        if ui.selectable_label(self.remote.is_none() && p.name == self.printer, RichText::new(text).color(pal.muted))
+                                            .on_hover_text(format!("{} printer {} did not answer. Turn it on, or bring it closer for Bluetooth.", print::direct::kind(&p.port), p.name))
+                                            .clicked()
+                                        {
+                                            self.printer = p.name.clone();
+                                            self.remote = None;
+                                            self.paper_check = None;
+                                        }
+                                    }
+                                }
+                                ui.add_space(4.);
+                                ui.label(RichText::new("ON YOUR OTHER DEVICES").small().color(pal.muted));
+                                if !self.remote_allowed {
+                                    ui.label(RichText::new("Print on the printer of your phone or another PC: part of the Team plan and up.").small().color(pal.muted));
+                                    if ui.small_button(if self.can_bill { "Upgrade to Team" } else { "See plans" }).clicked() {
+                                        self.plan_request = Some(PlanRequest::Upgrade);
+                                    }
+                                } else if devices.is_empty() {
+                                    ui.label(RichText::new("None yet. Printers on your phone or other PCs show here while LL Studio is open on them.").small().color(pal.muted));
+                                }
+                                for d in &devices {
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(&d.device).strong().color(if d.online { pal.text } else { pal.muted }));
+                                        if d.online {
+                                            theme::chip(ui, "Online", pal.success);
+                                        } else {
+                                            theme::chip(ui, "Offline", pal.muted).on_hover_text("Open LL Studio on it to print there; a print sent now waits up to 30 minutes");
+                                        }
+                                    });
+                                    for p in &d.printers {
+                                        let on = self.remote.as_ref().is_some_and(|r| r.host == d.host && r.printer == p.id);
+                                        let text = format!("     {}  ·  {}", p.name, p.kind);
+                                        if ui.selectable_label(on, RichText::new(text).color(if d.online { pal.text } else { pal.muted }))
+                                            .on_hover_text(format!("Prints through {} with its own printer settings", d.device))
+                                            .clicked()
+                                        {
+                                            self.remote = Some(super::relay::RemoteChoice { host: d.host.clone(), device: d.device.clone(), printer: p.id.clone(), name: p.name.clone() });
+                                            self.paper_check = None;
+                                        }
+                                    }
+                                }
+                            });
+                        });
+                        if theme::icon_button(ui, "plus", "Add a printer: network, USB, serial, Bluetooth LE or AirPrint").clicked() {
+                            self.adder.open = true;
+                        }
+                        theme::icon_button(ui, "refresh", "Refresh printers").clicked()
+                    })
+                    .inner;
+                if refresh {
+                    print::direct::recheck();
+                    self.printers = print::printers();
+                }
+                if self.printers.iter().any(|p| reach_of(p) == Some(print::direct::Reach::Checking)) {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+                }
+                if let Some(name) = self.adder.show(ui.ctx()) {
+                    self.printers = print::printers();
+                    self.printer = name;
+                    self.paper_check = None;
+                }
+                if let Some(r) = self.remote.clone() {
+                    let online = self.remotes.devices(ui.ctx()).iter().find(|d| d.host == r.host).map(|d| d.online);
+                    ui.horizontal_wrapped(|ui| {
+                        match online {
+                            Some(true) => theme::chip(ui, &format!("{} is online", r.device), pal.success),
+                            Some(false) => theme::chip(ui, &format!("{} is offline", r.device), pal.warning),
+                            None => theme::chip(ui, &format!("{} no longer offers it", r.device), pal.danger),
+                        };
+                    });
+                    ui.label(RichText::new(format!("Printed by {} with its own printer settings. If it is offline, the print waits until LL Studio opens there (up to 30 minutes).", r.device)).color(pal.muted).small());
+                }
+                if let Some(info) = self.info().filter(|_| self.remote.is_none()).cloned() {
+                    let language = self.language();
+                    ui.horizontal_wrapped(|ui| {
+                        match status_of(&info) {
+                            (s, true) => theme::chip(ui, s, pal.success),
+                            (s, false) => theme::chip(ui, s, pal.warning),
+                        };
+                        theme::chip(ui, language.short(), pal.accent);
+                        if info.jobs > 0 {
+                            theme::chip(ui, &format!("{} in queue", info.jobs), pal.muted);
+                        }
+                    });
+                }
+            });
+
+            // ---------------- what ----------------
+            card(ui, |ui| {
+                card_title(ui, "copy", "What to print");
+                if has_data {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.;
+                        let n = picked.len();
+                        segment(ui, &mut self.range, Range::Current, "This record", true, "Print the record shown on the canvas; the arrows beside the label move between records");
+                        segment(ui, &mut self.range, Range::All, "All", true, "Print every record in the data");
+                        segment(ui, &mut self.range, Range::From, "Range", true, "Print a range of records");
+                        segment(ui, &mut self.range, Range::Picked, &format!("Ticked · {n}"), n > 0, "Print only the records ticked in the Data tab");
+                    });
+                    match self.range {
+                        Range::Current => {
+                            ui.label(RichText::new(format!("Record {} of {total}", current + 1)).color(pal.muted));
+                            ui.checkbox(&mut self.advance, "Then go to the next record").on_hover_text("Print one by one: each Print moves on to the next record");
+                        }
+                        Range::All => {
+                            ui.label(RichText::new(format!("All {total} records")).color(pal.muted));
+                        }
+                        Range::From => {
+                            row(ui, "From", |ui| stepper(ui, &mut self.from, 1, total, 1., |v| format!("{v:.0}")));
+                            self.to = self.to.max(self.from);
+                            let from = self.from;
+                            row(ui, "To", |ui| stepper(ui, &mut self.to, from, total, 1., |v| format!("{v:.0}")));
+                        }
+                        Range::Picked => {
+                            ui.label(RichText::new(format!("{} record{} ticked in the Data tab", picked.len(), if picked.len() == 1 { "" } else { "s" })).color(pal.muted));
+                        }
+                    }
+                } else {
+                    // A multi-up roll prints a whole row of labels per page.
+                    row(ui, if per_page > 1 { "Rows" } else { "Labels" }, |ui| {
+                        stepper(ui, &mut self.repeat, 1, 9999, 1., |v| format!("{v:.0}"))
+                    });
+                }
+                row(ui, "Copies", |ui| stepper(ui, &mut self.copies, 1, 999, 1., |v| format!("{v:.0}")))
+                    .on_hover_text(if has_data { "Copies of each record" } else { "Copies of each label" });
+            });
+
+            // Values typed at print time (like a data-entry form).
+            if let Some(data) = project.data.as_mut() {
+                if data.name == "Manual entry" {
+                    card(ui, |ui| {
+                        card_title(ui, "type", "Values for this print");
+                        let row = (current * per_page).min(data.rows.len().saturating_sub(1));
+                        let headers = data.headers.clone();
+                        egui::Grid::new("print-values").num_columns(2).spacing([8., 4.]).show(ui, |ui| {
+                            for (c, header) in headers.iter().enumerate() {
+                                ui.label(RichText::new(header).color(pal.muted));
+                                let mut value = data.rows[row][c].clone();
+                                if ui.add(egui::TextEdit::singleline(&mut value).desired_width(f32::INFINITY)).changed() {
+                                    Arc::make_mut(data).rows[row][c] = value;
+                                }
+                                ui.end_row();
+                            }
+                        });
+                    });
+                }
+            }
+
+            // ---------------- quality ----------------
+            let language = self.language();
+            card(ui, |ui| {
+                card_title(ui, "sun", "Print quality");
+                row(ui, "Darkness", |ui| {
+                    stepper(ui, &mut project.print_darkness, 1, 15, 1., |v| format!("{v:.0} · {}", darkness_word(v as u8)))
+                })
+                .on_hover_text("Print-head heat: higher is darker");
+                if language != Language::Gdi {
+                    row(ui, "Speed", |ui| {
+                        stepper(ui, &mut project.print_speed, 0, 8, 1., |v| if v < 0.5 { "Auto".into() } else { format!("{v:.0} in/s") })
+                    })
+                    .on_hover_text("Slower prints darker and sharper; Auto keeps the printer's own speed");
+                }
+                let note = if self.remote.is_some() {
+                    "The other device prints at its printer's own speed."
+                } else if language == Language::Gdi {
+                    "Through the Windows driver, darkness is applied as image tone; speed is set in the driver."
+                } else {
+                    "Darkness and speed go to the printer with each job."
+                };
+                ui.label(RichText::new(note).color(pal.muted).small());
+            });
+
+            // ---------------- paper and position ----------------
+            let mut profile = self.profile();
+            let before = profile.clone();
+            let remote = self.remote.clone();
+            let gap = mm(project.gap_mm);
+            // The label's own: gap, where it sits on the stock, upside down. These travel
+            // with the label (also to another device's printer).
+            let summary = format!(
+                "Gap {gap} · offset {}, {}{}",
+                mm(project.offset_x),
+                mm(project.offset_y),
+                if project.print_flip { " · upside down" } else { "" }
+            );
+            fold(ui, "print-paper", "move", "Paper and position", &summary, |ui| {
+                row(ui, "Gap", |ui| stepper(ui, &mut project.gap_mm, 0., 20., 0.5, |v| mm(v as f32)))
+                    .on_hover_text("Blank space between labels on the roll");
+                row(ui, "Move right", |ui| stepper(ui, &mut project.offset_x, -20., 20., 0.5, |v| mm(v as f32)))
+                    .on_hover_text("Moves the print right on this label; negative moves it left. Drag the value for fine steps.");
+                row(ui, "Move down", |ui| stepper(ui, &mut project.offset_y, -20., 20., 0.5, |v| mm(v as f32)))
+                    .on_hover_text("Moves the print down on this label; negative moves it up. Drag the value for fine steps.");
+                ui.checkbox(&mut project.print_flip, "Print upside down").on_hover_text("Turn this label 180° (stock loaded the other way round)");
+                ui.label(RichText::new("These belong to this label and are saved with it, so it prints the same on any printer.").color(pal.muted).small());
+                if remote.is_none() {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.add_enabled(!self.busy() && self.has_printer(), egui::Button::new("Print alignment sheet")).on_hover_text("Print a numbered mm ruler to check position and width").clicked() {
+                            self.start(project.clone(), vec![0], 1, font.clone(), true);
+                        }
+                        if ui.add_enabled(self.has_printer(), egui::Button::new("Check paper size")).on_hover_text("Asks the Windows driver whether it accepts this label size").clicked() {
+                            self.paper_check = Some(match print::gdi::inspect(&self.printer, project.width, project.height) {
+                                Ok(d) => format!("Driver accepts {:.1} × {:.1} mm at {} dpi", d.width_mm, d.height_mm, d.dpi_x),
+                                Err(e) => e,
+                            });
+                        }
+                    });
+                    if let Some(check) = &self.paper_check {
+                        ui.small(check);
+                    }
+                }
+            });
+
+            // ---------------- printer setup ----------------
+            if remote.is_none() && self.has_printer() {
+                let dpi = if profile.dpi == 0 { "driver dpi".to_string() } else { format!("{} dpi", profile.dpi) };
+                fold(ui, "print-setup", "sliders", "Printer setup", &format!("{} · {dpi}", profile.language.label()), |ui| {
+                    row(ui, "Language", |ui| {
+                        egui::ComboBox::from_id_salt("lang").selected_text(profile.language.label()).width(ui.available_width()).show_ui(ui, |ui| {
+                            for l in Language::ALL {
+                                ui.selectable_value(&mut profile.language, *l, l.label());
+                            }
+                        });
+                    });
+                    row(ui, "Resolution", |ui| {
+                        let text = if profile.dpi == 0 { "Ask driver".into() } else { format!("{} dpi", profile.dpi) };
+                        egui::ComboBox::from_id_salt("dpi").selected_text(text).width(ui.available_width()).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut profile.dpi, 0, "Ask driver");
+                            for d in [203u32, 300, 600] {
+                                ui.selectable_value(&mut profile.dpi, d, format!("{d} dpi"));
+                            }
+                        });
+                    });
+                    ui.add_space(4.);
+                    ui.label(RichText::new("Printer correction").strong()).on_hover_text("For this printer only, on every label: when it always prints a little off, or a little wide");
+                    row(ui, "Nudge right", |ui| stepper(ui, &mut profile.calibration.x, -5., 5., 0.1, |v| mm(v as f32)))
+                        .on_hover_text("Added to every label's own position on this printer");
+                    row(ui, "Nudge down", |ui| stepper(ui, &mut profile.calibration.y, -5., 5., 0.1, |v| mm(v as f32)))
+                        .on_hover_text("Added to every label's own position on this printer");
+                    row(ui, "Width", |ui| stepper(ui, &mut profile.calibration.scale, 90., 110., 0.5, |v| format!("{v:.1} %")))
+                        .on_hover_text("Stretches the print to match the real label width on this printer");
+                    ui.checkbox(&mut profile.flip, "This printer feeds labels upside down").on_hover_text("Turns every label 180° on this printer; a label set to upside down then prints the right way");
+                    if let Some(info) = self.info().cloned() {
+                        ui.label(RichText::new(format!("Driver: {}  ·  Port: {}", info.driver, info.port)).color(pal.muted).small());
+                        if print::direct::is_direct(&info.port)
+                            && ui.small_button("Remove this printer").on_hover_text("Remove this direct printer from the list").clicked()
+                        {
+                            let _ = print::direct::remove(&info.port);
+                            self.printers = print::printers();
+                            self.printer = self.printers.first().map(|p| p.name.clone()).unwrap_or_default();
+                        }
+                    }
+                });
+            }
+            if profile != before && remote.is_none() {
+                self.profiles.insert(self.printer.clone(), profile);
+            }
+
+            // ---------------- export and history ----------------
+            fold(ui, "print-export", "file-down", "Export", "PDF, PNG, JPG or printer file", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    if theme::secondary_button(ui, Some("file-down"), "Save as PDF…").on_hover_text("Save the pages as a PDF instead of printing").clicked() {
+                        message = Some(export_pdf(&subset, &pages, self.calibration(project), font));
+                    }
+                    for (label, ext) in [("PNG…", "png"), ("JPG…", "jpg")] {
+                        if theme::secondary_button(ui, Some("image"), label).on_hover_text("Save the pages as 300 dpi images, one file per page").clicked() {
+                            message = Some(export_images(&subset, &pages, self.calibration(project), font, ext));
+                        }
+                    }
+                    if language != Language::Gdi
+                        && theme::secondary_button(ui, Some("save"), "Save printer file…").on_hover_text("Writes the exact bytes sent to the printer (.prn)").clicked()
+                    {
+                        if let Some(info) = self.info().cloned() {
+                            message = Some(save_prn(&info, &self.profile(), &subset, &pages, self.copies, self.calibration(project), font));
+                        }
+                    }
+                });
+            });
+            let n = self.history.len();
+            fold(ui, "print-history", "history", "History", &format!("{n} print{}", if n == 1 { "" } else { "s" }), |ui| {
+                if self.history.is_empty() {
+                    ui.label(RichText::new("Nothing printed yet").color(pal.muted).small());
+                }
+                for h in self.history.iter().take(50) {
+                    ui.small(h);
+                }
+            });
+            ui.add_space(12.);
+        });
+        });
+        message
+    }
+
+    /// For screenshots: the other devices' printers, without the network.
+    #[cfg(test)]
+    pub fn set_remote_devices(&mut self, devices: Vec<crate::sync::relay::RemoteDevice>) {
+        self.remotes.set_for_test(devices);
+    }
+
+    /// For UI tests: as if the plan's printer limit stopped a print.
+    #[cfg(test)]
+    pub fn set_limit(&mut self, used: u32, limit: u32) {
+        self.limit = Some((used, limit));
+    }
+
+    /// What the user asked to open about the plan, once.
+    pub fn take_plan_request(&mut self) -> Option<PlanRequest> {
+        self.plan_request.take()
+    }
+
+    /// True once after a one-by-one print succeeds, so the editor moves to the next record.
+    pub fn take_advance(&mut self) -> bool {
+        std::mem::take(&mut self.advance_ready)
+    }
+}
+
+/// A rounded group of settings.
+fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let pal = theme::palette(ui.ctx());
+    let r = egui::Frame::new()
+        .fill(pal.raised)
+        .stroke(egui::Stroke::new(1.0_f32, pal.border))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 6.;
+            add(ui)
+        })
+        .inner;
+    ui.add_space(8.);
+    r
+}
+
+fn card_title(ui: &mut egui::Ui, icon: &str, title: &str) {
+    let pal = theme::palette(ui.ctx());
+    ui.horizontal(|ui| {
+        ui.add(theme::icon_image(ui, icon, 15., pal.accent));
+        ui.label(RichText::new(title).strong().size(13.5).color(pal.text));
+    });
+}
+
+/// A card that folds away; folded, it shows a one-line summary of its settings.
+fn fold(
+    ui: &mut egui::Ui,
+    id: &str,
+    icon: &str,
+    title: &str,
+    summary: &str,
+    add: impl FnOnce(&mut egui::Ui),
+) {
+    let pal = theme::palette(ui.ctx());
+    let id = egui::Id::new(id);
+    let mut open = ui.data_mut(|d| *d.get_persisted_mut_or(id, false));
+    card(ui, |ui| {
+        let header = ui.horizontal(|ui| {
+            ui.add(theme::icon_image(ui, icon, 15., pal.accent));
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.;
+                ui.add(
+                    egui::Label::new(RichText::new(title).strong().size(13.5).color(pal.text))
+                        .selectable(false),
+                );
+                if !open {
+                    ui.add(
+                        egui::Label::new(RichText::new(summary).color(pal.muted).small())
+                            .selectable(false)
+                            .truncate(),
+                    );
+                }
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(theme::icon_image(
+                    ui,
+                    if open {
+                        "chevron-down"
+                    } else {
+                        "chevron-right"
+                    },
+                    14.,
+                    pal.muted,
+                ));
+            });
+        });
+        let click = ui.interact(
+            header.response.rect,
+            id.with("header"),
+            egui::Sense::click(),
+        );
+        if click.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if click
+            .on_hover_text(if open {
+                "Fold away"
+            } else {
+                "Show these settings"
+            })
+            .clicked()
+        {
+            open = !open;
+            ui.data_mut(|d| d.insert_persisted(id, open));
+        }
+        if open {
+            ui.add_space(2.);
+            add(ui);
+        }
+    });
+}
+
+/// One choice of a segmented control.
+fn segment(
+    ui: &mut egui::Ui,
+    value: &mut Range,
+    this: Range,
+    text: &str,
+    enabled: bool,
+    tip: &str,
+) {
+    let pal = theme::palette(ui.ctx());
+    let on = *value == this;
+    let button =
+        egui::Button::new(RichText::new(text).color(if on { pal.on_accent } else { pal.text }))
+            .fill(if on { pal.accent } else { pal.panel })
+            .stroke(egui::Stroke::new(
+                1.0_f32,
+                if on { pal.accent } else { pal.border },
+            ))
+            .corner_radius(egui::CornerRadius::same(8))
+            .min_size(Vec2::new(0., 28.));
+    if ui.add_enabled(enabled, button).on_hover_text(tip).clicked() {
+        *value = this;
+    }
+}
+
+/// − value + : the buttons step by `step`; the value can be dragged for finer steps or
+/// double-clicked to type an exact one.
+fn stepper<T: egui::emath::Numeric>(
+    ui: &mut egui::Ui,
+    value: &mut T,
+    min: T,
+    max: T,
+    step: f64,
+    format: impl Fn(f64) -> String + 'static,
+) -> egui::Response {
+    let pal = theme::palette(ui.ctx());
+    ui.spacing_mut().item_spacing.x = 4.;
+    // Small padding so the − and + buttons are exactly their 28 px minimum.
+    ui.spacing_mut().button_padding = Vec2::splat(4.);
+    let (lo, hi) = (min.to_f64(), max.to_f64());
+    let v = value.to_f64();
+    let side = |ui: &mut egui::Ui, icon: &str, enabled: bool, tip: &str| {
+        ui.add_enabled(
+            enabled,
+            egui::Button::image(theme::icon_image(ui, icon, 14., pal.text))
+                .fill(pal.panel)
+                .stroke(egui::Stroke::new(1.0_f32, pal.border))
+                .corner_radius(egui::CornerRadius::same(8))
+                .min_size(Vec2::new(28., 28.)),
+        )
+        .on_hover_text(tip)
+    };
+    let minus = side(ui, "minus", v > lo + 1e-6, "Less");
+    if minus.clicked() {
+        *value = T::from_f64((((v - step) / step).round() * step).clamp(lo, hi));
+    }
+    let width = (ui.available_width() - 34.).max(60.);
+    let drag = ui.add_sized(
+        [width, 28.],
+        egui::DragValue::new(value)
+            .range(min..=max)
+            .speed(step * 0.1)
+            .custom_formatter(move |v, _| format(v))
+            .custom_parser(|s| {
+                let s = s.trim();
+                if s.to_ascii_lowercase().starts_with("auto") {
+                    return Some(0.);
+                }
+                let number: String = s
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | '+'))
+                    .collect();
+                number.replace(',', ".").parse().ok()
+            }),
+    );
+    let plus = side(ui, "plus", v < hi - 1e-6, "More");
+    if plus.clicked() {
+        *value = T::from_f64((((v + step) / step).round() * step).clamp(lo, hi));
+    }
+    minus.union(drag).union(plus)
+}
+
+fn darkness_word(v: u8) -> &'static str {
+    match v {
+        0..=4 => "Light",
+        5..=8 => "Normal",
+        9..=12 => "Dark",
+        _ => "Darkest",
+    }
+}
+
+/// A length in millimetres without trailing zeros: "3 mm", "0.5 mm", "-1.25 mm".
+fn mm(v: f32) -> String {
+    let s = format!("{v:.2}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    format!("{} mm", if s == "-0" { "0" } else { s })
+}
+
+fn media(project: &Project, dpi: u32, profile: &Profile) -> MediaSettings {
+    MediaSettings {
+        width_mm: project.width,
+        height_mm: project.height,
+        gap_mm: project.gap_mm,
+        darkness: project.print_darkness,
+        speed: project.print_speed,
+        dpi,
+        // The printer's setting and the label's: two flips cancel out.
+        flip: profile.flip ^ project.print_flip,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_job(
+    info: &PrinterInfo,
+    profile: &Profile,
+    project: &Project,
+    pages: &[usize],
+    copies: u32,
+    font: &FontArc,
+    calibration: Calibration,
+    calibration_sheet: bool,
+    tx: &mpsc::Sender<Msg>,
+    cancel: &AtomicBool,
+) -> Result<String, String> {
+    let language = print::effective_language(profile, info);
+    let dpi = print::render_dpi(profile, info, project.width, project.height, 600.);
+    let total = pages.len();
+    // Render (and so validate) everything before the first byte goes to the printer.
+    let _ = tx.send(Msg::Progress(0, total, "Preparing"));
+    let progress = |n: usize| {
+        let _ = tx.send(Msg::Progress(n, total, "Preparing"));
+    };
+    let rendered = render::render_pages(
+        project,
+        calibration,
+        dpi as f32,
+        font,
+        calibration_sheet,
+        pages,
+        &progress,
+    )
+    .map_err(|e| format!("{e}. Nothing was sent."))?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Stopped before printing; nothing was sent".into());
+    }
+    let batch = if language == Language::Gdi { 50 } else { 250 };
+    let mut sent = 0;
+    for chunk in rendered.chunks(batch) {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(format!(
+                "Stopped after {sent} of {total} pages; already queued pages will still print"
+            ));
+        }
+        let _ = tx.send(Msg::Progress(sent, total, "Sending"));
+        let submitted = print::submit(
+            info,
+            profile,
+            chunk.to_vec(),
+            copies,
+            &media(project, dpi, profile),
+        )?;
+        let _ = tx.send(Msg::Progress(sent, total, "Printing"));
+        match print::spool::wait_for_job(
+            &info.name,
+            submitted.job,
+            std::time::Duration::from_secs(30),
+        ) {
+            JobState::Failed(why) => return Err(format!("{why} (after {sent} pages)")),
+            _ => sent += chunk.len(),
+        }
+    }
+    let _ = tx.send(Msg::Progress(total, total, "Done"));
+    let labels = total
+        * copies as usize
+        * if calibration_sheet {
+            1
+        } else {
+            project.grid.count()
+        };
+    Ok(format!(
+        "Sent {labels} label{} to {} ({}, {dpi} dpi)",
+        if labels == 1 { "" } else { "s" },
+        info.name,
+        language.short()
+    ))
+}
+
+fn export_pdf(
+    project: &Project,
+    pages: &[usize],
+    calibration: Calibration,
+    font: &FontArc,
+) -> (bool, String) {
+    if pages.is_empty() {
+        return (true, "Nothing to export".into());
+    }
+    let Some(path) = rfd::FileDialog::new()
+        .add_filter("PDF", &["pdf"])
+        .set_file_name(format!("{}.pdf", project.name))
+        .save_file()
+    else {
+        return (false, String::new());
+    };
+    let contiguous = pages.windows(2).all(|w| w[1] == w[0] + 1);
+    if !contiguous || pages.len() > 100 {
+        return (
+            true,
+            "PDF export supports up to 100 consecutive pages".into(),
+        );
+    }
+    match crate::pdf_export::export(
+        &path,
+        project,
+        calibration,
+        font,
+        pages[0] + 1,
+        pages[pages.len() - 1] + 1,
+    ) {
+        Ok(()) => (false, format!("Saved {}", path.display())),
+        Err(e) => (true, e),
+    }
+}
+
+/// Saves pages as 300 dpi PNG or JPG files: one file, or name-001, name-002… for several.
+fn export_images(
+    project: &Project,
+    pages: &[usize],
+    calibration: Calibration,
+    font: &FontArc,
+    ext: &str,
+) -> (bool, String) {
+    if pages.is_empty() {
+        return (true, "Nothing to export".into());
+    }
+    if pages.len() > 500 {
+        return (true, "Image export takes up to 500 pages at a time".into());
+    }
+    let filter = if ext == "png" { "PNG image" } else { "JPG image" };
+    let Some(path): Option<PathBuf> = rfd::FileDialog::new()
+        .add_filter(filter, &[ext])
+        .set_file_name(format!("{}.{ext}", project.name.replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], "_")))
+        .save_file()
+    else {
+        return (false, String::new());
+    };
+    let images = match render::render_pages(project, calibration, 300., font, false, pages, &|_| {}) {
+        Ok(images) => images,
+        Err(e) => return (true, e),
+    };
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let dir = path.parent().map(PathBuf::from).unwrap_or_default();
+    for (i, img) in images.iter().enumerate() {
+        let target = if images.len() == 1 { path.clone() } else { dir.join(format!("{stem}-{:03}.{ext}", i + 1)) };
+        if let Err(e) = crate::render::save_picture(img, &target) {
+            return (true, e);
+        }
+    }
+    if images.len() == 1 {
+        (false, format!("Saved {}", path.display()))
+    } else {
+        (false, format!("Saved {} images as {stem}-001.{ext}… in {}", images.len(), dir.display()))
+    }
+}
+
+fn save_prn(
+    info: &PrinterInfo,
+    profile: &Profile,
+    project: &Project,
+    pages: &[usize],
+    copies: u32,
+    calibration: Calibration,
+    font: &FontArc,
+) -> (bool, String) {
+    let Some(path): Option<PathBuf> = rfd::FileDialog::new()
+        .add_filter("Printer file", &["prn"])
+        .set_file_name(format!("{}.prn", project.name))
+        .save_file()
+    else {
+        return (false, String::new());
+    };
+    let language = print::effective_language(profile, info);
+    let dpi = print::render_dpi(profile, info, project.width, project.height, 600.);
+    let pages: Vec<usize> = pages.iter().copied().take(1000).collect();
+    let images = match render::render_pages(
+        project,
+        calibration,
+        dpi as f32,
+        font,
+        false,
+        &pages,
+        &|_| {},
+    ) {
+        Ok(images) => images,
+        Err(e) => return (true, e),
+    };
+    match print::encode(language, &images, copies, &media(project, dpi, profile)) {
+        Some(bytes) => match std::fs::write(&path, bytes) {
+            Ok(()) => (
+                false,
+                format!(
+                    "Saved {} ({} pages, {})",
+                    path.display(),
+                    images.len(),
+                    language.short()
+                ),
+            ),
+            Err(e) => (true, e.to_string()),
+        },
+        None => (true, "The Windows driver path has no printer file".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Element, Kind};
+
+    /// Counters made on the phone ({{count:…}}) print 001, 002, 003 from the PC too,
+    /// not one label repeated.
+    #[test]
+    fn every_counter_syntax_prints_a_series() {
+        for content in ["{{#}}", "SN {{serial:0001}}", "{{count:n,001}}"] {
+            let mut p = Project::default();
+            p.elements = vec![Element::new(Kind::Text, content, 1., 1., 20., 5.)];
+            assert_eq!(plan(&p, vec![0], 2, 3), (vec![0, 1, 2], 2), "{content}");
+        }
+        let mut plain = Project::default();
+        plain.elements = vec![Element::new(Kind::Text, "Same", 1., 1., 20., 5.)];
+        assert_eq!(plan(&plain, vec![0], 2, 3), (vec![0], 6));
+    }
+}

@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.btw binary
+*.png binary
+*.xlsx binary
+*.exe binary

@@ -1,0 +1,7 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+# Built from mobile/core by build-core.ps1
+app/src/main/jniLibs/

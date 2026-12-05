@@ -1,0 +1,92 @@
+import Link from "next/link";
+import { REPO } from "@/lib/site";
+
+const cols = [
+  {
+    title: "Product",
+    links: [
+      ["Features", "/features"],
+      ["Print anywhere", "/print-anywhere"],
+      ["Supported printers", "/printers"],
+      ["Download", "/download"],
+      ["Run your own server", "/self-host"],
+      ["Source code on GitHub", REPO],
+    ],
+  },
+  {
+    title: "Plans",
+    links: [
+      ["Pricing", "/pricing"],
+      ["For organisations", "/enterprise"],
+      ["Start the 14-day trial", "/download"],
+    ],
+  },
+  {
+    title: "Trust",
+    links: [
+      ["Security", "/security"],
+      ["Privacy", "/privacy"],
+      ["Terms", "/terms"],
+    ],
+  },
+  {
+    title: "Company",
+    links: [
+      ["Contact", "/contact"],
+      ["Sales", "/contact?topic=sales"],
+      ["Support", "/contact?topic=support"],
+    ],
+  },
+];
+
+/** The wordmark built as blocks: every letter knocked out of its own solid label. */
+const letters = [
+  { c: "L", bg: "var(--field-1)", h: 100 },
+  { c: "L", bg: "var(--field-2)", h: 78 },
+  { c: "S", bg: "var(--field-3)", h: 92 },
+  { c: "t", bg: "var(--field-4)", h: 66 },
+  { c: "u", bg: "var(--field-5)", h: 84 },
+  { c: "d", bg: "var(--field-1)", h: 100 },
+  { c: "i", bg: "var(--field-2)", h: 72 },
+  { c: "o", bg: "var(--field-3)", h: 88 },
+];
+
+export default function SiteFooter() {
+  return (
+    <footer className="footer">
+      <div className="footer-mark" aria-hidden="true">
+        {letters.map((l, i) => (
+          <span key={i} style={{ background: l.bg, height: `${l.h}%` }}>
+            <b>{l.c}</b>
+          </span>
+        ))}
+      </div>
+      <div className="footer-grid">
+        {cols.map((col) => (
+          <div key={col.title}>
+            <h2 className="footer-h">{col.title}</h2>
+            <ul>
+              {col.links.map(([label, href]) => (
+                <li key={label}>
+                  <Link href={href}>{label}</Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+        <div className="footer-contact">
+          <h2 className="footer-h">Say hello</h2>
+          <p>
+            Questions before you subscribe? <Link href="/contact">Write to us</Link> and a person answers.
+          </p>
+        </div>
+      </div>
+      <div className="footer-last">
+        <p>© {new Date().getFullYear()} LL Studio. Windows 10/11 and Android 8.0+. macOS, Linux and iOS coming soon.</p>
+        <Link href="/download" className="btn btn-small">
+          Try it free
+        </Link>
+      </div>
+    </footer>
+  );
+}

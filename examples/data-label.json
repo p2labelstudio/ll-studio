@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "width": 101.6,
+  "height": 152.4,
+  "elements": [
+    {"kind":"Text","content":"{{Name}}","x":8.0,"y":10.0,"width":85.0,"height":16.0,"font_mm":6.0},
+    {"kind":"Text","content":"SKU: {{SKU}}  ·  #{{serial:0001}}","x":8.0,"y":32.0,"width":85.0,"height":10.0,"font_mm":4.0},
+    {"kind":"Qr","content":"{{URL}}","x":10.0,"y":55.0,"width":45.0,"height":45.0,"font_mm":3.0,"qr_ecc":"M","qr_margin":4},
+    {"kind":"Barcode","content":"{{SKU}}","x":8.0,"y":112.0,"width":85.0,"height":25.0,"font_mm":3.0,"barcode_format":"Code128"}
+  ],
+  "data": {
+    "name": "data.csv",
+    "sheet": "CSV / text",
+    "headers": ["SKU", "Name", "URL"],
+    "rows": [
+      ["ABC-001", "Widget, small", "https://example.com/items/ABC-001"],
+      ["ABC-002", "Widget large", "https://example.com/items/ABC-002"]
+    ]
+  }
+}
