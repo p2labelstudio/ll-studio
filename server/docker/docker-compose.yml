@@ -2,7 +2,7 @@
 #   docker compose up -d        starts the database/backend, deploys the LL Studio functions
 #   http://<this machine>:3210  is the address to enter in the apps ("Your own server")
 #   http://<this machine>:6791  is the Convex dashboard (data, logs, settings)
-# See server/README.md for HTTPS, backups, email and upgrades.
+# See server/README.md (or p2label.com/docs) for HTTPS, backups, email and upgrades.
 name: llstudio
 
 services:
@@ -32,9 +32,12 @@ services:
       interval: 5s
       start_period: 10s
 
-  # One-shot: derives the admin key from INSTANCE_SECRET and deploys the LL Studio
-  # functions into the backend. It runs on every `up`, so updating is `git pull` + `up`.
+  # One-shot: installs the LL Studio functions into the backend, on every `up`. The image
+  # comes from GitHub (built by .github/workflows/server-image.yml); in a clone of the
+  # repository, `docker compose up -d --build` builds it from this source instead.
+  # Updating: `docker compose pull && docker compose up -d`.
   deploy:
+    image: ghcr.io/p2labelstudio/ll-studio-server:${LLSTUDIO_VERSION:-latest}
     build:
       context: ..
       dockerfile: docker/Dockerfile.deploy
