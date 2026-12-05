@@ -27,11 +27,11 @@ jobs:
     steps:
       - uses: actions/first-interaction@v3
         with:
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
-          issue-message: |
+          repo_token: ${{ secrets.GITHUB_TOKEN }}
+          issue_message: |
             Thanks for opening your first issue here! We read every one, usually within a few days.
             If it is about a printer, the exact model and how it connects help most. Questions are also welcome in [Discussions](https://github.com/p2labelstudio/ll-studio/discussions).
-          pr-message: |
+          pr_message: |
             Thanks for your first pull request! 🎉 What happens next:
             1. The CLA bot asks you to sign the [Contributor Licence Agreement](https://github.com/p2labelstudio/ll-studio/blob/main/CLA.md) with one comment. You do it once, for all your pull requests.
             2. A maintainer starts the checks (GitHub asks us to approve them for first-time contributors) and reviews your change, usually within a few days.
