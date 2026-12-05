@@ -1,11 +1,16 @@
 // p2label.com on Cloudflare: the exported site (out/) as static assets, plus
 //   /api/geo      the visitor's country from Cloudflare's edge (the site shows rupees in India)
 //   /api/contact  the contact form: checks the Turnstile challenge, emails the message to us
-//                 (CONTACT_TO) and a confirmation to the sender, through Resend
+//                 (CONTACT_TO, through Cloudflare Email Routing) and a confirmation to the
+//                 sender, through Resend
 // Secrets (wrangler secret put): RESEND_API_KEY, TURNSTILE_SECRET, CONTACT_TO.
-// Vars (wrangler.jsonc): EMAIL_FROM.
+// Vars (wrangler.jsonc): EMAIL_FROM. Binding: NOTIFY (send_email).
+import { notify, type SendEmail } from "./notify";
+
 interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
+  /** Cloudflare Email Routing: our copy of each message, free and outside Resend's quota. */
+  NOTIFY?: SendEmail;
   RESEND_API_KEY?: string;
   TURNSTILE_SECRET?: string;
   CONTACT_TO?: string;
@@ -108,12 +113,21 @@ async function contact(request: Request, env: Env): Promise<Response> {
   }
 
   const country = request.headers.get("cf-ipcountry") ?? "";
-  const ours = await send(env, {
-    to: [env.CONTACT_TO],
-    reply_to: email,
+  const copy = {
     subject: `${topic}: ${name} <${email}>`,
     text: `${message}\n\n-- \nFrom: ${name} <${email}>\nTopic: ${topic}${country ? `\nCountry: ${country}` : ""}\nReply to this email to answer them.\nSent from the contact form on p2label.com`,
-  });
+  };
+  // Our copy through Cloudflare; Resend only if that fails, so the message is never lost.
+  let ours = false;
+  if (env.NOTIFY) {
+    try {
+      await notify(env.NOTIFY, { to: env.CONTACT_TO, replyTo: email, ...copy }, "contact@p2label.com", "LL Studio contact form");
+      ours = true;
+    } catch (e) {
+      console.error("contact: Cloudflare email failed, using Resend", e);
+    }
+  }
+  if (!ours) ours = await send(env, { to: [env.CONTACT_TO], reply_to: email, ...copy });
   if (!ours) return json(502, { error: "The message could not be sent just now." });
   // Their copy. Our copy already arrived, so a failure here still counts as sent.
   await send(env, {

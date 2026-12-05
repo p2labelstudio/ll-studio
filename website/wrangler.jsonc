@@ -16,5 +16,8 @@
   ],
   "workers_dev": true,
   // The contact form's sender; RESEND_API_KEY, TURNSTILE_SECRET and CONTACT_TO are secrets.
-  "vars": { "EMAIL_FROM": "LL Studio <no-reply@p2label.com>" }
+  "vars": { "EMAIL_FROM": "LL Studio <no-reply@p2label.com>" },
+  // Our own copy of each contact message, through Email Routing (only to verified addresses;
+  // the address itself is the CONTACT_TO secret).
+  "send_email": [{ "name": "NOTIFY" }]
 }
