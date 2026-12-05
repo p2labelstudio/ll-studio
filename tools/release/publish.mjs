@@ -3,7 +3,7 @@
 // signs it (latest.json.sig) with the release key. Apps install nothing whose manifest
 // signature or file hashes do not match.
 //
-//   node tools/release/publish.mjs --edition community --version 0.8.0 --notes "What changed" \
+//   node tools/release/publish.mjs --edition community --version 0.8.0 [--notes "What changed"] \
 //     --windows dist/community --linux dist/linux/community --android dist/mobile/community [--dry-run]
 //
 // Needs CLOUDFLARE_API_TOKEN (and CLOUDFLARE_ACCOUNT_ID) for wrangler, and the signing key
@@ -14,6 +14,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, mkdtemp
 import { homedir, tmpdir } from "node:os";
 import { join, basename } from "node:path";
 import { spawnSync } from "node:child_process";
+import { notes as changelogNotes } from "./notes.mjs";
 
 const arg = (name) => {
   const i = process.argv.indexOf(`--${name}`);
@@ -21,7 +22,9 @@ const arg = (name) => {
 };
 const edition = arg("edition");
 const version = arg("version");
-const notes = arg("notes") ?? "";
+// The notes: --notes, or the version's section of CHANGELOG.md (its first line is the
+// summary the apps show on their update bar).
+const notes = arg("notes") ?? changelogNotes(version ?? "") ?? "";
 const dry = process.argv.includes("--dry-run");
 if (!["community", "official"].includes(edition) || !/^\d+\.\d+\.\d+$/.test(version ?? "")) {
   console.error("Usage: node tools/release/publish.mjs --edition community|official --version X.Y.Z [--notes …] [--windows dir] [--linux dir] [--android dir] [--dry-run]");
@@ -105,7 +108,7 @@ function put(path, key, extra = []) {
   // npx is a .cmd on Windows, so it runs through the shell: quote every argument there, or
   // "LL Studio.exe" and paths with spaces fall apart.
   const win = process.platform === "win32";
-  const args = ["wrangler", "r2", "object", "put", `${bucket}/${key}`, "--file", path, "--remote", ...extra];
+  const args = ["--yes", "wrangler", "r2", "object", "put", `${bucket}/${key}`, "--file", path, "--remote", ...extra];
   const r = spawnSync("npx", win ? args.map((a) => `"${a}"`) : args, { stdio: "inherit", shell: win });
   if (r.status !== 0) throw new Error(`Upload of ${key} failed`);
 }

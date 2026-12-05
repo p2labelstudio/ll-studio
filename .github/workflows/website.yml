@@ -1,0 +1,31 @@
+# Deploys the website (p2label.com) when it or the changelog changes on main, after every
+# release, or by hand (Actions > Website > Run workflow). Needs CLOUDFLARE_API_TOKEN in the
+# "release" environment.
+name: Website
+on:
+  push:
+    branches: [main]
+    paths: ["website/**", "CHANGELOG.md"]
+  workflow_call:
+  workflow_dispatch:
+
+concurrency: website
+
+jobs:
+  deploy:
+    runs-on: ubuntu-22.04
+    environment: release
+    env:
+      CLOUDFLARE_ACCOUNT_ID: c7d17bcdb92f1d1424042e26a45ddf94
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 } # sitemap.xml dates each page by its last commit
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Build (settings in website/.env.production)
+        working-directory: website
+        run: npm ci && npm run build
+      - name: Deploy (wrangler.jsonc)
+        working-directory: website
+        run: npx wrangler deploy

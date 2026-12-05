@@ -230,6 +230,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "uses Windows' Arial as the font to install")]
     fn library_install_import_and_remove() {
         let tmp = std::env::temp_dir().join(format!("ls-fontlib-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);

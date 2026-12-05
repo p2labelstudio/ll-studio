@@ -9,6 +9,7 @@ const cols = [
       ["Print anywhere", "/print-anywhere"],
       ["Supported printers", "/printers"],
       ["Download", "/download"],
+      ["What's new", "/changelog"],
       ["Run your own server", "/self-host"],
       ["Source code on GitHub", REPO],
     ],

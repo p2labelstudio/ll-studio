@@ -391,6 +391,7 @@ pub fn has_true_bold(family: &str) -> bool {
 #[cfg(test)]
 mod tests {
     #[test]
+    #[cfg_attr(not(windows), ignore = "checks the fonts Windows installs (Arial and friends)")]
     fn device_fonts_resolve_to_installed_faces() {
         assert!(super::resolve("Xprinter Sans Serif", true, false).is_some());
         assert!(super::resolve("4BARCODE Sans Serif", false, false).is_some());
