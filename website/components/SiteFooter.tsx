@@ -10,8 +10,6 @@ const cols = [
       ["Supported printers", "/printers"],
       ["Download", "/download"],
       ["What's new", "/changelog"],
-      ["Run your own server", "/self-host"],
-      ["Source code on GitHub", REPO],
     ],
   },
   {
@@ -23,19 +21,22 @@ const cols = [
     ],
   },
   {
-    title: "Trust",
+    title: "Open source",
     links: [
-      ["Security", "/security"],
-      ["Privacy", "/privacy"],
-      ["Terms", "/terms"],
+      ["Developer docs", "/docs"],
+      ["Run your own server", "/self-host"],
+      ["Build from source", "/docs/build"],
+      ["Source code on GitHub", REPO],
     ],
   },
   {
     title: "Company",
     links: [
       ["Contact", "/contact"],
-      ["Sales", "/contact?topic=sales"],
       ["Support", "/contact?topic=support"],
+      ["Security", "/security"],
+      ["Privacy", "/privacy"],
+      ["Terms", "/terms"],
     ],
   },
 ];

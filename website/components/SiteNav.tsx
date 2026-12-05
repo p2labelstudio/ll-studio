@@ -11,6 +11,7 @@ const links = [
   { href: "/print-anywhere", label: "Print anywhere" },
   { href: "/printers", label: "Printers" },
   { href: "/pricing", label: "Pricing" },
+  { href: "/docs", label: "Docs" },
 ];
 
 export default function SiteNav() {
@@ -30,7 +31,7 @@ export default function SiteNav() {
           <Link
             key={l.href}
             href={l.href}
-            aria-current={path === l.href ? "page" : undefined}
+            aria-current={path === l.href ? "page" : path.startsWith(`${l.href}/`) ? "true" : undefined}
           >
             {l.label}
           </Link>

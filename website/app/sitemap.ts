@@ -20,6 +20,8 @@ const weight: Record<string, { priority: number; changeFrequency: MetadataRoute.
   "/print-anywhere": { priority: 0.7, changeFrequency: "monthly" },
   "/enterprise": { priority: 0.7, changeFrequency: "monthly" },
   "/self-host": { priority: 0.7, changeFrequency: "monthly" },
+  "/docs": { priority: 0.7, changeFrequency: "monthly" },
+  "/docs/server": { priority: 0.7, changeFrequency: "monthly" },
   "/security": { priority: 0.5, changeFrequency: "monthly" },
   "/contact": { priority: 0.5, changeFrequency: "yearly" },
   "/privacy": { priority: 0.3, changeFrequency: "yearly" },

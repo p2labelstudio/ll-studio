@@ -13,8 +13,10 @@ NAME=llstudio
 KEY=$(docker run --rm --entrypoint ./generate_key "$IMAGE" "$NAME" "$SECRET")
 # The address your devices reach this machine at: file links (labels, fonts) use it.
 IP=$( (ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}') || true)
-[ -z "$IP" ] && IP=$( (ipconfig getifaddr en0 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}') || true)
-[ -z "$IP" ] && IP=127.0.0.1
+if [ -z "$IP" ] && [ "$(uname -s)" = Darwin ]; then IP=$(ipconfig getifaddr en0 2>/dev/null || true); fi
+[ -z "$IP" ] && IP=$( (hostname -I 2>/dev/null | awk '{print $1}') || true)
+# Only a plain IPv4 address; anything else (a tool's error text) falls back to this machine.
+case "$IP" in "" | *[!0-9.]*) IP=127.0.0.1 ;; esac
 cat >> .env <<ENV
 INSTANCE_NAME=$NAME
 INSTANCE_SECRET=$SECRET

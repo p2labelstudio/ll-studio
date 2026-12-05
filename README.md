@@ -1,14 +1,53 @@
-# LL Studio
+<p align="center">
+  <img src="assets/brand/mark.svg" width="88" alt="LL Studio logo">
+</p>
 
-A label designer and printing tool for thermal label printers, on Windows, Linux, Android
-and iPhone. It opens and saves **BarTender (.btw)** and **Weida (.wdfx)** templates
-natively, merges CSV/Excel data, and prints in the printer's own language (TSPL, ZPL,
-ESC/POS, Dothantech and more), over Bluetooth, USB, the network or any Windows driver.
+<h1 align="center">LL Studio</h1>
+
+<p align="center">
+  Design labels once, print them from anywhere.<br>
+  <a href="https://p2label.com">Website</a> ·
+  <a href="https://github.com/p2labelstudio/ll-studio/releases/latest">Download</a> ·
+  <a href="https://p2label.com/docs">Docs</a> ·
+  <a href="https://p2label.com/changelog">What's new</a>
+</p>
+
+A label designer and printing tool for thermal label printers, on Windows, Linux and
+Android (macOS and iPhone build from this source too). It opens and saves **BarTender
+(.btw)** and **Weida (.wdfx)** templates natively, merges CSV/Excel data, and prints in the
+printer's own language (TSPL, ZPL, ESC/POS, Dothantech and more), over Bluetooth, USB, the
+network or any Windows driver.
 
 This is the **community edition**: free and open source (AGPL-3.0). It works without an
-account. With your own [community server](server/README.md) (Docker, five minutes) your
-PCs and phones stay in sync, one device prints on another's printer, and your team
+account. With your own [community server](#run-your-own-server) (Docker, five minutes)
+your PCs and phones stay in sync, one device prints on another's printer, and your team
 shares a label library, with no limits.
+
+| The designer | Printing with data |
+|---|---|
+| ![The label designer on Windows](website/public/shots/pc-designer.png) | ![The print panel stepping through spreadsheet records](website/public/shots/pc-print.png) |
+| **Ready-made templates** | **Your printers, every device** |
+| ![The ready-made template catalogue](website/public/shots/pc-templates.png) | ![Printers on every device](website/public/shots/pc-devices.png) |
+
+<p align="center">
+  <img src="website/public/shots/phone-home.png" width="200" alt="The Android app: home">
+  <img src="website/public/shots/phone-print.png" width="200" alt="The Android app: printing a label">
+  <img src="website/public/shots/phone-printers.png" width="200" alt="The Android app: Bluetooth and USB printers">
+</p>
+
+## Download
+
+Every release is on [GitHub releases](https://github.com/p2labelstudio/ll-studio/releases/latest),
+built and signed by GitHub Actions from this repository:
+
+| Platform | File | |
+|---|---|---|
+| Windows 10/11 | `LL-Studio-community-<version>-windows-x64.zip` | Unzip, run `LL Studio.exe` |
+| Linux (x86-64) | `LL-Studio-community-<version>-linux-x64.tar.gz` | Unpack, run `./ll-studio` (Ubuntu 24.04, Debian 12, Fedora 38 or newer) |
+| Android 8.0+ | `LL-Studio-community-<version>-android-universal.apk` | Allow installs from your browser |
+
+The apps update themselves; updates are signed and the apps refuse unsigned ones. The
+official builds for LL Studio Cloud are on [p2label.com/download](https://p2label.com/download).
 
 | | Community edition | LL Studio Cloud |
 |---|---|---|
@@ -16,6 +55,23 @@ shares a label library, with no limits.
 | Sync, printing through your other devices, a shared team library | With your own server | Included, nothing to run |
 | Printers, devices, labels | Unlimited | By plan |
 | Roles, activity and print logs, database import, live Google Sheets and shop orders, scheduled printing, Print API, single sign-on | No | Business and up |
+
+## Run your own server
+
+Any machine with Docker (a PC, NAS, Raspberry Pi 4/5 or small cloud server):
+
+```sh
+mkdir llstudio-server && cd llstudio-server
+curl -fsSLO https://raw.githubusercontent.com/p2labelstudio/ll-studio/main/server/docker/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/p2labelstudio/ll-studio/main/server/docker/setup.sh
+sh setup.sh && docker compose up -d
+```
+
+In the app choose **Your own server** and enter the address setup printed; the first
+account becomes the owner. The image, `ghcr.io/p2labelstudio/ll-studio-server` (x86-64 and
+ARM64), is built from [`server/`](server/) by GitHub Actions. Windows, settings, HTTPS,
+backups and upgrades: [server/README.md](server/README.md) or
+[p2label.com/docs](https://p2label.com/docs).
 
 ## Highlights
 
@@ -118,6 +174,25 @@ macOS and the iPhone app build on a Mac (see `.github/workflows/desktop.yml`,
 | Community server | `server/` | `npm test` with a local server (`server/README.md`) |
 | Website | `website/` | `npm run build` |
 
+Full guides, including the Android toolchain: [p2label.com/docs/build](https://p2label.com/docs/build).
+
+## Releases and your own builds
+
+GitHub Actions does the work, and only for what a push touches: the desktop, Android,
+server and website checks each run when their folder changes, and a website change on
+`main` deploys it. A release is one command:
+
+```sh
+# write the notes under "## Unreleased" in CHANGELOG.md, then
+node tools/release/release.mjs 1.2.3
+```
+
+It sets the version everywhere, tags `v1.2.3` and pushes; the tag builds Windows, Linux and
+Android, publishes the GitHub release with the notes, the signed updates the apps install,
+and the server image. A fork that ships its own builds sets its own update address and
+signing key in `tools/release/community.env` and its own secrets: see
+[p2label.com/docs/publish](https://p2label.com/docs/publish).
+
 ## Project layout
 
 ```
@@ -131,6 +206,8 @@ src/
   app/ext.rs                       extension points other editions plug into
   desktop.rs                       the program: command line and window
 docs/                              format notes, benchmark scorecard, sync
+assets/brand/                      the logo and app icons (see TRADEMARKS.md)
+.github/workflows/                 checks, releases, the server image, the website
 mobile/                            phone core (Rust), the Android app, the iPhone app
 server/                            the community server (self-hosted Convex, Docker)
 website/                           the website (Next.js)

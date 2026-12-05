@@ -7,6 +7,15 @@ section into the release.
 
 ## Unreleased
 
+Your own server now installs from a ready-made image: two files and one command.
+
+- **Server image on GitHub:** `ghcr.io/p2labelstudio/ll-studio-server` for x86-64 and
+  ARM64 (Raspberry Pi). `docker compose` pulls it; no clone or build needed, and upgrading
+  is `docker compose pull && docker compose up -d`.
+- **Developer docs** at p2label.com/docs: installing, settings, remote access, backups,
+  building from source and publishing your own builds.
+- `setup.sh` no longer writes a broken address into `.env` when run outside Linux and macOS.
+
 ## 0.8.0 (2026-12-05)
 
 LL Studio now lives at p2label.com, keeps itself up to date, and is open source.

@@ -19,24 +19,37 @@ sync, remote printing and a team.
 
 ## Start it (5 minutes)
 
-You need Docker (Docker Desktop on Windows and macOS, Docker Engine on Linux).
+You need Docker (Docker Desktop on Windows and macOS, Docker Engine on Linux). No clone
+needed: two files from this folder are enough.
 
 ```sh
-git clone <this repository>
-cd label-creator-printer/server/docker
-./setup.sh            # Windows: .\setup.ps1   (once: makes the server's secret key in .env)
+mkdir llstudio-server && cd llstudio-server
+curl -fsSLO https://raw.githubusercontent.com/p2labelstudio/ll-studio/main/server/docker/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/p2labelstudio/ll-studio/main/server/docker/setup.sh
+sh setup.sh           # once: makes the server's secret key in .env
 docker compose up -d  # starts the server and installs the LL Studio functions
 ```
+
+On Windows (PowerShell) download `setup.ps1` instead of `setup.sh` (with `iwr <url> -OutFile
+setup.ps1`) and run `.\setup.ps1`. From a clone of the repository, the same commands work in
+`server/docker`; add `--build` to `docker compose up -d` to build the image from your source.
+
+`docker compose` pulls two images: the Convex backend and
+`ghcr.io/p2labelstudio/ll-studio-server` (x86-64 and ARM64), which installs the LL Studio
+functions into it and exits. `docker compose logs deploy` ends with
+`LL Studio server is ready.` The image is built from this folder by
+`.github/workflows/server-image.yml`: `:latest` and `:<version>` for releases, `:edge` for
+`main`.
 
 In the app, sign in with **Your own server** and enter `http://<this machine's address>:3210`.
 The first account made on a new server becomes its owner. After that only people you
 invite (in the app: Account › Team › Invite) can make an account.
 
-Keep `docker/.env` private and backed up: it holds the key that controls the server.
+Keep `.env` private and backed up: it holds the key that controls the server.
 
 ## Settings
 
-Put these in `docker/.env` and run `docker compose up -d` again:
+Put these in `.env` (next to `docker-compose.yml`) and run `docker compose up -d` again:
 
 | Setting | What it does |
 |---|---|
@@ -47,6 +60,7 @@ Put these in `docker/.env` and run `docker compose up -d` again:
 | `EMAIL_FROM=LL Studio <labels@example.com>` | The sender address (needed with either of the above). |
 | `INVITE_LINK_BASE=https://…` | Optional: invitations include a link instead of only a code. |
 | `POSTGRES_URL=postgres://…` | Optional: keep the data in Postgres instead of the built-in SQLite. |
+| `LLSTUDIO_VERSION=0.8.0` | Pin the LL Studio functions to a release instead of `latest`. |
 | `CONVEX_VERSION=…` | Pin the Convex version instead of `latest`. |
 
 The Convex dashboard (browse data, logs, settings) is optional:
@@ -68,7 +82,7 @@ The simplest safe options, with no ports opened on your router:
 Run from `server/` with the address and key in `.env.local`:
 
 ```sh
-printf "CONVEX_SELF_HOSTED_URL=http://127.0.0.1:3210\nCONVEX_SELF_HOSTED_ADMIN_KEY=<ADMIN_KEY from docker/.env>\n" > .env.local
+printf "CONVEX_SELF_HOSTED_URL=http://127.0.0.1:3210\nCONVEX_SELF_HOSTED_ADMIN_KEY=<ADMIN_KEY from .env>\n" > .env.local
 npm install
 npx convex run admin:accounts                                              # everyone on the server
 npx convex run auth:setPasswordAdmin '{"email":"a@b.c","password":"…"}'     # reset a password
@@ -102,8 +116,9 @@ want roles, logs, live data and the Print API), move to LL Studio Cloud:
 - **Back up:** `npx convex export --path backup.zip` (data and files), or copy the
   `llstudio_data` Docker volume while the server is stopped. Restore with
   `npx convex import backup.zip`.
-- **Upgrade:** `git pull`, then `docker compose pull && docker compose up -d --build`.
-  The deploy step installs the new functions; your data stays.
+- **Upgrade:** `docker compose pull && docker compose up -d`. The deploy step installs the
+  new functions; your data stays. From a clone: `git pull`, then
+  `docker compose up -d --build`.
 
 ## Fonts
 
