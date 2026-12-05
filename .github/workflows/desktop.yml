@@ -30,7 +30,7 @@ jobs:
             lib: lib/libpdfium.dylib
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -46,7 +46,7 @@ jobs:
           curl -sSL "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F7123/pdfium-${{ matrix.pdfium }}.tgz" | tar -xz -C pdfium
           cp pdfium/${{ matrix.lib }} out/
           cp target/${{ matrix.target }}/release/label-studio* out/ || true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ll-studio-${{ matrix.target }}
           path: out/

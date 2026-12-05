@@ -18,14 +18,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Reads only the changed file names; the pull request's code is never checked out or run.
-      - uses: actions/labeler@v5
+      - uses: actions/labeler@v7
         with:
           sync-labels: true
 
   welcome:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/first-interaction@v1
+      - uses: actions/first-interaction@v3
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
           issue-message: |
