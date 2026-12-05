@@ -246,3 +246,12 @@ contribution. Security problems: [SECURITY.md](SECURITY.md).
 
 [AGPL-3.0](LICENSE) (AGPL-3.0-only). "LL Studio" and its logo are trademarks and are not
 covered by the licence; see [TRADEMARKS.md](TRADEMARKS.md). Icons from [Lucide](https://lucide.dev) (ISC), see `assets/icons/LICENSE`.
+
+## Star history
+
+<a href="https://star-history.com/#p2labelstudio/ll-studio&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=p2labelstudio/ll-studio&type=Date&theme=dark">
+    <img alt="Star history of LL Studio" src="https://api.star-history.com/svg?repos=p2labelstudio/ll-studio&type=Date">
+  </picture>
+</a>
