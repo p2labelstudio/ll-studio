@@ -9,6 +9,9 @@ try {
     foreach ($line in Get-Content 'tools\release\community.env') {
         if ($line -match '^\s*(LL_[A-Z_]+)=(.*)$') { Set-Item "env:$($Matches[1])" $Matches[2].Trim() }
     }
+    # The PDF engine (PDF pages and shipping labels): the tests use it and it ships next to the app.
+    $pdfium = 'vendor\pdfium\win-x64\bin\pdfium.dll'
+    if (-not (Test-Path $pdfium)) { bash tools/fetch-pdfium.sh }
     cargo test --locked
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
     cargo build --release --locked
@@ -16,9 +19,6 @@ try {
     $out = 'dist\community'
     New-Item -ItemType Directory -Force -Path $out | Out-Null
     Copy-Item -LiteralPath 'target\release\label-studio.exe' -Destination "$out\LL Studio.exe"
-    # The PDF engine (PDF pages and shipping labels) ships next to the app.
-    $pdfium = 'vendor\pdfium\win-x64\bin\pdfium.dll'
-    if (-not (Test-Path $pdfium)) { bash tools/fetch-pdfium.sh }
     Copy-Item -LiteralPath $pdfium -Destination "$out\pdfium.dll"
     Write-Host "Built $out\LL Studio.exe (with pdfium.dll)"
 } finally { Pop-Location }

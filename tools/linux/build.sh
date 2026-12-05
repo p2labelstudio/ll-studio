@@ -24,6 +24,9 @@ else
   CRATE=.
   BIN=label-studio
 fi
+# Made here, not in the container, so the folder belongs to this user (on a Linux host the
+# container would create it as root and copying the PDF engine in below would fail).
+mkdir -p "dist/linux/$EDITION"
 MSYS_NO_PATHCONV=1 docker run --rm \
   -v "$(pwd):/src" \
   -v llstudio-cargo:/usr/local/cargo/registry \

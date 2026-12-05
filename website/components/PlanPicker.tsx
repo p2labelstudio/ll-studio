@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { plans as defaultPlans, TRIAL_DAYS, TRIAL_PLAN, type Plan } from "@/lib/plans";
+import { BILLING_OPEN } from "@/lib/site";
 import { CurrencySwitch, forCurrency, gstNote, money, useCurrency, type Cur } from "@/lib/currency";
 
 function Price({ plan, yearly, cur }: { plan: Plan; yearly: boolean; cur: Cur }) {
@@ -66,6 +67,11 @@ export default function PlanPicker({ initial = "team", compareHref = "/pricing#c
           <p className="price">
             <Price plan={plan} yearly={yearly} cur={cur} />
           </p>
+          {!BILLING_OPEN && plan.id !== "free" && plan.id !== "enterprise" && (
+            <p className="buy-soon">
+              <span className="status soon">Coming soon</span> This plan can&rsquo;t be bought yet.
+            </p>
+          )}
           <p className="who">{plan.who}</p>
           <p className="blurb">{plan.blurb}</p>
           <ul className="incl">
@@ -74,16 +80,16 @@ export default function PlanPicker({ initial = "team", compareHref = "/pricing#c
             ))}
           </ul>
           {plan.id === "enterprise" ? (
-            <Link href="/contact?topic=enterprise" className="btn">
+            <Link href="/contact?topic=enterprise" className="btn" data-track="cta_click" data-track-props={JSON.stringify({ label: "plan", plan: plan.id, location: "pricing" })}>
               Talk to us
             </Link>
           ) : plan.id === "business" ? (
-            <Link href="/download" className="btn">
+            <Link href="/download" className="btn" data-track="cta_click" data-track-props={JSON.stringify({ label: "plan", plan: plan.id, location: "pricing" })}>
               Start the {TRIAL_DAYS}-day trial
             </Link>
           ) : (
-            <Link href="/download" className="btn">
-              {plan.cta}
+            <Link href="/download" className="btn" data-track="cta_click" data-track-props={JSON.stringify({ label: "plan", plan: plan.id, location: "pricing" })}>
+              {BILLING_OPEN || plan.id === "free" ? plan.cta : "Try it free"}
             </Link>
           )}
           <a href={compareHref} className="link" style={{ display: "inline-block", marginTop: 18, marginLeft: 20 }}>

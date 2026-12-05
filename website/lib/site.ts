@@ -4,3 +4,7 @@
 export const REPO = (process.env.NEXT_PUBLIC_REPO_URL ?? "https://github.com/p2labelstudio/ll-studio").replace(/\/$/, "");
 
 export const PORTAL = (process.env.NEXT_PUBLIC_PORTAL_URL ?? "https://app.p2label.com").replace(/\/$/, "");
+
+/** Whether paid plans can be bought yet. Off until payments launch: the site shows prices as a
+ *  preview and every plan button leads to the free download instead of a purchase. */
+export const BILLING_OPEN = process.env.NEXT_PUBLIC_BILLING_OPEN === "true";

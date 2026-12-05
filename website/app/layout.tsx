@@ -4,6 +4,7 @@ import SiteNav from "@/components/SiteNav";
 import SiteFooter from "@/components/SiteFooter";
 import RevealRoot from "@/components/RevealRoot";
 import SmoothScroll from "@/components/SmoothScroll";
+import Analytics from "@/components/Analytics";
 import { CurrencyProvider } from "@/lib/currency";
 
 export const metadata: Metadata = {
@@ -55,6 +56,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </CurrencyProvider>
         <RevealRoot />
         <SmoothScroll />
+        <Analytics />
       </body>
     </html>
   );

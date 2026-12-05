@@ -47,7 +47,7 @@ export default function SiteNav() {
         <Link href={`${PORTAL}/account`}>
           Account
         </Link>
-        <Link href="/download" className="btn btn-small nav-cta">
+        <Link href="/download" className="btn btn-small nav-cta" data-track="cta_click" data-track-props='{"label":"download","location":"nav"}'>
           Download
         </Link>
       </nav>

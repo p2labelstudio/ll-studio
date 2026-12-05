@@ -10,7 +10,7 @@ export default function CtaBand({
   line?: string;
 }) {
   return (
-    <Link href={href} className="cta-band" data-rv>
+    <Link href={href} className="cta-band" data-rv data-track="cta_click" data-track-props={JSON.stringify({ label: line, location: "cta_band" })}>
       <span className="cta-line">{line}</span>
       <svg className="cta-arrow" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
         <path d="M12 36 36 12M16 12h20v20" fill="none" stroke="currentColor" strokeWidth="4" strokeLinecap="square" />

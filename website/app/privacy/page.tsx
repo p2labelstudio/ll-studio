@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 export default function Privacy() {
   return (
     <>
-      <PageHead title="Privacy." lead="Effective 4 December 2026. Plain words, no tracking." color="var(--field-5)" />
+      <PageHead title="Privacy." lead="Effective 5 December 2026. Plain words." color="var(--field-5)" />
       <section className="band">
         <div className="prose">
           <h2>Who we are</h2>
@@ -45,7 +45,12 @@ export default function Privacy() {
               <b>Billing:</b> your plan, its status and renewal date. Card and bank details go to our payment providers, not to us.
             </li>
             <li>
-              <b>Messages:</b> what you write to us.
+              <b>Messages:</b> what you write to us, including through the contact form (your name, email address and message).
+            </li>
+            <li>
+              <b>Visits to this website:</b> which pages you open, links and buttons you click, how far you scroll, the page you came from, your
+              browser&rsquo;s language, time zone and screen size, and an approximate location derived from your IP address. See Cookies and
+              tracking below. The apps and the account pages are not tracked this way.
             </li>
           </ul>
 
@@ -55,6 +60,7 @@ export default function Privacy() {
             <li>To send the emails the service needs: password reset codes and team invitations. No newsletters unless you ask for them.</li>
             <li>To bill your plan and keep the records tax law requires.</li>
             <li>To keep the service secure: stopping password guessing and abuse, and investigating problems.</li>
+            <li>To understand which pages help people and improve the website.</li>
           </ul>
           <p>We do not sell your data, show ads, or use your labels or data to train AI models.</p>
 
@@ -71,7 +77,13 @@ export default function Privacy() {
               <b>Paddle</b> (payments in US dollars, as the merchant of record) and <b>Razorpay</b> (payments in Indian rupees) take payments.
             </li>
             <li>
-              <b>Resend</b> sends the service&rsquo;s emails.
+              <b>Resend</b> sends the service&rsquo;s emails, including the contact form&rsquo;s.
+            </li>
+            <li>
+              <b>Cloudflare Turnstile</b> checks that the contact form is sent by a person, not a bot.
+            </li>
+            <li>
+              <b>Lumevo</b> (api.lumevo.in), our own analytics service, records visits to this website.
             </li>
             <li>
               <b>Fontshare</b> serves this website&rsquo;s fonts, so your browser asks their servers for them.
@@ -82,8 +94,15 @@ export default function Privacy() {
           <h2>Cookies and tracking</h2>
           <p>
             The account pages use one sign-in cookie. This website stores your currency choice in your browser and uses Cloudflare&rsquo;s view of
-            your country to show prices in rupees or dollars. There are no analytics, advertising or tracking cookies. The apps check
-            dl.p2label.com for new versions, which sends no account details.
+            your country to show prices in rupees or dollars. There are no advertising cookies. The apps check dl.p2label.com for new versions,
+            which sends no account details.
+          </p>
+          <p>
+            This website measures visits with our own analytics (Lumevo). It sets one first-party cookie, <code>ATVISID</code>, holding a random
+            visitor number for one year, and keeps a visitor and device number in your browser&rsquo;s local storage and a session number for
+            the open tab. The device number is worked out from your browser and screen (a fingerprint), so it can come back after you clear
+            your browser. We use this only to count and understand visits to this website, never for advertising, and do not sell it. To opt
+            out, block cookies and scripts from p2label.com and api.lumevo.in, or use a content blocker.
           </p>
 
           <h2>How long we keep it</h2>
@@ -91,7 +110,7 @@ export default function Privacy() {
             Until you delete it or your account. Deleting your account (in the app or on your account page) removes your synced labels, files,
             sessions and devices straight away; a team owner&rsquo;s shared library and print log go with the team. Your team&rsquo;s activity
             log keeps a line saying the account was deleted. Billing records are kept for as long as tax law requires (in India, up to eight
-            years). Server logs are kept for at most 30 days.
+            years). Server logs are kept for at most 30 days. Website analytics are kept for up to two years.
           </p>
 
           <h2>Security</h2>

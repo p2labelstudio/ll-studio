@@ -29,7 +29,7 @@ export default function Download() {
           <div className="dl" style={{ background: "var(--field-1)" }} data-rv>
             <h2>Windows</h2>
             <p>The full designer, data printing and print-from-anywhere, for your desk. Windows 10 and 11, 64-bit. Runs quietly in the background so the PC keeps printing for your other devices.</p>
-            <a className="btn" href={windowsUrl ?? "/contact?topic=early"}>
+            <a className="btn" href={windowsUrl ?? "/contact?topic=early"} data-track="file_download" data-track-props='{"platform":"windows","edition":"official"}'>
               {windowsUrl ? "Download for Windows" : "Get the Windows installer"}
             </a>
           </div>
@@ -37,7 +37,7 @@ export default function Download() {
             <div className="dl" data-rv style={{ ["--d" as string]: "60ms", background: "var(--field-5)" }}>
               <h2>Linux</h2>
               <p>The same desktop app for 64-bit Linux: Ubuntu 24.04, Debian 12, Fedora 38 or newer. Unpack it and run ll-studio.</p>
-              <a className="btn" href={linuxUrl}>
+              <a className="btn" href={linuxUrl} data-track="file_download" data-track-props='{"platform":"linux","edition":"official"}'>
                 Download for Linux
               </a>
             </div>
@@ -45,7 +45,7 @@ export default function Download() {
           <div className="dl" data-rv style={{ ["--d" as string]: "120ms", background: "var(--field-3)" }}>
             <h2>Android</h2>
             <p>Print from the phone, share its Bluetooth printer with your other devices. Android 8.0+.</p>
-            <a className="btn" href={androidUrl ?? "/contact?topic=early"}>
+            <a className="btn" href={androidUrl ?? "/contact?topic=early"} data-track="file_download" data-track-props='{"platform":"android","edition":"official"}'>
               {androidUrl ? "Download for Android" : "Get the Android app"}
             </a>
           </div>
@@ -78,7 +78,7 @@ export default function Download() {
             <h3>Prefer your own server?</h3>
             <p>
               The free, open-source community edition is on{" "}
-              <a href={`${REPO}/releases/latest`} className="link">
+              <a href={`${REPO}/releases/latest`} className="link" data-track="cta_click" data-track-props='{"label":"community_github","location":"download"}'>
                 GitHub
               </a>
               . See{" "}

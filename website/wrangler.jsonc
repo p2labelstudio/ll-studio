@@ -14,5 +14,7 @@
     { "pattern": "p2label.com", "custom_domain": true },
     { "pattern": "www.p2label.com", "custom_domain": true }
   ],
-  "workers_dev": true
+  "workers_dev": true,
+  // The contact form's sender; RESEND_API_KEY, TURNSTILE_SECRET and CONTACT_TO are secrets.
+  "vars": { "EMAIL_FROM": "LL Studio <no-reply@p2label.com>" }
 }

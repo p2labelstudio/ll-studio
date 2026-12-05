@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { BILLING_OPEN } from "@/lib/site";
 import PageHead from "@/components/PageHead";
 import PlanPicker from "@/components/PlanPicker";
 import PriceCalc from "@/components/PriceCalc";
@@ -131,7 +132,11 @@ export default async function Pricing() {
     <>
       <PageHead
         title="Plans for one printer or a hundred."
-        lead="You pay for printers and the people who design labels. Everyone who only presses Print is free."
+        lead={
+          BILLING_OPEN
+            ? "You pay for printers and the people who design labels. Everyone who only presses Print is free."
+            : "Paid plans are coming soon and can't be bought yet. These are the prices we plan to launch with. Until then, LL Studio is free to use."
+        }
         color="var(--field-3)"
       >
         <a href="#compare" className="btn">
