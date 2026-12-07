@@ -27,6 +27,12 @@ account. With your own [community server](#run-your-own-server) (Docker, five mi
 your PCs and phones stay in sync, one device prints on another's printer, and your team
 shares a label library, with no limits.
 
+<p align="center">
+  <a href="assets/media/ll-studio-tour.mp4"><img src="assets/media/ll-studio-tour.jpg" width="720" alt="Watch a 55-second tour of LL Studio"></a><br>
+  <a href="assets/media/ll-studio-tour.mp4"><b>▶ Watch the 55-second tour</b></a><br>
+  <sub>The tour covers LL Studio Cloud as well: live data, the Business plan and the official apps' database connections are not part of this edition.</sub>
+</p>
+
 | The designer | Printing with data |
 |---|---|
 | ![The label designer on Windows](website/public/shots/pc-designer.png) | ![The print panel stepping through spreadsheet records](website/public/shots/pc-print.png) |
