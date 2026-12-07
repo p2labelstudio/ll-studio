@@ -4,37 +4,25 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import type { Plan } from "./plans";
 
 export type Cur = "USD" | "INR";
-const KEY = "ll-currency";
-const Ctx = createContext<{ cur: Cur; setCur: (c: Cur) => void; ready: boolean }>({ cur: "USD", setCur: () => {}, ready: false });
+const Ctx = createContext<{ cur: Cur; ready: boolean }>({ cur: "USD", ready: false });
 
 export const useCurrency = () => useContext(Ctx);
 
-/** Defaults to INR for visitors in India, USD elsewhere. A manual choice is remembered. */
+/**
+ * The currency comes from where the visitor is, not from a choice: rupees in India, US dollars
+ * elsewhere (checkout then charges in the buyer's local currency). The server decides the same way at checkout, from the same IP country.
+ */
 export function CurrencyProvider({ children }: { children: ReactNode }) {
   const [cur, set] = useState<Cur>("USD");
   const [ready, setReady] = useState(false);
   useEffect(() => {
-    let saved: string | null = null;
-    try {
-      saved = localStorage.getItem(KEY);
-    } catch {}
-    if (saved === "USD" || saved === "INR") {
-      set(saved);
-      return setReady(true);
-    }
     fetch("/api/geo")
       .then((r) => r.json())
       .then((j: { country?: string }) => j.country === "IN" && set("INR"))
-      .catch(() => {})
+      .catch(() => set("USD")) // Unknown location: US dollars, as for the rest of the world.
       .finally(() => setReady(true));
   }, []);
-  const setCur = (c: Cur) => {
-    set(c);
-    try {
-      localStorage.setItem(KEY, c);
-    } catch {}
-  };
-  return <Ctx.Provider value={{ cur, setCur, ready }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ cur, ready }}>{children}</Ctx.Provider>;
 }
 
 export const sym = (c: Cur) => (c === "INR" ? "₹" : "$");
@@ -58,16 +46,15 @@ export function forCurrency(list: Plan[], c: Cur): Plan[] {
   });
 }
 
-export function CurrencySwitch() {
-  const { cur, setCur } = useCurrency();
+/** How this visitor will pay, in place of a currency switch. */
+export function CurrencyNote() {
+  const { cur } = useCurrency();
   return (
-    <div className="bill" role="group" aria-label="Currency">
-      {(["USD", "INR"] as Cur[]).map((c) => (
-        <button key={c} className={cur === c ? "on" : ""} aria-pressed={cur === c} onClick={() => setCur(c)}>
-          {sym(c)} {c}
-        </button>
-      ))}
-    </div>
+    <p className="cur-note">
+      {cur === "INR"
+        ? "Prices in Indian rupees for India, GST added. Pay by UPI, card or net banking."
+        : "Prices in US dollars. Checkout charges in your local currency, with any tax shown there."}
+    </p>
   );
 }
 

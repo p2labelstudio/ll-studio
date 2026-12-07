@@ -2602,3 +2602,12 @@ iframe.tour-video {
   font: inherit;
   cursor: pointer;
 }
+
+/* How the visitor pays, under the billing-period switch (the currency follows their location). */
+.cur-note {
+  margin: -20px 0 32px;
+  max-width: 46ch;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  color: #a3a3a3;
+}

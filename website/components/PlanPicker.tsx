@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { plans as defaultPlans, TRIAL_DAYS, TRIAL_PLAN, type Plan } from "@/lib/plans";
 import { BILLING_OPEN } from "@/lib/site";
-import { CurrencySwitch, forCurrency, gstNote, money, useCurrency, type Cur } from "@/lib/currency";
+import { CurrencyNote, forCurrency, gstNote, money, useCurrency, type Cur } from "@/lib/currency";
 
 function Price({ plan, yearly, cur }: { plan: Plan; yearly: boolean; cur: Cur }) {
   if (plan.yearly === null) {
@@ -44,7 +44,7 @@ export default function PlanPicker({ initial = "team", compareHref = "/pricing#c
             Monthly
           </button>
         </div>
-        <CurrencySwitch />
+        <CurrencyNote />
         <div role="tablist" aria-label="Plans" className="names">
           {plans.map((p) => (
             <button
