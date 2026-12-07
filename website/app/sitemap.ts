@@ -30,6 +30,7 @@ const weight: Record<string, { priority: number; changeFrequency: MetadataRoute.
   "/contact": { priority: 0.5, changeFrequency: "yearly" },
   "/privacy": { priority: 0.3, changeFrequency: "yearly" },
   "/terms": { priority: 0.3, changeFrequency: "yearly" },
+  "/refund-policy": { priority: 0.3, changeFrequency: "yearly" },
 };
 
 // Every app/**/page.tsx that is a real public URL: no [dynamic] segments, no _private

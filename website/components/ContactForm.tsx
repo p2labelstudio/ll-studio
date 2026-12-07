@@ -39,6 +39,7 @@ const topics: Record<string, string> = {
   sales: "Plans and pricing",
   enterprise: "Enterprise and organisations",
   support: "Help with the app",
+  billing: "Billing and refunds",
   selfhost: "Running your own server",
   printers: "Printer support",
   other: "Something else",

@@ -88,6 +88,10 @@ export default function Privacy() {
             <li>
               <b>Fontshare</b> serves this website&rsquo;s fonts, so your browser asks their servers for them.
             </li>
+            <li>
+              <b>YouTube</b> (Google) plays the tour video on the home page, only after you press play, from its privacy-enhanced
+              youtube-nocookie.com address.
+            </li>
           </ul>
           <p>Each of them handles data only to provide their part of the service. We share data with authorities only when the law requires it.</p>
 

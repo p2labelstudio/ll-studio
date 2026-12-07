@@ -9,6 +9,7 @@ import CtaBand from "@/components/CtaBand";
 import { homeFaq } from "@/lib/faq";
 import { JsonLd, SITE, appSchema, faqSchema } from "@/lib/seo";
 import { TOUR } from "@/lib/site";
+import TourVideo from "@/components/TourVideo";
 
 const tourSchema = {
   "@context": "https://schema.org",
@@ -89,18 +90,7 @@ export default async function Home() {
         <h2 id="tour-h" className="h2" data-rv>
           See it in 55 seconds.
         </h2>
-        {/* Below the fold: loading="lazy" holds back even the poster until it is near the screen. */}
-        <video
-          className="tour-video"
-          controls
-          preload="none"
-          width={1920}
-          height={1080}
-          poster="/media/ll-studio-tour.jpg"
-          {...({ loading: "lazy" } as object)}
-        >
-          <source src="/media/ll-studio-tour.mp4" type="video/mp4" />
-        </video>
+        <TourVideo />
         <p className="tour-alt">
           Also on <a href={TOUR.youtube}>YouTube</a>.
         </p>

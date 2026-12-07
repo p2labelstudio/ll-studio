@@ -35,7 +35,8 @@ export default function Terms() {
               Indian rupees by Razorpay. Prices include or add taxes as shown at checkout.
             </li>
             <li>
-              If you were charged in error, or a refund is due under the law or the payment provider&rsquo;s terms, write to us and we will arrange it.
+              If you were charged in error, or a refund is due under the law or the payment provider&rsquo;s terms, write to us and we will arrange it. Our{" "}
+              <a href="/refund-policy">refund policy</a> gives a full refund within 14 days of any payment.
             </li>
             <li>We may change prices for future periods; we will tell you at least 30 days before a change applies to your plan.</li>
             <li>

@@ -41,6 +41,7 @@ const cols = [
       ["Security", "/security"],
       ["Privacy", "/privacy"],
       ["Terms", "/terms"],
+      ["Refund policy", "/refund-policy"],
     ],
   },
 ];
