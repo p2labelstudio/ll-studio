@@ -50,7 +50,7 @@ const siteSchema = [
     name: "LL Studio",
     url: `${SITE}/`,
     logo: `${SITE}/icon-512.png`,
-    sameAs: [REPO],
+    sameAs: [REPO, "https://www.g2.com/products/ll-studio/reviews", "https://alternativeto.net/software/ll-studio/"],
   },
   { "@context": "https://schema.org", "@type": "WebSite", name: "LL Studio", url: `${SITE}/` },
 ];
