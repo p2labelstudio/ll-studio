@@ -62,6 +62,16 @@ export default function Showcase() {
     };
   }, []);
 
+  // When the tab row scrolls sideways (phones), keep the selected tab in view. Only the row
+  // scrolls: never the page, which on wide screens is what picks the tab.
+  const names = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = names.current;
+    const tab = row?.children[i] as HTMLElement | undefined;
+    if (!row || !tab || row.scrollWidth <= row.clientWidth) return;
+    row.scrollTo({ left: tab.offsetLeft - row.offsetLeft - 16, behavior: "smooth" });
+  }, [i]);
+
   const pick = (k: number) => {
     const el = track.current;
     if (el && window.matchMedia("(min-width: 821px)").matches) {
@@ -78,7 +88,7 @@ export default function Showcase() {
         <h2 id="show-h" className="showcase-h">
           What it does
         </h2>
-        <div role="tablist" aria-label="Product areas" className="showcase-names">
+        <div role="tablist" aria-label="Product areas" className="showcase-names" ref={names}>
           {items.map((it, k) => (
             <button
               key={it.name}

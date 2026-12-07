@@ -1867,11 +1867,21 @@ table.compare {
     min-height: 0;
     padding: 24px 16px 20px;
   }
+  /* The list keeps the screen's width (on desktop it sits at the end of its column, which here
+     pushed it off the left edge), and its tab row scrolls sideways inside it. */
+  .showcase-list {
+    align-self: stretch;
+    min-width: 0;
+  }
   .showcase-names {
     flex-direction: row;
     overflow-x: auto;
     gap: 22px;
     white-space: nowrap;
+    scroll-snap-type: inline proximity;
+  }
+  .showcase-names button {
+    scroll-snap-align: start;
   }
   .showcase-names button {
     font-size: 1.625rem;
