@@ -6,7 +6,7 @@ import SendDemo from "@/components/SendDemo";
 import Shot from "@/components/Shot";
 
 export const metadata: Metadata = {
-  title: "Print from anywhere",
+  title: "Print labels from anywhere, to any of your printers",
   description:
     "Sign in on any device and print to any printer on your account, wherever it is. How LL Studio syncs labels and sends print jobs between your PC and phones.",
 };

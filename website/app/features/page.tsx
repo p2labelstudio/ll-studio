@@ -5,7 +5,7 @@ import CtaBand from "@/components/CtaBand";
 import Shot from "@/components/Shot";
 
 export const metadata: Metadata = {
-  title: "Features",
+  title: "Label designer features: barcodes, QR codes and data printing",
   description:
     "Label designer, barcodes and QR codes, spreadsheet and database printing, templates, clipart and fonts, on Windows, Linux and Android.",
 };
@@ -44,7 +44,11 @@ export default function Features() {
                 <h3>Barcodes</h3>
                 <p>
                   Code 128, Code 39, Code 93, ITF-25, ITF-14, EAN-13, EAN-8, UPC-A, UPC-E, Codabar, Data Matrix, PDF417, Aztec and
-                  QR, with optional human-readable text.
+                  QR, with optional human-readable text.{" "}
+                  <Link href="/barcode-label-software" className="link">
+                    Barcode labels
+                  </Link>
+                  .
                 </p>
               </li>
               <li data-rv>
@@ -75,7 +79,17 @@ export default function Features() {
             <ul className="row-list">
               <li data-rv>
                 <h3>Bring your data</h3>
-                <p>Import CSV, Excel (XLSX and XLS), ODS and TXT, or connect to a database over ODBC, up to 10,000 rows.</p>
+                <p>
+                  Import CSV, Excel (XLSX and XLS), ODS and TXT, or connect to a database over ODBC, up to 10,000 rows.{" "}
+                  <Link href="/print-labels-from-excel" className="link">
+                    From Excel and CSV
+                  </Link>{" "}
+                  or{" "}
+                  <Link href="/database-label-printing" className="link">
+                    from a database
+                  </Link>
+                  .
+                </p>
               </li>
               <li data-rv>
                 <h3>Variable labels</h3>

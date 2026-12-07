@@ -4,7 +4,7 @@ import PageHead from "@/components/PageHead";
 import CtaBand from "@/components/CtaBand";
 
 export const metadata: Metadata = {
-  title: "Supported printers",
+  title: "Supported label printers: thermal, TSPL, ZPL, ESC/POS",
   description:
     "What LL Studio prints to today: any printer with a Windows driver, plus Dothantech, TSPL, ZPL and ESC/POS printers directly. What is tested, and what is next.",
 };

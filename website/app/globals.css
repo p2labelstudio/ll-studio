@@ -1367,13 +1367,10 @@ button.ui-btn:hover {
 .faq-card.open button::after {
   content: "−";
 }
-.faq-a {
-  padding: 0 26px 26px;
-}
-.faq-a[hidden] {
-  display: none;
-}
+/* No padding or display rules on .faq-a itself: it carries hidden="until-found", and either
+   would leave a gap or keep the answer out of find-in-page. */
 .faq-a p {
+  padding: 0 26px 26px;
   max-width: 54ch;
   font-size: 1.0625rem;
   color: #000;
@@ -1581,6 +1578,14 @@ button.ui-btn:hover {
   line-height: 1.15;
   letter-spacing: -0.02em;
   font-weight: 600;
+}
+.row-list h3 a {
+  text-decoration: underline;
+  text-decoration-thickness: 0.06em;
+  text-underline-offset: 0.14em;
+}
+.row-list h3 a:hover {
+  text-decoration-thickness: 0.12em;
 }
 .row-list > li > div {
   grid-column: 6 / span 7;

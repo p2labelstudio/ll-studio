@@ -7,6 +7,9 @@ const cols = [
     links: [
       ["Features", "/features"],
       ["Print anywhere", "/print-anywhere"],
+      ["Barcode labels", "/barcode-label-software"],
+      ["Labels from Excel and CSV", "/print-labels-from-excel"],
+      ["Labels from a database", "/database-label-printing"],
       ["Supported printers", "/printers"],
       ["Download", "/download"],
       ["What's new", "/changelog"],

@@ -6,23 +6,54 @@ import RevealRoot from "@/components/RevealRoot";
 import SmoothScroll from "@/components/SmoothScroll";
 import Analytics from "@/components/Analytics";
 import { CurrencyProvider } from "@/lib/currency";
+import { JsonLd, SITE } from "@/lib/seo";
+import { REPO } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: {
-    default: "LL Studio: design labels once, print them from anywhere",
+    default: "LL Studio: label printing software for barcodes, Excel and CSV",
     template: "%s · LL Studio",
   },
   description:
-    "Label design and printing software for Windows, Linux and Android. Your labels, data and printers sync across every device, so you can print from anywhere to any printer. Plans from free to enterprise.",
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "https://p2label.com"),
+    "Free label design and printing software for Windows, Linux and Android. Barcode and QR code labels, labels from Excel, CSV or a database, and printing to any of your printers from anywhere.",
+  applicationName: "LL Studio",
+  keywords: [
+    "label printing software",
+    "label design software",
+    "barcode label software",
+    "barcode printing app",
+    "print labels from Excel",
+    "print labels from CSV",
+    "database label printing",
+    "thermal label printer software",
+    "QR code labels",
+    "serial number labels",
+  ],
+  category: "software",
+  metadataBase: new URL(SITE),
   // Each page names its own address as canonical, so www or ?query copies are not indexed apart.
   alternates: { canonical: "./" },
   openGraph: {
-    title: "LL Studio: print labels from anywhere",
-    description: "Design on your PC or phone. Print to any printer on any of your devices.",
+    title: "LL Studio: label printing software, print from anywhere",
+    description: "Design labels with barcodes and data from Excel, CSV or a database, then print to any of your printers from your PC or phone.",
     type: "website",
+    siteName: "LL Studio",
+    images: [{ url: "/shots/pc-designer.png", width: 1600, height: 1000, alt: "The LL Studio label designer with a barcode label open" }],
   },
+  twitter: { card: "summary_large_image" },
 };
+
+const siteSchema = [
+  {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    name: "LL Studio",
+    url: `${SITE}/`,
+    logo: `${SITE}/icon-512.png`,
+    sameAs: [REPO],
+  },
+  { "@context": "https://schema.org", "@type": "WebSite", name: "LL Studio", url: `${SITE}/` },
+];
 
 export const viewport: Viewport = {
   themeColor: "#000000",
@@ -54,6 +85,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <main id="main">{children}</main>
           <SiteFooter />
         </CurrencyProvider>
+        <JsonLd data={siteSchema} />
         <RevealRoot />
         <SmoothScroll />
         <Analytics />

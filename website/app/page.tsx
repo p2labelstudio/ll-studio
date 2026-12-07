@@ -7,11 +7,13 @@ import { getPlans } from "@/lib/livePlans";
 import FaqCards from "@/components/FaqCards";
 import CtaBand from "@/components/CtaBand";
 import { homeFaq } from "@/lib/faq";
+import { JsonLd, appSchema, faqSchema } from "@/lib/seo";
 
 export default async function Home() {
   const plans = await getPlans();
   return (
     <>
+      <JsonLd data={[appSchema, faqSchema(homeFaq)]} />
       <section className="hero" aria-labelledby="hero-h">
         <HeroSceneLoader />
         <div className="hero-copy">
@@ -20,8 +22,8 @@ export default async function Home() {
             <span>from anywhere.</span>
           </h1>
           <p className="hero-sub">
-            Design on your PC or phone. Your labels, data and printers follow you, so any device can print to any printer
-            you own.
+            Label design and printing software for your PC and phone. Your labels, data and printers follow you, so any
+            device can print to any printer you own.
           </p>
           <div className="hero-act">
             <Link href="/download" className="btn">
@@ -84,6 +86,38 @@ export default async function Home() {
       </section>
 
       <Showcase />
+
+      <section className="band" aria-labelledby="use-h">
+        <h2 id="use-h" className="h2" data-rv>
+          Start from what you print.
+        </h2>
+        <ul className="row-list">
+          <li data-rv>
+            <h3>
+              <Link href="/barcode-label-software">Barcode labels</Link>
+            </h3>
+            <div>
+              <p>Code 128, EAN-13, UPC-A, QR, Data Matrix and more, from one label to thousands of serials.</p>
+            </div>
+          </li>
+          <li data-rv>
+            <h3>
+              <Link href="/print-labels-from-excel">Labels from Excel and CSV</Link>
+            </h3>
+            <div>
+              <p>Every row of your spreadsheet becomes a label, with its columns in text, barcodes and QR codes.</p>
+            </div>
+          </li>
+          <li data-rv>
+            <h3>
+              <Link href="/database-label-printing">Labels from a database</Link>
+            </h3>
+            <div>
+              <p>Query SQL Server, MySQL, PostgreSQL or SQLite, or keep labels in step with a Google Sheet or a Shopify store.</p>
+            </div>
+          </li>
+        </ul>
+      </section>
 
       <section aria-labelledby="aud-h">
         <h2 id="aud-h" className="sr-only">

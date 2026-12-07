@@ -86,7 +86,7 @@ function UpgradePath({ plans }: { plans: Plan[] }) {
 }
 
 export const metadata: Metadata = {
-  title: "Pricing",
+  title: "Pricing: free label printing software and paid plans",
   description:
     "Free, Solo, Team, Business and Enterprise. Priced by printers and editors, not by every person who presses Print. Every new account gets 14 days of Business.",
 };

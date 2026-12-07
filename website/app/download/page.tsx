@@ -4,7 +4,7 @@ import PageHead from "@/components/PageHead";
 import { REPO } from "@/lib/site";
 
 export const metadata: Metadata = {
-  title: "Download",
+  title: "Download the label printing app for Windows, Linux and Android",
   description: "Download LL Studio for Windows 10/11, Linux and Android 8.0+. macOS and iOS are coming soon. Every new account gets 14 days of the Business plan, no card needed.",
 };
 
