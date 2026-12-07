@@ -7,13 +7,27 @@ import { getPlans } from "@/lib/livePlans";
 import FaqCards from "@/components/FaqCards";
 import CtaBand from "@/components/CtaBand";
 import { homeFaq } from "@/lib/faq";
-import { JsonLd, appSchema, faqSchema } from "@/lib/seo";
+import { JsonLd, SITE, appSchema, faqSchema } from "@/lib/seo";
+import { TOUR } from "@/lib/site";
+
+const tourSchema = {
+  "@context": "https://schema.org",
+  "@type": "VideoObject",
+  name: "LL Studio: label printing software for barcodes, Excel and any printer",
+  description:
+    "A 55-second tour of LL Studio: barcodes, labels from Excel and databases, live data, printing from any device to any printer, the Android app, BarTender files and team plans.",
+  thumbnailUrl: `${SITE}/media/ll-studio-tour.jpg`,
+  uploadDate: "2026-12-07",
+  duration: "PT55S",
+  contentUrl: `${SITE}/media/ll-studio-tour.mp4`,
+  embedUrl: `https://www.youtube.com/embed/${TOUR.id}`,
+};
 
 export default async function Home() {
   const plans = await getPlans();
   return (
     <>
-      <JsonLd data={[appSchema, faqSchema(homeFaq)]} />
+      <JsonLd data={[appSchema, faqSchema(homeFaq), tourSchema]} />
       <section className="hero" aria-labelledby="hero-h">
         <HeroSceneLoader />
         <div className="hero-copy">
@@ -69,6 +83,27 @@ export default async function Home() {
             See everything it does
           </Link>
         </div>
+      </section>
+
+      <section className="tour" aria-labelledby="tour-h">
+        <h2 id="tour-h" className="h2" data-rv>
+          See it in 55 seconds.
+        </h2>
+        {/* Below the fold: loading="lazy" holds back even the poster until it is near the screen. */}
+        <video
+          className="tour-video"
+          controls
+          preload="none"
+          width={1920}
+          height={1080}
+          poster="/media/ll-studio-tour.jpg"
+          {...({ loading: "lazy" } as object)}
+        >
+          <source src="/media/ll-studio-tour.mp4" type="video/mp4" />
+        </video>
+        <p className="tour-alt">
+          Also on <a href={TOUR.youtube}>YouTube</a>.
+        </p>
       </section>
 
       <section className="route" aria-labelledby="route-h">

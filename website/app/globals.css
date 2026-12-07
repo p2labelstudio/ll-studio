@@ -2495,3 +2495,76 @@ table.compare {
   line-height: 1.4;
   max-width: 48rem;
 }
+
+/* ---------- footer: reviews and listings ---------- */
+.footer-review {
+  margin-top: 14px;
+}
+.footer-h-gap {
+  margin-top: 28px;
+}
+.footer-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.footer-grid .footer-inline li + li {
+  margin-top: 0;
+}
+
+/* ---------- home: the tour video ---------- */
+.tour {
+  padding: clamp(64px, 8vw, 130px) var(--m) 0;
+}
+.tour-video {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: clamp(28px, 4vw, 56px);
+  border-radius: 22px;
+  background: #000;
+  border: 2px solid #222;
+}
+.tour-alt {
+  margin-top: 14px;
+  color: #a3a3a3;
+}
+.tour-alt a {
+  text-decoration: underline;
+  text-underline-offset: 0.14em;
+}
+
+/* ---------- Product Hunt launch day ---------- */
+.launch-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 50;
+  width: min(calc(100% - 32px), 640px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 10px 10px 20px;
+  border-radius: 999px;
+  background: var(--field-4);
+  color: #000;
+  font-size: 0.9375rem;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+.launch-bar a {
+  text-decoration: underline;
+  text-underline-offset: 0.14em;
+  font-weight: 600;
+}
+.launch-bar button {
+  flex: none;
+  border: 0;
+  border-radius: 999px;
+  padding: 8px 16px;
+  background: #000;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { REPO } from "@/lib/site";
+import { LISTINGS, REPO, REVIEW } from "@/lib/site";
 
 const cols = [
   {
@@ -85,6 +85,17 @@ export default function SiteFooter() {
           <p>
             Questions before you subscribe? <Link href="/contact">Write to us</Link> and a person answers.
           </p>
+          <p className="footer-review">
+            Using LL Studio? Review it on <a href={REVIEW.g2}>G2</a> or <a href={REVIEW.capterra}>Capterra</a>.
+          </p>
+          <h2 className="footer-h footer-h-gap">Find us on</h2>
+          <ul className="footer-inline">
+            {LISTINGS.map(([name, url]) => (
+              <li key={name}>
+                <a href={url}>{name}</a>
+              </li>
+            ))}
+          </ul>
         </div>
       </div>
       <div className="footer-last">

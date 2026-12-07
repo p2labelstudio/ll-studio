@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 
 /// Where suggestions and problem reports go.
 const SUPPORT_EMAIL: &str = "support@example.com";
+/// Where people who like LL Studio can review it.
+const REVIEW_URL: &str = "https://www.g2.com/products/ll-studio/take_survey";
 
 enum Done {
     Account(Result<String, String>),
@@ -630,6 +632,10 @@ impl CloudPanel {
                 SUPPORT_EMAIL,
                 format!("mailto:{SUPPORT_EMAIL}?subject={subject}"),
             );
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Like LL Studio?").color(pal.muted));
+            ui.hyperlink_to("Write a short review", REVIEW_URL);
         });
         if !signed_in {
             ui.add_space(6.);

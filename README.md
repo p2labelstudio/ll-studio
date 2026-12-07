@@ -28,8 +28,8 @@ your PCs and phones stay in sync, one device prints on another's printer, and yo
 shares a label library, with no limits.
 
 <p align="center">
-  <a href="assets/media/ll-studio-tour.mp4"><img src="assets/media/ll-studio-tour.jpg" width="720" alt="Watch a 55-second tour of LL Studio"></a><br>
-  <a href="assets/media/ll-studio-tour.mp4"><b>▶ Watch the 55-second tour</b></a><br>
+  <a href="https://www.youtube.com/watch?v=-O-mYKZFXUQ"><img src="assets/media/ll-studio-tour.jpg" width="720" alt="Watch a 55-second tour of LL Studio on YouTube"></a><br>
+  <a href="https://www.youtube.com/watch?v=-O-mYKZFXUQ"><b>▶ Watch the 55-second tour on YouTube</b></a> · <a href="assets/media/ll-studio-tour.mp4">or download the video</a><br>
   <sub>The tour covers LL Studio Cloud as well: live data, the Business plan and the official apps' database connections are not part of this edition.</sub>
 </p>
 
@@ -58,6 +58,8 @@ One click on the moon in the top bar; the setting follows you to your other devi
   <img src="website/public/shots/phone-shipping.png" width="160" alt="The Android app: a shipping label from a PDF">
   <img src="website/public/shots/phone-printers.png" width="160" alt="The Android app: Bluetooth and USB printers">
 </p>
+
+Find LL Studio on [G2](https://www.g2.com/products/ll-studio/reviews), [Capterra](https://www.capterra.com/p/10307537/LL-Studio/), [GetApp](https://www.getapp.com/all-software/a/ll-studio/), [Software Advice](https://www.softwareadvice.com/product/814863-LL-Studio/), [Product Hunt](https://www.producthunt.com/posts/ll-studio), [AlternativeTo](https://alternativeto.net/software/ll-studio/) and [YouTube](https://www.youtube.com/@P2Label-ll-studio). Using it? A [short review on G2](https://www.g2.com/products/ll-studio/take_survey) helps other people find it.
 
 ## Download
 

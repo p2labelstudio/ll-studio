@@ -5,9 +5,10 @@ import SiteFooter from "@/components/SiteFooter";
 import RevealRoot from "@/components/RevealRoot";
 import SmoothScroll from "@/components/SmoothScroll";
 import Analytics from "@/components/Analytics";
+import LaunchBar from "@/components/LaunchBar";
 import { CurrencyProvider } from "@/lib/currency";
 import { JsonLd, SITE } from "@/lib/seo";
-import { REPO } from "@/lib/site";
+import { LISTINGS, REPO } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: {
@@ -50,7 +51,7 @@ const siteSchema = [
     name: "LL Studio",
     url: `${SITE}/`,
     logo: `${SITE}/icon-512.png`,
-    sameAs: [REPO, "https://www.g2.com/products/ll-studio/reviews", "https://alternativeto.net/software/ll-studio/"],
+    sameAs: [REPO, ...LISTINGS.map(([, url]) => url)],
   },
   { "@context": "https://schema.org", "@type": "WebSite", name: "LL Studio", url: `${SITE}/` },
 ];
@@ -86,6 +87,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <SiteFooter />
         </CurrencyProvider>
         <JsonLd data={siteSchema} />
+        <LaunchBar />
         <RevealRoot />
         <SmoothScroll />
         <Analytics />

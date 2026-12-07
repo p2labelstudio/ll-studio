@@ -69,6 +69,9 @@ import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
 
+/** Where people who like LL Studio can review it. */
+private const val REVIEW_URL = "https://www.g2.com/products/ll-studio/take_survey"
+
 /** Hands a suggestion or problem report to the user's mail or chat app. */
 fun sendFeedback(context: Context, subject: String, body: String) {
     val text = "$body\n\n— LL Studio ${BuildConfig.VERSION_NAME} for Android"
@@ -154,6 +157,7 @@ fun SettingsTab(s: AppState) {
         Group("Help and feedback") {
             ChoiceRow(R.drawable.ic_wand_sparkles, "App walkthrough", "A short tour of the Home screen") { s.toured = false; s.screen = Screen.Home }
             ChoiceRow(R.drawable.ic_message_square_text, "Suggestions and problems", "Tell us what to add or fix") { feedback = true }
+            ChoiceRow(R.drawable.ic_star, "Rate LL Studio", "Write a short review on G2") { s.openUrl(REVIEW_URL) }
             ChoiceRow(R.drawable.ic_info, T("About"), "Version ${BuildConfig.VERSION_NAME}", trailing = { Chevron() }) { s.screen = Screen.About }
         }
         // What the app may use right now.

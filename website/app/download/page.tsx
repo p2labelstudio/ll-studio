@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import PageHead from "@/components/PageHead";
-import { REPO } from "@/lib/site";
+import { REPO, REVIEW } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "Download the label printing app for Windows, Linux and Android",
@@ -101,6 +101,20 @@ export default function Download() {
           <li data-rv>
             <h3>Moving from BarTender or WePrint</h3>
             <p>LL Studio opens BarTender (.btw) and WePrint or Weida (.wdfx) files.</p>
+          </li>
+          <li data-rv>
+            <h3>Using it already?</h3>
+            <p>
+              A short review on{" "}
+              <a href={REVIEW.g2} className="link">
+                G2
+              </a>{" "}
+              or{" "}
+              <a href={REVIEW.capterra} className="link">
+                Capterra
+              </a>{" "}
+              helps other shops find LL Studio.
+            </p>
           </li>
         </ul>
       </section>

@@ -1,0 +1,26 @@
+# LL Studio: notes for Claude
+
+## Public listings
+
+Where LL Studio is listed. Use these links when the site, README, emails or launch posts need them.
+
+| Site | Link | Status |
+|---|---|---|
+| G2 | https://www.g2.com/products/ll-studio/reviews | Published |
+| Capterra | https://www.capterra.com/p/10307537/LL-Studio/ | Published |
+| GetApp | https://www.getapp.com/all-software/a/ll-studio/ | Published |
+| Software Advice | https://www.softwareadvice.com/product/814863-LL-Studio/ | Published |
+| AlternativeTo | https://alternativeto.net/software/ll-studio/ | Pending review |
+| Product Hunt | https://www.producthunt.com/posts/ll-studio (launch id 1347335) | Scheduled for 17 December 2026, 00:01 Pacific |
+| YouTube | https://www.youtube.com/watch?v=-O-mYKZFXUQ (channel https://www.youtube.com/@P2Label-ll-studio) | Published |
+
+- Capterra, GetApp and Software Advice are one Gartner vendor portal; each needs its own description.
+- The listing copy and checked facts are in `private/marketing/listings.md`; the YouTube upload sheet is
+  `private/marketing/youtube.md`.
+- Paid plans cannot be bought yet. Listings say "Free plan" and "14-day Business trial", never paid
+  prices as if they were for sale.
+- Do not show review badges or star ratings on the site or README until a listing has real reviews.
+- The links live in code too: `website/lib/site.ts` (LISTINGS, REVIEW, TOUR, LAUNCH) feeds the footer,
+  the structured data, the download page and the launch-day bar. The apps link to the G2 review form
+  (`REVIEW_URL` in `src/app/cloud.rs` and the Android `SettingsScreens.kt`).
+- On white backgrounds use `assets/brand/mark-light.svg` or `tile-light.svg`, never the cyan mark alone.
