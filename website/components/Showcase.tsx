@@ -36,6 +36,9 @@ const items: { name: string; fact: string; color: string; node: ReactNode }[] = 
   },
 ];
 
+/** The screenshot behind each feature, in order: loaded early, before the section is reached. */
+const SHOTS = ["pc-designer", "pc-data", "pc-print", "pc-devices", "pc-team"];
+
 export default function Showcase() {
   const [i, setI] = useState(0);
   const cur = items[i];
@@ -72,7 +75,56 @@ export default function Showcase() {
     row.scrollTo({ left: tab.offsetLeft - row.offsetLeft - 16, behavior: "smooth" });
   }, [i]);
 
+  // Phones: the features advance on their own while the section is on screen, until the visitor
+  // takes over (a tap, a swipe of the tab row, a key) or presses Pause. Never with reduced motion.
+  const [auto, setAuto] = useState(true);
+  const [phone, setPhone] = useState(false);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    const narrow = window.matchMedia("(max-width: 820px)");
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => {
+      setPhone(narrow.matches);
+      if (calm.matches) setAuto(false);
+    };
+    update();
+    narrow.addEventListener("change", update);
+    calm.addEventListener("change", update);
+    return () => {
+      narrow.removeEventListener("change", update);
+      calm.removeEventListener("change", update);
+    };
+  }, []);
+  // Visible: run the timer. Near (within a screen or so): load every screenshot early, so each
+  // feature appears at once instead of loading when it comes up.
+  useEffect(() => {
+    const el = track.current;
+    if (!el) return;
+    const near = new IntersectionObserver(
+      ([e]) => {
+        if (!e.isIntersecting) return;
+        for (const s of SHOTS) new Image().src = `/shots/${s}.png`;
+        near.disconnect();
+      },
+      { rootMargin: "1000px 0px" },
+    );
+    const vis = new IntersectionObserver(([e]) => setSeen(e.isIntersecting), { threshold: 0.4 });
+    near.observe(el);
+    vis.observe(el);
+    return () => {
+      near.disconnect();
+      vis.disconnect();
+    };
+  }, []);
+  const playing = phone && auto && seen;
+  useEffect(() => {
+    if (!playing) return;
+    const t = setInterval(() => setI((k) => (k + 1) % items.length), 3500);
+    return () => clearInterval(t);
+  }, [playing]);
+
   const pick = (k: number) => {
+    setAuto(false);
     const el = track.current;
     if (el && window.matchMedia("(min-width: 821px)").matches) {
       const top = el.getBoundingClientRect().top + window.scrollY;
@@ -88,7 +140,7 @@ export default function Showcase() {
         <h2 id="show-h" className="showcase-h">
           What it does
         </h2>
-        <div role="tablist" aria-label="Product areas" className="showcase-names" ref={names}>
+        <div role="tablist" aria-label="Product areas" className="showcase-names" ref={names} onTouchStart={() => setAuto(false)}>
           {items.map((it, k) => (
             <button
               key={it.name}
@@ -99,6 +151,7 @@ export default function Showcase() {
               className={k === i ? "on" : ""}
               onClick={() => pick(k)}
               onKeyDown={(e) => {
+                setAuto(false);
                 if (e.key === "ArrowDown" || e.key === "ArrowRight") setI((i + 1) % items.length);
                 if (e.key === "ArrowUp" || e.key === "ArrowLeft") setI((i + items.length - 1) % items.length);
               }}
@@ -107,6 +160,11 @@ export default function Showcase() {
             </button>
           ))}
         </div>
+        {phone && (
+          <button type="button" className="showcase-auto" aria-pressed={!auto} onClick={() => setAuto(!auto)}>
+            {auto ? "Pause" : "Play"}
+          </button>
+        )}
       </div>
       <div className="showcase-stage" id="show-panel" role="tabpanel" aria-labelledby={`tab-${i}`}>
         <div className="stage-field" style={{ background: cur.color }} />

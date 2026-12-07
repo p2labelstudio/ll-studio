@@ -2621,3 +2621,21 @@ iframe.tour-video {
   line-height: 1.45;
   color: #a3a3a3;
 }
+
+/* Phones: pause or resume the features advancing on their own. */
+.showcase-auto {
+  margin-top: 10px;
+  padding: 6px 14px;
+  border: 1px solid #3a3a3a;
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.showcase-auto:hover,
+.showcase-auto:focus-visible {
+  color: var(--ink);
+  border-color: var(--ink);
+}

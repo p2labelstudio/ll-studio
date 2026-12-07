@@ -46,7 +46,7 @@ export const plans: Plan[] = [
   },
   {
     id: "solo",
-    inr: { yearly: 399, monthly: 499, yearlyTotal: 4788 },
+    inr: { yearly: 399, monthly: 499, yearlyTotal: 3990 },
     name: "Solo",
     yearly: 9,
     monthly: 12,
@@ -70,7 +70,7 @@ export const plans: Plan[] = [
   },
   {
     id: "team",
-    inr: { yearly: 1499, monthly: 1799, yearlyTotal: 17988, extraPrinter: 199, extraEditor: 399 },
+    inr: { yearly: 1499, monthly: 1799, yearlyTotal: 14990, extraPrinter: 199, extraEditor: 399 },
     name: "Team",
     yearly: 29,
     monthly: 35,
@@ -94,7 +94,7 @@ export const plans: Plan[] = [
   },
   {
     id: "business",
-    inr: { yearly: 3999, monthly: 4799, yearlyTotal: 47988, extraPrinter: 149, extraEditor: 299 },
+    inr: { yearly: 3999, monthly: 4799, yearlyTotal: 39990, extraPrinter: 149, extraEditor: 299 },
     name: "Business",
     yearly: 79,
     monthly: 95,

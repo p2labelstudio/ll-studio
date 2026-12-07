@@ -20,7 +20,7 @@ function Price({ plan, yearly, cur }: { plan: Plan; yearly: boolean; cur: Cur })
     <>
       <span className="fig">{money(cur, v ?? 0)}</span>
       <span className="per">
-        a month{plan.yearly === 0 ? ", always" : yearly ? `, billed yearly (${money(cur, plan.yearlyTotal ?? plan.yearly * 10)}/yr)` : ", billed monthly"}{plan.yearly ? gstNote(cur) : ""}
+        a month{plan.yearly === 0 ? ", always" : yearly ? `, billed yearly: ${money(cur, plan.yearlyTotal ?? plan.yearly * 10)} a year, 2 months free` : ", billed monthly"}{plan.yearly ? gstNote(cur) : ""}
       </span>
     </>
   );
@@ -38,7 +38,7 @@ export default function PlanPicker({ initial = "team", compareHref = "/pricing#c
       <div className="picker-names">
         <div className="bill" role="group" aria-label="Billing period">
           <button aria-pressed={yearly} className={yearly ? "on" : ""} onClick={() => setYearly(true)}>
-            Yearly
+            Yearly · 2 months free
           </button>
           <button aria-pressed={!yearly} className={!yearly ? "on" : ""} onClick={() => setYearly(false)}>
             Monthly
