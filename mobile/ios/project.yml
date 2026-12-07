@@ -2,7 +2,7 @@
 # The Rust engine comes from scripts/build-core.sh (build/core/LabelCore.xcframework).
 name: LLStudio
 options:
-  bundleIdPrefix: com.lumevo
+  bundleIdPrefix: com.p2label
   deploymentTarget:
     iOS: "16.0"
 packages:
@@ -32,7 +32,7 @@ targets:
           NSAllowsArbitraryLoads: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.lumevo.labelstudio.community
+        PRODUCT_BUNDLE_IDENTIFIER: com.p2label.llstudio.community
         SWIFT_VERSION: "5.0"
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"

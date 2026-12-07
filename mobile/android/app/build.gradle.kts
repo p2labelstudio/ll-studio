@@ -19,13 +19,17 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.lumevo.labelstudio"
+        // What Android and Google Play know the app as. The Kotlin package (namespace) stays as it
+        // is: the Rust engine's JNI functions are named after it.
+        applicationId = "com.p2label.llstudio"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 4
         versionName = "0.8.0"
         // Where suggestions and problem reports are sent.
         buildConfigField("String", "SUPPORT_EMAIL", "\"support@example.com\"")
+        // Builds from p2label.com and GitHub update themselves; a Play build leaves that to the store.
+        buildConfigField("boolean", "SELF_UPDATE", "true")
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
@@ -62,10 +66,19 @@ android {
         create("official") {
             dimension = "edition"
         }
+        // The official app for Google Play: the same app and the same package name as "official",
+        // without the self-updater or the permission to install packages (src/play/AndroidManifest.xml).
+        create("play") {
+            dimension = "edition"
+            buildConfigField("boolean", "SELF_UPDATE", "false")
+        }
     }
     val official = rootProject.file("../../private/android/official")
     sourceSets {
         getByName("official") {
+            java.srcDir(File(official, "java"))
+        }
+        getByName("play") {
             java.srcDir(File(official, "java"))
         }
     }
@@ -80,7 +93,9 @@ android {
     // One small APK per CPU type (phones need only arm64), plus a universal one.
     splits {
         abi {
-            isEnable = true
+            // Per-processor APKs for the website and GitHub. An app bundle (Google Play) splits by
+            // processor itself, and the plugin refuses to bundle with these on.
+            isEnable = gradle.startParameter.taskNames.none { it.contains("bundle", ignoreCase = true) }
             reset()
             include("arm64-v8a", "armeabi-v7a", "x86_64")
             isUniversalApk = true

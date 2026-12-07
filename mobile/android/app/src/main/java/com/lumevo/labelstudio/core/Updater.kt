@@ -1,6 +1,7 @@
 package com.lumevo.labelstudio.core
 
 import android.content.Context
+import com.lumevo.labelstudio.BuildConfig
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -43,6 +44,7 @@ class Updater(private val context: Context, private val scope: CoroutineScope, p
 
     /** Looks for a newer version, quietly (no message when offline). `force` ignores the daily limit. */
     fun check(force: Boolean = false) = scope.launch {
+        if (!BuildConfig.SELF_UPDATE) return@launch // installed from Google Play, which updates it
         val now = System.currentTimeMillis()
         if (!force && now - prefs.getLong("checked", 0) < 24 * 3600_000L) {
             available = restore()

@@ -1,5 +1,5 @@
 # xtool (https://xtool.sh): build and install on an iPhone from Linux or WSL with an Apple ID.
 version: 1
-bundleID: com.lumevo.labelstudio.community
+bundleID: com.p2label.llstudio.community
 product: LLStudio
 infoPath: build/Info.plist

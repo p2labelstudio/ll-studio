@@ -20,9 +20,9 @@ them, so that people always know whether they are getting LL Studio from us.
 - Publishing a modified app, a build of your own, a hosted service, a domain name, an app
   store listing or a company name that uses a Mark, or a name or logo that could be
   confused with one (for example “LL Studio Pro” or “LLStudio Cloud”).
-- Using the package names `com.lumevo.labelstudio` (Android, including `.community` and
-  any other suffix) or the iOS bundle identifier under `com.lumevo.labelstudio` for your
-  build. Android and app stores treat the package name as the app's identity, so a build
+- Using the package names `com.p2label.llstudio` (Android, including `.community` and
+  any other suffix), the earlier `com.lumevo.labelstudio`, or the iOS bundle identifiers
+  under either of them for your build. Android and app stores treat the package name as the app's identity, so a build
   using it would replace or impersonate ours on people's devices.
 - Suggesting that we endorse, sponsor or support your product or service.
 - Selling merchandise with the Marks.
