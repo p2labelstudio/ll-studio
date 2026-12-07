@@ -13,6 +13,7 @@ const cols = [
       ["Supported printers", "/printers"],
       ["Download", "/download"],
       ["What's new", "/changelog"],
+      ["Blog", "/blog"],
     ],
   },
   {

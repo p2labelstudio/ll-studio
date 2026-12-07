@@ -11,6 +11,7 @@ const links = [
   { href: "/print-anywhere", label: "Print anywhere" },
   { href: "/printers", label: "Printers" },
   { href: "/pricing", label: "Pricing" },
+  { href: "/blog", label: "Blog" },
   { href: "/docs", label: "Docs" },
 ];
 

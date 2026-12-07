@@ -2454,3 +2454,44 @@ table.compare {
     display: none;
   }
 }
+
+/* ---------- blog ---------- */
+.post-meta {
+  font-size: 0.95rem;
+  opacity: 0.75;
+  margin-bottom: 14px;
+}
+.post-meta a {
+  text-decoration: underline;
+  text-underline-offset: 0.14em;
+}
+.prose ol {
+  padding-left: 1.4em;
+  list-style: decimal;
+}
+.prose a {
+  text-decoration: underline;
+  text-underline-offset: 0.14em;
+}
+.prose code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 0.92em;
+  padding: 0.1em 0.35em;
+  border-radius: 6px;
+  background: #ffffff1a;
+  overflow-wrap: anywhere;
+}
+.prose .shot {
+  margin: 1.4em 0;
+}
+.post-note {
+  font-size: 0.9rem;
+  opacity: 0.7;
+  margin-top: 2.4em;
+}
+.used-by {
+  padding: clamp(40px, 5vw, 72px) var(--m);
+  font-size: var(--step-lead);
+  line-height: 1.4;
+  max-width: 48rem;
+}

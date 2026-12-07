@@ -33,14 +33,14 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE),
   // Each page names its own address as canonical, so www or ?query copies are not indexed apart.
   alternates: { canonical: "./" },
+  // No og:title or og:description here: every page would inherit the home page's. Without them,
+  // link previews use each page's own <title> and description.
   openGraph: {
-    title: "LL Studio: label printing software, print from anywhere",
-    description: "Design labels with barcodes and data from Excel, CSV or a database, then print to any of your printers from your PC or phone.",
     type: "website",
     siteName: "LL Studio",
-    images: [{ url: "/shots/pc-designer.png", width: 1600, height: 1000, alt: "The LL Studio label designer with a barcode label open" }],
+    images: [{ url: "/og.png", width: 1200, height: 630, alt: "LL Studio: label printing software for barcodes, Excel, CSV and databases" }],
   },
-  twitter: { card: "summary_large_image" },
+  twitter: { card: "summary_large_image", images: ["/og.png"] },
 };
 
 const siteSchema = [

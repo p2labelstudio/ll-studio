@@ -143,6 +143,10 @@ export default async function Home() {
         </div>
       </section>
 
+      <p className="used-by" data-rv>
+        <b>In daily use at Lumevo,</b> where LL Studio prints the labels for everyday operations.
+      </p>
+
       <section className="bar-sec" aria-labelledby="bar-h">
         <h2 id="bar-h" className="h2" data-rv>
           A few seconds from Print to paper.
