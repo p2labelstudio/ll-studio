@@ -482,6 +482,12 @@ impl PrintDialog {
         // Fields asked for at print time ({{ask:Name}}), filled from what is typed below.
         let asks = crate::data::asks(project);
         let subset = if asks.is_empty() { subset } else { crate::data::answer_asks(&subset, &self.answers) };
+        // Fields left empty stop the print, so no label goes out with a blank in it.
+        let missing: Vec<&str> = asks
+            .iter()
+            .filter(|(name, default)| self.answers.get(name).map_or(default.is_empty(), |v| v.trim().is_empty()))
+            .map(|(name, _)| name.as_str())
+            .collect();
         let sheets = if has_data {
             pages.len()
         } else {
@@ -558,7 +564,7 @@ impl PrintDialog {
                     });
                 } else {
                     let (pages, copies) = plan(project, pages.clone(), self.copies, self.repeat);
-                    let enabled = self.has_printer() && !pages.is_empty() && problem.is_none();
+                    let enabled = self.has_printer() && !pages.is_empty() && problem.is_none() && missing.is_empty();
                     let label = if has_data && self.range == Range::Current {
                         format!("Print record {}", current + 1)
                     } else {
@@ -589,6 +595,9 @@ impl PrintDialog {
                 }
                 if let Some(problem) = &problem {
                     ui.colored_label(pal.danger, format!("Cannot print yet: {problem}"));
+                }
+                if !missing.is_empty() {
+                    ui.colored_label(pal.warning, format!("Fill in {} above to print", missing.join(", ")));
                 }
                 if let Some((error, text)) = &self.last {
                     ui.colored_label(if *error { pal.danger } else { pal.success }, text);
@@ -785,16 +794,22 @@ impl PrintDialog {
             // Values the label asks for at every print ({{ask:Name}} fields).
             if !asks.is_empty() {
                 card(ui, |ui| {
-                    card_title(ui, "type", "Asked at print");
-                    egui::Grid::new("print-asks").num_columns(2).spacing([8., 4.]).show(ui, |ui| {
-                        for (name, default) in &asks {
-                            ui.label(RichText::new(name).color(pal.muted));
-                            let value = self.answers.entry(name.clone()).or_insert_with(|| default.clone());
-                            ui.add(egui::TextEdit::singleline(value).hint_text(default.as_str()).desired_width(f32::INFINITY));
-                            ui.end_row();
-                        }
-                    });
-                    ui.label(RichText::new("Printed on every label of this run. Type new values before the next print.").color(pal.muted).small());
+                    card_title(ui, "type", "Fill in before printing");
+                    for (name, default) in &asks {
+                        let value = self.answers.entry(name.clone()).or_insert_with(|| default.clone());
+                        let empty = value.trim().is_empty();
+                        row(ui, name, |ui| {
+                            let mut edit = egui::TextEdit::singleline(value)
+                                .hint_text("Type a value")
+                                .min_size(Vec2::new(0., 24.))
+                                .desired_width(f32::INFINITY);
+                            if empty {
+                                edit = edit.background_color(pal.warning.gamma_multiply(0.12));
+                            }
+                            ui.add(edit)
+                        });
+                    }
+                    ui.label(RichText::new("Printed on every label of this run.").color(pal.muted).small());
                 });
             }
 
