@@ -36,6 +36,12 @@ impl Engine {
                 self.info()
             }
 
+            // ---------------- what a QR code says (Wi-Fi, contact, link…) ----------------
+            "qr_content" => {
+                let q: label_studio::qr_content::QrContent = serde_json::from_value(args.clone()).map_err(|_| "Choose what the code should do".to_string())?;
+                q.text().map(|t| json!({ "text": t }))
+            }
+
             // ---------------- fonts on this phone ----------------
             "fonts_installed" => serde_json::to_value(label_studio::fontlib::installed()).map_err(|e| e.to_string()),
             "font_remove" => label_studio::fontlib::remove(text(args, "family")).map(|_| Value::Null),

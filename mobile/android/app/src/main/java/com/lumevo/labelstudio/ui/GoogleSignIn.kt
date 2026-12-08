@@ -44,7 +44,7 @@ fun GoogleSignIn(s: AppState) {
     LaunchedEffect(s.server) {
         // Quietly: a server without it (or no network) just hides the button.
         available = runCatching {
-            Engine.cloud("call_public", JSONObject().put("kind", "query").put("path", "sso:googleAvailable").put("args", JSONObject())).getOrNull()
+            Engine.cloud("call_public", JSONObject().put("kind", "query").put("path", "google:available").put("args", JSONObject())).getOrNull()
                 ?.let(::JSONObject)?.optBoolean("google") == true
         }.getOrDefault(false)
     }
@@ -60,7 +60,7 @@ fun GoogleSignIn(s: AppState) {
                     val until = System.currentTimeMillis() + 10 * 60_000
                     while (waiting && System.currentTimeMillis() < until) {
                         delay(2000)
-                        val r = s.call("mutation", "sso:claim", JSONObject().put("poll", poll), signedIn = false)?.let(::JSONObject) ?: break
+                        val r = s.call("mutation", "google:claim", JSONObject().put("poll", poll), signedIn = false)?.let(::JSONObject) ?: break
                         val token = r.optString("token")
                         if (token.isNotEmpty() && token != "null") {
                             s.adoptSession(token, r.optString("email"))

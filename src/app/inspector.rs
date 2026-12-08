@@ -12,6 +12,8 @@ pub struct Inspector {
     pub open_fonts: bool,
     font_query: String,
     aspect_locked: bool,
+    /// The QR content builder's form (Wi-Fi, contact, email…).
+    qr_form: crate::qr_content::QrContent,
 }
 
 const PT_PER_MM: f32 = 72. / 25.4;
@@ -38,6 +40,7 @@ impl Inspector {
             open_fonts: false,
             font_query: String::new(),
             aspect_locked: false,
+            qr_form: crate::qr_content::QrContent::Url { url: String::new() },
         }
     }
 
@@ -845,6 +848,13 @@ impl Inspector {
                         });
                     }
                 }
+                if e.barcode_format.is_gs1() {
+                    ui.label(
+                        RichText::new("Type the elements with their AIs in brackets, for example (01)09501101530003(17)261231(10)ABC12. Check digits and dates are checked.")
+                            .small()
+                            .color(theme::palette(ui.ctx()).muted),
+                    );
+                }
                 if let Err(err) =
                     crate::render::barcode_matrix(&e.barcode_format, &e.content)
                 {
@@ -855,6 +865,9 @@ impl Inspector {
             }
             Kind::Qr => {
                 section(ui, "QR code");
+                if let Some(text) = self.qr_builder(ui) {
+                    for_each(doc, selection, |el| el.content = text.clone());
+                }
                 row(ui, "Recovery", |ui| {
                     for ecc in QrEcc::ALL {
                         let label = match ecc {
@@ -1069,5 +1082,86 @@ fn for_each(doc: &mut Document, selection: &Selection, mut f: impl FnMut(&mut El
         if let Some(e) = p.elements.get_mut(*i) {
             f(e);
         }
+    }
+}
+
+impl Inspector {
+    /// "What it does when scanned": builds a web address, Wi-Fi, contact, email, text, call or
+    /// map location for the QR code. Returns the content when "Use" is clicked.
+    fn qr_builder(&mut self, ui: &mut egui::Ui) -> Option<String> {
+        use crate::qr_content::QrContent as Q;
+        let mut out = None;
+        egui::CollapsingHeader::new("Build the content (Wi-Fi, contact, link…)").id_salt("qr-builder").show(ui, |ui| {
+            let kinds: [(&str, Q); 7] = [
+                ("Web address", Q::Url { url: String::new() }),
+                ("Wi-Fi network", Q::Wifi { ssid: String::new(), password: String::new(), security: "WPA".into(), hidden: false }),
+                ("Contact card", Q::Contact { name: String::new(), company: String::new(), phone: String::new(), email: String::new(), website: String::new(), address: String::new() }),
+                ("Email", Q::Email { to: String::new(), subject: String::new(), body: String::new() }),
+                ("Text message", Q::Sms { number: String::new(), message: String::new() }),
+                ("Phone call", Q::Phone { number: String::new() }),
+                ("Map location", Q::Location { latitude: 0., longitude: 0. }),
+            ];
+            let current = kinds.iter().position(|(_, k)| std::mem::discriminant(k) == std::mem::discriminant(&self.qr_form)).unwrap_or(0);
+            egui::ComboBox::from_id_salt("qr-kind").selected_text(kinds[current].0).show_ui(ui, |ui| {
+                for (i, (label, k)) in kinds.iter().enumerate() {
+                    if ui.selectable_label(i == current, *label).clicked() && i != current {
+                        self.qr_form = k.clone();
+                    }
+                }
+            });
+            let field = |ui: &mut egui::Ui, label: &str, v: &mut String| {
+                ui.add(egui::TextEdit::singleline(v).hint_text(label).desired_width(f32::INFINITY));
+            };
+            match &mut self.qr_form {
+                Q::Url { url } => field(ui, "https://…", url),
+                Q::Wifi { ssid, password, security, hidden } => {
+                    field(ui, "Network name", ssid);
+                    field(ui, "Password", password);
+                    ui.horizontal(|ui| {
+                        for s in ["WPA", "WEP", "None"] {
+                            ui.selectable_value(security, s.to_string(), s);
+                        }
+                        ui.checkbox(hidden, "Hidden");
+                    });
+                }
+                Q::Contact { name, company, phone, email, website, address } => {
+                    field(ui, "Name", name);
+                    field(ui, "Company", company);
+                    field(ui, "Phone", phone);
+                    field(ui, "Email", email);
+                    field(ui, "Website", website);
+                    field(ui, "Address", address);
+                }
+                Q::Email { to, subject, body } => {
+                    field(ui, "To", to);
+                    field(ui, "Subject", subject);
+                    field(ui, "Message", body);
+                }
+                Q::Sms { number, message } => {
+                    field(ui, "Phone number", number);
+                    field(ui, "Message", message);
+                }
+                Q::Phone { number } => field(ui, "Phone number", number),
+                Q::Location { latitude, longitude } => {
+                    ui.horizontal(|ui| {
+                        ui.label("Lat");
+                        ui.add(DragValue::new(latitude).range(-90.0..=90.0).speed(0.001).max_decimals(6));
+                        ui.label("Long");
+                        ui.add(DragValue::new(longitude).range(-180.0..=180.0).speed(0.001).max_decimals(6));
+                    });
+                }
+            }
+            match self.qr_form.text() {
+                Ok(text) => {
+                    if ui.button("Use for this code").on_hover_text(text.clone()).clicked() {
+                        out = Some(text);
+                    }
+                }
+                Err(why) => {
+                    ui.label(RichText::new(why).small().color(theme::palette(ui.ctx()).muted));
+                }
+            }
+        });
+        out
     }
 }

@@ -65,6 +65,10 @@ pub enum BarcodeFormat {
     DataMatrix,
     Pdf417,
     Aztec,
+    /// GS1-128: Code 128 with GS1 Application Identifiers, typed as "(01)…(10)…".
+    Gs1_128,
+    /// GS1 DataMatrix: Data Matrix with GS1 Application Identifiers.
+    Gs1DataMatrix,
 }
 impl BarcodeFormat {
     pub const ALL: &'static [Self] = &[
@@ -81,6 +85,8 @@ impl BarcodeFormat {
         Self::DataMatrix,
         Self::Pdf417,
         Self::Aztec,
+        Self::Gs1_128,
+        Self::Gs1DataMatrix,
     ];
     pub fn label(&self) -> &'static str {
         match self {
@@ -97,10 +103,16 @@ impl BarcodeFormat {
             Self::DataMatrix => "Data Matrix",
             Self::Pdf417 => "PDF417",
             Self::Aztec => "Aztec",
+            Self::Gs1_128 => "GS1-128",
+            Self::Gs1DataMatrix => "GS1 DataMatrix",
         }
     }
     pub fn is_2d(&self) -> bool {
-        matches!(self, Self::DataMatrix | Self::Pdf417 | Self::Aztec)
+        matches!(self, Self::DataMatrix | Self::Pdf417 | Self::Aztec | Self::Gs1DataMatrix)
+    }
+    /// Content is GS1 element strings ("(01)09501101530003(17)261231").
+    pub fn is_gs1(&self) -> bool {
+        matches!(self, Self::Gs1_128 | Self::Gs1DataMatrix)
     }
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug, Default)]

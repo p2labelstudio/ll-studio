@@ -11,7 +11,7 @@ pub mod lang;
 pub mod spool;
 
 use image::RgbaImage;
-pub use lang::{Language, MediaSettings};
+pub use lang::{Finish, Language, MediaSettings, MediaType, Output, Sensing};
 use serde::{Deserialize, Serialize};
 pub use spool::{JobState, PrinterInfo};
 
@@ -27,6 +27,9 @@ pub struct Profile {
     pub flip: bool,
     #[serde(default)]
     pub calibration: crate::model::Calibration,
+    /// Cutter, peeler, label sensing and media type of this printer.
+    #[serde(default)]
+    pub output: lang::Output,
 }
 impl Default for Profile {
     fn default() -> Self {
@@ -35,6 +38,7 @@ impl Default for Profile {
             dpi: 0,
             flip: false,
             calibration: Default::default(),
+            output: Default::default(),
         }
     }
 }
@@ -262,6 +266,7 @@ mod tests {
             speed: 0,
             dpi: 203,
             flip: false,
+            output: Default::default(),
         };
         let mut page = RgbaImage::from_pixel(879, 120, image::Rgba([255; 4]));
         page.put_pixel(16, 0, image::Rgba([0, 0, 0, 255]));

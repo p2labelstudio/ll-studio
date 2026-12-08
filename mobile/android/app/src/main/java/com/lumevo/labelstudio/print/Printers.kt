@@ -71,6 +71,15 @@ data class Printer(
     val safeMode: Boolean = false,
     /** Darkness levels the printer reports (Dothantech); 0 = not asked yet. */
     val darknessLevels: Int = 0,
+    /** After printing: Tear, Peel, Cut, CutAtEnd or Rewind (names as in the shared core). */
+    val finish: String = "Tear",
+    /** With a cutter: labels between cuts. */
+    val cutEvery: Int = 1,
+    /** How the printer finds a label's end: Gap, Mark (black mark) or Continuous. */
+    val sensing: String = "Gap",
+    val markMm: Float = 3f,
+    /** Zebra media: Printer (its own setting), Direct or Transfer. */
+    val mediaType: String = "Printer",
     /** For a printer of another device: that device's session, and its name. */
     val host: String? = null,
     val via: String? = null,
@@ -85,10 +94,15 @@ data class Printer(
         Link.Remote -> "remote"
     }
 
+    /** The shared core's `print::Output`: cutter, peeler, sensing, media type. */
+    fun outputJson(): JSONObject = JSONObject().put("finish", finish).put("cut_every", cutEvery.coerceAtLeast(1))
+        .put("sensing", sensing).put("mark_mm", markMm.toDouble()).put("media_type", mediaType)
+
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("link", link.name).put("address", address)
         .put("language", language.code).put("dpi", dpi).put("head", headWidthMm.toDouble())
         .put("ox", offsetX.toDouble()).put("oy", offsetY.toDouble()).put("flip", flip).put("safe", safeMode).put("v2", true).put("levels", darknessLevels)
+        .put("finish", finish).put("cut", cutEvery).put("sensing", sensing).put("mark", markMm.toDouble()).put("media", mediaType)
 
     companion object {
         fun fromJson(o: JSONObject) = Printer(
@@ -108,6 +122,11 @@ data class Printer(
             flip = o.optBoolean("flip"),
             safeMode = o.optBoolean("safe"),
             darknessLevels = o.optInt("levels"),
+            finish = o.optString("finish", "Tear"),
+            cutEvery = o.optInt("cut", 1),
+            sensing = o.optString("sensing", "Gap"),
+            markMm = o.optDouble("mark", 3.0).toFloat(),
+            mediaType = o.optString("media", "Printer"),
         )
     }
 }

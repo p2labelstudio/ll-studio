@@ -332,6 +332,11 @@ fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRem
     var oy by remember { mutableStateOf(p.offsetY.toString()) }
     var flip by remember { mutableStateOf(p.flip) }
     var safe by remember { mutableStateOf(p.safeMode) }
+    var finish by remember { mutableStateOf(p.finish) }
+    var cutEvery by remember { mutableStateOf(p.cutEvery.toString()) }
+    var sensing by remember { mutableStateOf(p.sensing) }
+    var mark by remember { mutableStateOf(p.markMm.toString()) }
+    var mediaType by remember { mutableStateOf(p.mediaType) }
     var inspecting by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf<String?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -345,6 +350,11 @@ fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRem
         offsetY = oy.replace(',', '.').toFloatOrNull() ?: 0f,
         flip = flip,
         safeMode = safe,
+        finish = finish,
+        cutEvery = cutEvery.toIntOrNull()?.coerceIn(1, 999) ?: 1,
+        sensing = sensing,
+        markMm = mark.replace(',', '.').toFloatOrNull()?.coerceIn(1f, 10f) ?: 3f,
+        mediaType = mediaType,
     )
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -376,6 +386,38 @@ fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRem
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(ox, { ox = it }, label = { Text("Nudge right mm") }, singleLine = true, modifier = Modifier.weight(1f))
                     OutlinedTextField(oy, { oy = it }, label = { Text("Nudge down mm") }, singleLine = true, modifier = Modifier.weight(1f))
+                }
+                if (language == Language.Tspl || language == Language.Zpl || language == Language.EscPos) {
+                    SectionTitle("Paper and finishing")
+                    Text("After printing", style = MaterialTheme.typography.bodyMedium)
+                    listOf("Tear" to "Tear off", "Peel" to "Peel off (dispenser)", "Cut" to "Cut (cutter)", "CutAtEnd" to "Cut at the end of the job", "Rewind" to "Rewind").forEach { (v, l) ->
+                        Row(Modifier.fillMaxWidth().clickable { finish = v }, verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(finish == v, { finish = v })
+                            Text(l, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    if (finish == "Cut") {
+                        OutlinedTextField(cutEvery, { cutEvery = it.filter(Char::isDigit) }, label = { Text("Cut every … labels") }, singleLine = true)
+                    }
+                    Text("Label sensing", style = MaterialTheme.typography.bodyMedium)
+                    listOf("Gap" to "Gap between labels", "Mark" to "Black mark on the back", "Continuous" to "Continuous roll").forEach { (v, l) ->
+                        Row(Modifier.fillMaxWidth().clickable { sensing = v }, verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(sensing == v, { sensing = v })
+                            Text(l, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    if (sensing == "Mark") {
+                        OutlinedTextField(mark, { mark = it }, label = { Text("Black mark height mm") }, singleLine = true)
+                    }
+                    if (language == Language.Zpl) {
+                        Text("Media", style = MaterialTheme.typography.bodyMedium)
+                        listOf("Printer" to "As set on the printer", "Direct" to "Direct thermal (no ribbon)", "Transfer" to "Thermal transfer (ribbon)").forEach { (v, l) ->
+                            Row(Modifier.fillMaxWidth().clickable { mediaType = v }, verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(mediaType == v, { mediaType = v })
+                                Text(l, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
                 }
                 Tip("Turns every label 180° on this printer; a label set to upside down then prints the right way") {
                     Row(verticalAlignment = Alignment.CenterVertically) { Text("Feeds labels upside down", Modifier.weight(1f)); Switch(flip, { flip = it }) }

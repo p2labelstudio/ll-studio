@@ -399,6 +399,8 @@ pub fn barcode_matrix(
         BarcodeFormat::DataMatrix => RFormat::DATA_MATRIX,
         BarcodeFormat::Pdf417 => RFormat::PDF_417,
         BarcodeFormat::Aztec => RFormat::AZTEC,
+        BarcodeFormat::Gs1_128 => RFormat::CODE_128,
+        BarcodeFormat::Gs1DataMatrix => RFormat::DATA_MATRIX,
     };
     if *format == BarcodeFormat::Itf14
         && (content.len() != 14 || !content.bytes().all(|b| b.is_ascii_digit()))
@@ -408,9 +410,21 @@ pub fn barcode_matrix(
     if content.is_empty() {
         return Err(format!("{} needs a value", format.label()));
     }
-    let matrix = MultiFormatWriter
-        .encode(content, &rformat, 0, 0)
-        .map_err(|v| format!("{}: {v}", format.label()))?;
+    let matrix = if format.is_gs1() {
+        // GS1: FNC1 first, then the elements with separators where GS1 needs them.
+        let elements = crate::gs1::parse(content)?;
+        if *format == BarcodeFormat::Gs1_128 {
+            let data = format!("\u{f1}{}", crate::gs1::encoded(&elements, '\u{f1}'));
+            MultiFormatWriter.encode(&data, &rformat, 0, 0)
+        } else {
+            let data = crate::gs1::encoded(&elements, '\u{1d}');
+            let hints = rxing::EncodeHints { Gs1Format: Some(true), ..Default::default() };
+            MultiFormatWriter.encode_with_hints(&data, &rformat, 0, 0, &hints)
+        }
+    } else {
+        MultiFormatWriter.encode(content, &rformat, 0, 0)
+    }
+    .map_err(|v| format!("{}: {v}", format.label()))?;
     Ok(trim_quiet_zone(matrix, format.is_2d()))
 }
 
@@ -1445,6 +1459,8 @@ mod tests {
             (BarcodeFormat::DataMatrix, "LMB0125-1000702", R::DATA_MATRIX),
             (BarcodeFormat::Pdf417, "LMB0125-1000702", R::PDF_417),
             (BarcodeFormat::Aztec, "LMB0125-1000702", R::AZTEC),
+            (BarcodeFormat::Gs1_128, "(01)09501101530003(17)261231(10)AB12", R::CODE_128),
+            (BarcodeFormat::Gs1DataMatrix, "(01)09501101530003(10)AB12(21)7", R::DATA_MATRIX),
         ];
         for dpi in [203., 300.] {
             for (format, value, expected) in &cases {
@@ -1469,10 +1485,14 @@ mod tests {
                 .unwrap_or_else(|err| {
                     panic!("{} at {dpi} dpi did not scan: {err}", format.label())
                 });
-                let text = decoded.getText();
+                // GS1 readers return the elements without brackets, separators as GS.
+                let text = decoded.getText().replace('\u{1d}', "");
+                let gs1 = value.replace(['(', ')'], "");
                 // Codabar readers drop the A-D start/stop guards.
                 let value = if *format == BarcodeFormat::Codabar {
                     value.trim_matches(|c| "ABCD".contains(c))
+                } else if format.is_gs1() {
+                    gs1.as_str()
                 } else {
                     value
                 };

@@ -1228,6 +1228,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             .put("copies", copies)
             .put("pages", pages)
             .put("flip", p.flip)
+            .put("output", p.outputJson())
             .put("offset_x", p.offsetX.toDouble())
             .put("offset_y", p.offsetY.toDouble())
             .put("max_width_mm", p.headWidthMm.toDouble())

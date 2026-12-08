@@ -150,6 +150,95 @@ impl Language {
     }
 }
 
+/// What the printer does once a label is printed. Label printers with a cutter or a peeler
+/// (dispenser) need to be told; everyone else tears labels off at the tear bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Finish {
+    /// Stop at the tear bar.
+    #[default]
+    Tear,
+    /// Peel the backing off and present each label (a peeler or dispenser).
+    Peel,
+    /// Cut with the cutter: after every `cut_every` labels.
+    Cut,
+    /// Cut once, after the last label of the job.
+    CutAtEnd,
+    /// Rewind printed labels onto the take-up spindle.
+    Rewind,
+}
+impl Finish {
+    pub const ALL: &'static [Self] = &[Self::Tear, Self::Peel, Self::Cut, Self::CutAtEnd, Self::Rewind];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Tear => "Tear off",
+            Self::Peel => "Peel off (dispenser)",
+            Self::Cut => "Cut (cutter)",
+            Self::CutAtEnd => "Cut at the end of the job",
+            Self::Rewind => "Rewind",
+        }
+    }
+}
+
+/// How the printer finds where one label ends.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Sensing {
+    /// A gap between die-cut labels (or holes).
+    #[default]
+    Gap,
+    /// A black mark printed on the back of the roll.
+    Mark,
+    /// Continuous paper: the label length alone.
+    Continuous,
+}
+impl Sensing {
+    pub const ALL: &'static [Self] = &[Self::Gap, Self::Mark, Self::Continuous];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Gap => "Gap between labels",
+            Self::Mark => "Black mark",
+            Self::Continuous => "Continuous roll",
+        }
+    }
+}
+
+/// Direct thermal labels darken by heat; thermal transfer prints through a ribbon (ZPL).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MediaType {
+    /// Keep the printer's own setting.
+    #[default]
+    Printer,
+    Direct,
+    Transfer,
+}
+impl MediaType {
+    pub const ALL: &'static [Self] = &[Self::Printer, Self::Direct, Self::Transfer];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Printer => "As set on the printer",
+            Self::Direct => "Direct thermal (no ribbon)",
+            Self::Transfer => "Thermal transfer (ribbon)",
+        }
+    }
+}
+
+/// The printer's finishing and media settings, kept per printer (`Profile::output`).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Output {
+    pub finish: Finish,
+    /// With `Finish::Cut`: labels between cuts (1 = every label).
+    pub cut_every: u32,
+    pub sensing: Sensing,
+    /// With `Sensing::Mark`: the black mark's height in mm.
+    pub mark_mm: f32,
+    pub media_type: MediaType,
+}
+impl Default for Output {
+    fn default() -> Self {
+        Self { finish: Finish::Tear, cut_every: 1, sensing: Sensing::Gap, mark_mm: 3., media_type: MediaType::Printer }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct MediaSettings {
     pub width_mm: f32,
@@ -162,6 +251,8 @@ pub struct MediaSettings {
     pub dpi: u32,
     /// Feed the label upside down (TSPL DIRECTION 1 / ZPL ^POI).
     pub flip: bool,
+    /// Cutter, peeler, label sensing and media type.
+    pub output: Output,
 }
 
 /// Packs an RGBA page into rows of 1-bit pixels (MSB first), `true` meaning a dot.
@@ -203,7 +294,12 @@ pub fn tspl(pages: &[RgbaImage], copies: u32, media: &MediaSettings) -> Vec<u8> 
         &mut out,
         format!("SIZE {},{}", inch(media.width_mm), inch(media.height_mm)),
     );
-    w(&mut out, format!("GAP {},0", inch(media.gap_mm)));
+    let o = media.output;
+    match o.sensing {
+        Sensing::Gap => w(&mut out, format!("GAP {},0", inch(media.gap_mm))),
+        Sensing::Mark => w(&mut out, format!("BLINE {},0", inch(o.mark_mm.max(0.5)))),
+        Sensing::Continuous => w(&mut out, "GAP 0,0".into()),
+    }
     w(&mut out, format!("DIRECTION {},0", media.flip as u8));
     w(&mut out, "REFERENCE 0,0".into());
     // Clear any offset left by other software (as the vendor driver does each job).
@@ -212,7 +308,25 @@ pub fn tspl(pages: &[RgbaImage], copies: u32, media: &MediaSettings) -> Vec<u8> 
     if media.speed > 0 {
         w(&mut out, format!("SPEED {}", media.speed.clamp(1, 14)));
     }
-    w(&mut out, "SET TEAR ON".into());
+    match o.finish {
+        Finish::Tear | Finish::Rewind => {
+            w(&mut out, "SET PEEL OFF".into());
+            w(&mut out, "SET CUTTER OFF".into());
+            w(&mut out, format!("SET TEAR {}", if o.finish == Finish::Tear { "ON" } else { "OFF" }));
+        }
+        Finish::Peel => {
+            w(&mut out, "SET CUTTER OFF".into());
+            w(&mut out, "SET PEEL ON".into());
+        }
+        Finish::Cut => {
+            w(&mut out, "SET PEEL OFF".into());
+            w(&mut out, format!("SET CUTTER {}", o.cut_every.clamp(1, 65535)));
+        }
+        Finish::CutAtEnd => {
+            w(&mut out, "SET PEEL OFF".into());
+            w(&mut out, "SET CUTTER BATCH".into());
+        }
+    }
     for page in pages {
         let (bits, row_bytes) = pack_bits(page);
         w(&mut out, "CLS".into());
@@ -231,10 +345,35 @@ pub fn zpl(pages: &[RgbaImage], copies: u32, media: &MediaSettings) -> Vec<u8> {
         "~SD{:02}\n",
         (media.darkness.clamp(1, 15) as u32 * 2).min(30)
     ));
-    for page in pages {
+    let o = media.output;
+    let mut printed = 0u32;
+    for (i, page) in pages.iter().enumerate() {
         let (bits, row_bytes) = pack_bits(page);
         let total = bits.len();
         out.push_str("^XA\n^LH0,0\n");
+        match o.sensing {
+            Sensing::Gap => out.push_str("^MNY\n"),
+            Sensing::Mark => out.push_str("^MNM\n"),
+            Sensing::Continuous => out.push_str("^MNN\n"),
+        }
+        match o.media_type {
+            MediaType::Printer => {}
+            MediaType::Direct => out.push_str("^MTD\n"),
+            MediaType::Transfer => out.push_str("^MTT\n"),
+        }
+        // The cutter cuts after a format's labels; ^PQ's second value cuts every N within it.
+        // Across pages, only the formats that end a group of N (or the last one) cut.
+        let last = i + 1 == pages.len();
+        printed += copies.max(1);
+        let mode = match o.finish {
+            Finish::Tear => 'T',
+            Finish::Peel => 'P',
+            Finish::Rewind => 'R',
+            Finish::Cut if copies > 1 || printed % o.cut_every.max(1) == 0 || last => 'C',
+            Finish::CutAtEnd if last => 'C',
+            Finish::Cut | Finish::CutAtEnd => 'T',
+        };
+        out.push_str(&format!("^MM{mode}\n"));
         out.push_str(&format!("^PW{}\n^LL{}\n", page.width(), page.height()));
         if media.flip {
             out.push_str("^POI\n");
@@ -247,14 +386,24 @@ pub fn zpl(pages: &[RgbaImage], copies: u32, media: &MediaSettings) -> Vec<u8> {
             out.push_str(&format!("{b:02X}"));
         }
         out.push_str("^FS\n");
-        out.push_str(&format!("^PQ{}\n^XZ\n", copies.max(1)));
+        let quantity = match o.finish {
+            Finish::Cut if copies > 1 => format!("^PQ{},{},0,N\n", copies, o.cut_every.max(1)),
+            // Several copies of the last page, cut only once at the end.
+            Finish::CutAtEnd if last && copies > 1 => format!("^PQ{},0,0,Y\n", copies),
+            _ => format!("^PQ{}\n", copies.max(1)),
+        };
+        out.push_str(&quantity);
+        out.push_str("^XZ\n");
     }
     out.into_bytes()
 }
 
 /// ESC/POS raster job (`GS v 0`), one band per page, with a partial cut between pages.
-pub fn escpos(pages: &[RgbaImage], copies: u32, _media: &MediaSettings) -> Vec<u8> {
+pub fn escpos(pages: &[RgbaImage], copies: u32, media: &MediaSettings) -> Vec<u8> {
     let mut out = vec![0x1b, 0x40]; // initialise
+    let o = media.output;
+    let total = pages.len() as u32 * copies.max(1);
+    let mut n = 0u32;
     for page in pages {
         let (bits, row_bytes) = pack_bits(page);
         for _ in 0..copies.max(1) {
@@ -268,7 +417,16 @@ pub fn escpos(pages: &[RgbaImage], copies: u32, _media: &MediaSettings) -> Vec<u
                 let _ = band;
             }
             out.extend([0x1b, 0x64, 0x03]); // feed 3 lines
-            out.extend([0x1d, 0x56, 0x42, 0x00]); // partial cut
+            n += 1;
+            // Receipt printers cut by default (between labels); the printer's finish decides.
+            let cut = match o.finish {
+                Finish::Cut => n % o.cut_every.max(1) == 0 || n == total,
+                Finish::CutAtEnd => n == total,
+                Finish::Tear | Finish::Peel | Finish::Rewind => false,
+            };
+            if cut || o == Output::default() {
+                out.extend([0x1d, 0x56, 0x42, 0x00]); // partial cut
+            }
         }
     }
     out
@@ -447,6 +605,7 @@ mod tests {
             speed: 4,
             dpi: 203,
             flip: false,
+            output: Default::default(),
         }
     }
     #[test]
@@ -514,6 +673,34 @@ mod tests {
             },
         );
         assert!(narrow.windows(4).any(|w| w == [0x1F, 0x27, 0x01, 0x01]));
+    }
+
+    #[test]
+    fn cutter_and_black_mark_reach_tspl_and_zpl() {
+        let mut m = media();
+        m.output = Output { finish: Finish::Cut, cut_every: 3, sensing: Sensing::Mark, mark_mm: 4., media_type: MediaType::Transfer };
+        let pages = vec![page(), page()];
+        let t = String::from_utf8_lossy(&tspl(&pages, 1, &m)).to_string();
+        assert!(t.contains("SET CUTTER 3") && t.contains("BLINE 0.157,0") && !t.contains("GAP 0.118"));
+        let z = String::from_utf8(zpl(&pages, 2, &m)).unwrap();
+        assert!(z.contains("^MNM") && z.contains("^MTT") && z.contains("^MMC") && z.contains("^PQ2,3,0,N"));
+        m.output.finish = Finish::CutAtEnd;
+        let z = String::from_utf8(zpl(&pages, 1, &m)).unwrap();
+        let first = z.split("^XZ").next().unwrap();
+        assert!(first.contains("^MMT"), "only the last label cuts");
+        assert!(z.rsplit("^XA").next().unwrap().contains("^MMC"));
+    }
+
+    #[test]
+    fn receipt_printers_cut_only_where_asked() {
+        let mut m = media();
+        let pages = vec![page(), page()];
+        let cuts = |bytes: Vec<u8>| bytes.windows(4).filter(|w| *w == [0x1d, 0x56, 0x42, 0x00]).count();
+        assert_eq!(cuts(escpos(&pages, 1, &m)), 2, "as before: a cut after each label");
+        m.output.finish = Finish::CutAtEnd;
+        assert_eq!(cuts(escpos(&pages, 1, &m)), 1);
+        m.output.finish = Finish::Peel;
+        assert_eq!(cuts(escpos(&pages, 1, &m)), 0);
     }
 
     #[test]
