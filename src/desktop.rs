@@ -156,6 +156,7 @@ fn cli(args: &[String], ext: &dyn crate::app::ext::Extension) -> Result<(), Stri
                 speed: project.print_speed,
                 dpi,
                 flip: false,
+                output: Default::default(),
             };
             let bytes =
                 print::encode(language, &images, copies, &media).ok_or("Unsupported language")?;
@@ -201,6 +202,7 @@ fn cli(args: &[String], ext: &dyn crate::app::ext::Extension) -> Result<(), Stri
                 speed: project.print_speed,
                 dpi,
                 flip: false,
+                output: Default::default(),
             };
             let submitted = print::submit(&info, &profile, images, copies, &media)?;
             let state = print::spool::wait_for_job(

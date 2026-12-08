@@ -7,6 +7,24 @@ section into the release.
 
 ## Unreleased
 
+## 0.9.0 (2026-12-08)
+Cutters and peelers, GS1 barcodes, QR codes for Wi-Fi and contacts, and Continue with Google.
+
+- **Cutter, peeler and rewinder:** printer settings now say what happens after printing:
+  tear off, peel off (dispenser), cut every N labels, cut once at the end of the job, or
+  rewind. For TSPL (TSC, Xprinter…), ZPL (Zebra) and receipt printers.
+- **Black-mark and continuous rolls:** label sensing by gap, black mark (with its height) or
+  continuous paper. Zebra printers can also be set to direct thermal or thermal transfer.
+- **GS1-128 and GS1 DataMatrix:** type the elements as (01)…(17)…(10)…; check digits, lengths
+  and dates are checked, and separators go where GS1 needs them.
+- **QR code builder:** make a code that joins a Wi-Fi network, saves a contact, opens a web
+  page, starts an email, text message or call, or shows a map location.
+- **Continue with Google** on the sign-in screen, for LL Studio Cloud accounts, in every edition.
+- **Name and company** when making an account; a new account confirms its email first.
+- **Anonymous usage data:** the official apps send counts of feature use once a day (switch in
+  settings); the community edition asks first. Never labels, files or account details.
+- **Feedback:** after a week of use the apps ask how LL Studio is working for you.
+
 Your own server now installs from a ready-made image: two files and one command.
 
 - **Server image on GitHub:** `ghcr.io/p2labelstudio/ll-studio-server` for x86-64 and

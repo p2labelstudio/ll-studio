@@ -875,6 +875,48 @@ impl PrintDialog {
                     row(ui, "Width", |ui| stepper(ui, &mut profile.calibration.scale, 90., 110., 0.5, |v| format!("{v:.1} %")))
                         .on_hover_text("Stretches the print to match the real label width on this printer");
                     ui.checkbox(&mut profile.flip, "This printer feeds labels upside down").on_hover_text("Turns every label 180° on this printer; a label set to upside down then prints the right way");
+                    // Cutter, peeler and label sensing: printer languages only (a driver has its own).
+                    if matches!(profile.language, Language::Auto | Language::Tspl | Language::Zpl | Language::EscPos) {
+                        ui.add_space(4.);
+                        ui.label(RichText::new("Paper and finishing").strong()).on_hover_text("What this printer has: a cutter or peeler, and how it finds the end of a label");
+                        let o = &mut profile.output;
+                        row(ui, "After printing", |ui| {
+                            egui::ComboBox::from_id_salt("finish").selected_text(o.finish.label()).width(ui.available_width()).show_ui(ui, |ui| {
+                                for f in print::Finish::ALL {
+                                    ui.selectable_value(&mut o.finish, *f, f.label());
+                                }
+                            });
+                        });
+                        if o.finish == print::Finish::Cut {
+                            row(ui, "Cut every", |ui| {
+                                let unit = if o.cut_every == 1 { " label" } else { " labels" };
+                                ui.add(egui::DragValue::new(&mut o.cut_every).range(1..=999).suffix(unit));
+                            });
+                        }
+                        row(ui, "Label sensing", |ui| {
+                            egui::ComboBox::from_id_salt("sensing").selected_text(o.sensing.label()).width(ui.available_width()).show_ui(ui, |ui| {
+                                for v in print::Sensing::ALL {
+                                    ui.selectable_value(&mut o.sensing, *v, v.label());
+                                }
+                            })
+                            .response
+                            .on_hover_text("Gap: die-cut labels. Black mark: a printed mark on the back. Continuous: plain roll, cut or torn at the label length");
+                        });
+                        if o.sensing == print::Sensing::Mark {
+                            row(ui, "Mark height", |ui| stepper(ui, &mut o.mark_mm, 1., 10., 0.5, |v| mm(v as f32)));
+                        }
+                        if matches!(profile.language, Language::Auto | Language::Zpl) {
+                            row(ui, "Media", |ui| {
+                                egui::ComboBox::from_id_salt("media-type").selected_text(o.media_type.label()).width(ui.available_width()).show_ui(ui, |ui| {
+                                    for v in print::MediaType::ALL {
+                                        ui.selectable_value(&mut o.media_type, *v, v.label());
+                                    }
+                                })
+                                .response
+                                .on_hover_text("Zebra printers: direct thermal labels or thermal transfer with a ribbon");
+                            });
+                        }
+                    }
                     if let Some(info) = self.info().cloned() {
                         ui.label(RichText::new(format!("Driver: {}  ·  Port: {}", info.driver, info.port)).color(pal.muted).small());
                         if print::direct::is_direct(&info.port)
@@ -1151,6 +1193,7 @@ fn media(project: &Project, dpi: u32, profile: &Profile) -> MediaSettings {
         dpi,
         // The printer's setting and the label's: two flips cancel out.
         flip: profile.flip ^ project.print_flip,
+        output: profile.output,
     }
 }
 

@@ -518,6 +518,8 @@ impl Engine {
             dpi,
             // The printer's setting and the label's: two flips cancel out.
             flip: opts.get("flip").and_then(Value::as_bool).unwrap_or(false) ^ p.print_flip,
+            // The printer's cutter, peeler, label sensing and media type (its settings in the app).
+            output: opts.get("output").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
         };
         let head = num("max_width_mm", 0.) as f32;
         let language = opts.get("language").and_then(Value::as_str).unwrap_or("tspl");

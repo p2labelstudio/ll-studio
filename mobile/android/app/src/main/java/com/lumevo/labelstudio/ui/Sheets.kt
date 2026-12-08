@@ -1,5 +1,6 @@
 package com.lumevo.labelstudio.ui
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -256,6 +257,9 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
                 }
             }
             if (o.kind == "Qr") {
+                var building by remember { mutableStateOf(false) }
+                OutlinedButton({ building = true }) { Text("Build the content (Wi-Fi, contact, link…)") }
+                if (building) QrBuilder(s, { building = false }) { text -> patch("content" to text) }
                 SectionTitle("Error correction")
                 Segments(listOf("L" to "L 7%", "M" to "M 15%", "Q" to "Q 25%", "H" to "H 30%"), o.qrEcc) { patch("qr_ecc" to it) }
                 SwitchRow("Show readable text", "Print the QR code's text under it", o.humanReadable) { patch("human_readable" to it) }
@@ -511,4 +515,67 @@ private fun FontPicker(s: AppState, current: String, onPick: (String) -> Unit) {
             fonts.filter { it !in mine && it != EmojiFont }.forEach { f -> DropdownMenuItem({ Text(f) }, { open = false; onPick(f) }) }
         }
     }
+}
+
+/**
+ * What a QR code does when scanned: a web address, Wi-Fi network, contact card, email, text,
+ * phone call or map location. The shared core writes the content (label_studio::qr_content).
+ */
+@Composable
+fun QrBuilder(s: AppState, onDismiss: () -> Unit, onUse: (String) -> Unit) {
+    val kinds = listOf("url" to "Web address", "wifi" to "Wi-Fi", "contact" to "Contact", "email" to "Email", "sms" to "Text message", "phone" to "Phone call", "location" to "Location")
+    var kind by remember { mutableStateOf("url") }
+    val f = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
+    var hidden by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    @Composable
+    fun field(key: String, label: String) =
+        OutlinedTextField(f[key] ?: "", { f[key] = it }, label = { Text(label) }, singleLine = key != "body" && key != "message", modifier = Modifier.fillMaxWidth())
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("What should the code do?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    kinds.forEach { (k, l) -> FilterChip(kind == k, { kind = k; error = null }, { Text(l) }) }
+                }
+                when (kind) {
+                    "url" -> field("url", "Web address")
+                    "wifi" -> {
+                        field("ssid", "Network name"); field("password", "Password")
+                        Segments(listOf("WPA" to "WPA", "WEP" to "WEP", "None" to "None"), f["security"] ?: "WPA") { f["security"] = it }
+                        SwitchRow("Hidden network", "The network does not broadcast its name", hidden) { hidden = it }
+                    }
+                    "contact" -> { field("name", "Name"); field("company", "Company"); field("phone", "Phone"); field("email", "Email"); field("website", "Website"); field("address", "Address") }
+                    "email" -> { field("to", "To"); field("subject", "Subject"); field("body", "Message") }
+                    "sms" -> { field("number", "Phone number"); field("message", "Message") }
+                    "phone" -> field("number", "Phone number")
+                    "location" -> { field("latitude", "Latitude"); field("longitude", "Longitude") }
+                }
+                error?.let { Text(it, color = pal.danger, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = {
+            TextButton({
+                val g = { k: String -> f[k] ?: "" }
+                val args = JSONObject().put("kind", kind)
+                when (kind) {
+                    "url" -> args.put("url", g("url"))
+                    "wifi" -> args.put("ssid", g("ssid")).put("password", g("password")).put("security", f["security"] ?: "WPA").put("hidden", hidden)
+                    "contact" -> listOf("name", "company", "phone", "email", "website", "address").forEach { args.put(it, g(it)) }
+                    "email" -> args.put("to", g("to")).put("subject", g("subject")).put("body", g("body"))
+                    "sms" -> args.put("number", g("number")).put("message", g("message"))
+                    "phone" -> args.put("number", g("number"))
+                    "location" -> args.put("latitude", g("latitude").replace(',', '.').toDoubleOrNull() ?: 999.0).put("longitude", g("longitude").replace(',', '.').toDoubleOrNull() ?: 999.0)
+                }
+                scope.launch {
+                    com.lumevo.labelstudio.core.Engine.call("qr_content", args)
+                        .onSuccess { onUse(JSONObject(it).getString("text")); onDismiss() }
+                        .onFailure { error = it.message }
+                }
+            }) { Text("Use") }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
 }

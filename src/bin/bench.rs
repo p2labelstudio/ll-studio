@@ -173,6 +173,7 @@ fn main() {
             speed: 0,
             dpi: 203,
             flip: false,
+            output: Default::default(),
         };
         let t = Instant::now();
         let bytes = print::encode(Language::Tspl, &images, 1, &media).unwrap();

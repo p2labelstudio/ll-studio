@@ -1,6 +1,6 @@
 //! "Continue with Google": the browser signs in at Google through LL Studio Cloud, and the app
-//! picks up the session with a one-time poll code (the server's /google/start and sso:claim).
-//! Shown only when the account server offers it (`sso:googleAvailable`): LL Studio Cloud does;
+//! picks up the session with a one-time poll code (the server's /google/start and google:claim).
+//! Shown only when the account server offers it (`google:available`): LL Studio Cloud does;
 //! a self-hosted server usually does not, and then the button stays hidden.
 use crate::app::theme;
 use crate::sync::{site_url, Cloud, UreqHttp};
@@ -118,7 +118,7 @@ impl GoogleSignIn {
                 if rx.is_none() && Instant::now() >= *next {
                     let poll = poll.clone();
                     *rx = Some(spawn(ui.ctx(), cloud, move |c| {
-                        let r = c.call_public(&UreqHttp, "mutation", "sso:claim", json!({ "poll": poll }))?;
+                        let r = c.call_public(&UreqHttp, "mutation", "google:claim", json!({ "poll": poll }))?;
                         Ok(r["token"].as_str().map(|t| (t.to_string(), r["email"].as_str().unwrap_or("").to_string())))
                     }));
                     *next = Instant::now() + POLL;
@@ -142,7 +142,7 @@ impl GoogleSignIn {
             return;
         }
         let rx = spawn(ctx, cloud, |c| {
-            c.call_public(&UreqHttp, "query", "sso:googleAvailable", json!({}))
+            c.call_public(&UreqHttp, "query", "google:available", json!({}))
                 .map(|r| r["google"].as_bool().unwrap_or(false))
                 .unwrap_or(false)
         });
