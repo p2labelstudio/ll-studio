@@ -7,6 +7,7 @@ section into the release.
 
 ## Unreleased
 
+## 0.9.0 (2026-12-08)
 Cutters and peelers, GS1 barcodes, QR codes for Wi-Fi and contacts, and Continue with Google.
 
 - **Cutter, peeler and rewinder:** printer settings now say what happens after printing:
