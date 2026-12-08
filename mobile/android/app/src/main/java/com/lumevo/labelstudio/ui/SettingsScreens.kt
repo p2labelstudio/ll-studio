@@ -58,6 +58,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -185,6 +186,8 @@ fun AccountScreen(s: AppState, gate: Boolean = false) {
     var creating by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var company by remember { mutableStateOf("") }
     var again by remember { mutableStateOf("") }
     var summary by remember { mutableStateOf<JSONObject?>(null) }
     var deleting by remember { mutableStateOf(false) }
@@ -266,6 +269,12 @@ fun AccountScreen(s: AppState, gate: Boolean = false) {
                     TextButton({ resetting = 0 }) { Text("Back to sign in") }
                     return@Column
                 }
+                if (creating) {
+                    OutlinedTextField(
+                        name, { name = it }, label = { Text("Your name") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words), modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 OutlinedTextField(email, { email = it.trim() }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
                     password, { password = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
@@ -277,10 +286,20 @@ fun AccountScreen(s: AppState, gate: Boolean = false) {
                         again, { again = it }, label = { Text("Password again") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
                         isError = again.isNotEmpty() && again != password, modifier = Modifier.fillMaxWidth(),
                     )
+                    OutlinedTextField(
+                        company, { company = it }, label = { Text("Company (optional)") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words), modifier = Modifier.fillMaxWidth(),
+                    )
                 }
                 Button(
-                    { s.signIn(email, password, creating) { ok -> if (ok) { password = ""; again = "" } } },
-                    enabled = !s.syncing && email.contains('@') && password.length >= (if (creating) 8 else 1) && (!creating || again == password),
+                    {
+                        s.signIn(email, password, creating, name, company) { ok, confirm ->
+                            if (ok || confirm) { password = ""; again = "" }
+                            // A new account waits for its emailed link: sign in after opening it.
+                            if (confirm) creating = false
+                        }
+                    },
+                    enabled = !s.syncing && email.contains('@') && password.length >= (if (creating) 8 else 1) && (!creating || (again == password && name.isNotBlank())),
                     colors = ButtonDefaults.buttonColors(containerColor = pal.accent),
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                 ) { Text(if (s.syncing) "Please wait…" else if (creating) "Create account" else T("Sign in"), fontWeight = FontWeight.SemiBold) }

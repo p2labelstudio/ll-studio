@@ -34,6 +34,9 @@ pub struct CloudPanel {
     cloud: Arc<Mutex<Cloud>>,
     email: String,
     password: String,
+    /// Sign-up only: the person's name and (optional) company.
+    name: String,
+    company: String,
     creating: bool,
     working: Option<mpsc::Receiver<Done>>,
     /// What the worker is doing, shown beside the spinner.
@@ -150,6 +153,8 @@ impl CloudPanel {
             cloud: Arc::new(Mutex::new(Cloud::open(folder()))),
             email: String::new(),
             password: String::new(),
+            name: String::new(),
+            company: String::new(),
             creating: false,
             working: None,
             stage: "",
@@ -560,6 +565,12 @@ impl CloudPanel {
                 self.last_attempt = Instant::now() - Duration::from_secs(3600);
                 Some((text, false))
             }
+            // A new account waits for its emailed link: the form turns to "Sign in" for after.
+            Done::Account(Err(e)) if e == crate::sync::VERIFY_EMAIL => {
+                self.creating = false;
+                self.password.clear();
+                Some((e, false))
+            }
             Done::Account(Err(e)) | Done::Exchanged(Err(e)) => Some((e, true)),
             Done::Summary(v) => {
                 self.summary = v;
@@ -662,6 +673,13 @@ impl CloudPanel {
                 }
                 return;
             }
+            if self.creating {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.name)
+                        .hint_text("Your name")
+                        .desired_width(f32::INFINITY),
+                );
+            }
             ui.add(
                 egui::TextEdit::singleline(&mut self.email)
                     .hint_text("Email")
@@ -677,9 +695,17 @@ impl CloudPanel {
                     })
                     .desired_width(f32::INFINITY),
             );
+            if self.creating {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.company)
+                        .hint_text("Company (optional)")
+                        .desired_width(f32::INFINITY),
+                );
+            }
             ui.add_space(4.);
             let ready = self.email.contains('@')
                 && self.password.len() >= if self.creating { 8 } else { 1 }
+                && (!self.creating || !self.name.trim().is_empty())
                 && !self.busy();
             let go = ui
                 .add_enabled_ui(ready, |ui| {
@@ -704,10 +730,11 @@ impl CloudPanel {
                     self.password.clone(),
                     self.creating,
                 );
+                let (name, company) = (self.name.trim().to_string(), self.company.trim().to_string());
                 self.spawn("Signing in…", &ctx, move |cloud| {
                     Done::Account(
                         cloud
-                            .sign_in(&UreqHttp, &email, &password, &device_name(), create)
+                            .sign_up_as(&UreqHttp, &email, &password, &device_name(), create, &name, &company)
                             .map(|_| {
                                 if create {
                                     "Account created".to_string()

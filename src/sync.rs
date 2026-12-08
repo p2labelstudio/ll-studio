@@ -223,11 +223,15 @@ fn busy(reply: &Value) -> bool {
         || reply["errorMessage"].as_str().is_some_and(|m| m.contains("OptimisticConcurrencyControlFailure"))
 }
 
+/// Sign-up and sign-in before the address is confirmed: the account waits for the emailed link.
+pub const VERIFY_EMAIL: &str = "Check your inbox: we sent you a link to confirm your email. Open it, then sign in here.";
+
 fn friendly(code: &str) -> String {
     match code {
         "signed_out" => "You are signed out. Sign in again to sync.",
         "wrong_login" => "That email and password do not match an account.",
         "email_taken" => "An account with this email already exists. Sign in instead.",
+        "verify_email" => VERIFY_EMAIL,
         "bad_email" => "That does not look like an email address.",
         "weak_password" => "Use a password of at least 8 characters.",
         "locked" => "Too many wrong passwords. Try again in 15 minutes.",
@@ -407,13 +411,33 @@ impl Cloud {
         device: &str,
         create: bool,
     ) -> Result<(), String> {
+        self.sign_up_as(http, email, password, device, create, "", "")
+    }
+
+    /// Signs in, or (`create`) makes the account first with the person's name and company.
+    /// A new account may first have to confirm its email: that answer is [`VERIFY_EMAIL`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn sign_up_as(
+        &mut self,
+        http: &dyn Http,
+        email: &str,
+        password: &str,
+        device: &str,
+        create: bool,
+        name: &str,
+        company: &str,
+    ) -> Result<(), String> {
         let path = if create { "auth:signUp" } else { "auth:signIn" };
-        let reply = self.call(
-            http,
-            "action",
-            path,
-            json!({ "email": email, "password": password, "device": device }),
-        )?;
+        let mut args = json!({ "email": email, "password": password, "device": device });
+        if create {
+            if !name.trim().is_empty() {
+                args["name"] = json!(name.trim());
+            }
+            if !company.trim().is_empty() {
+                args["company"] = json!(company.trim());
+            }
+        }
+        let reply = self.call(http, "action", path, args)?;
         self.state.token = reply["token"]
             .as_str()
             .ok_or("The sync service did not sign you in")?

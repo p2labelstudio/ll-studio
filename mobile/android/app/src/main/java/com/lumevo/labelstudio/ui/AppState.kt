@@ -1097,21 +1097,24 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         Engine.cloud("status").getOrNull()?.let(::applyStatus)
     }
 
-    fun signIn(email: String, password: String, create: Boolean, done: (Boolean) -> Unit) = scope.launch {
+    /** Signs in, or makes the account (`create`). `done(ok, confirm)`: `confirm` when the new account waits for its emailed link. */
+    fun signIn(email: String, password: String, create: Boolean, name: String = "", company: String = "", done: (Boolean, Boolean) -> Unit) = scope.launch {
         syncing = true
         val args = JSONObject().put("email", email.trim()).put("password", password).put("device", deviceName)
+        if (create) args.put("name", name.trim()).put("company", company.trim())
         val result = Engine.cloud(if (create) "sign_up" else "sign_in", args)
         syncing = false
         result.onSuccess {
             applyStatus(it)
             say(if (create) "Account created" else "Signed in")
-            done(true)
+            done(true, false)
             // The plan of this account (a new one starts its trial): before the first print.
             loadPlan(true)
             sync()
         }.onFailure {
-            say(it.message ?: "Could not sign in", true)
-            done(false)
+            val confirm = it.message?.startsWith("Check your inbox") == true
+            say(it.message ?: "Could not sign in", !confirm)
+            done(false, confirm)
         }
     }
 

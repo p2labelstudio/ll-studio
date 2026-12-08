@@ -245,7 +245,7 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
     match method {
         "status" => Ok(status(cloud)),
         "sign_in" | "sign_up" => {
-            cloud.sign_in(http, text("email"), text("password"), text("device"), method == "sign_up")?;
+            cloud.sign_up_as(http, text("email"), text("password"), text("device"), method == "sign_up", text("name"), text("company"))?;
             Ok(status(cloud))
         }
         "sign_out" => {

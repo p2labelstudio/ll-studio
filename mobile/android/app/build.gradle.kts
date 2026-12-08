@@ -30,6 +30,8 @@ android {
         buildConfigField("String", "SUPPORT_EMAIL", "\"support@example.com\"")
         // Builds from p2label.com and GitHub update themselves; a Play build leaves that to the store.
         buildConfigField("boolean", "SELF_UPDATE", "true")
+        // Installed from Google Play: plans are not bought in the app; it points to the account website.
+        buildConfigField("boolean", "PLAY_STORE", "false")
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
@@ -49,6 +51,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Native symbols go into the bundle, so Google Play can read crashes in the Rust core.
+            ndk { debugSymbolLevel = "SYMBOL_TABLE" }
             // The LL Studio release key; without it on this machine, the debug key (for testing only).
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug").also {
                 logger.warn("LL Studio release key not found: release APKs are signed with the debug key")
@@ -71,6 +75,7 @@ android {
         create("play") {
             dimension = "edition"
             buildConfigField("boolean", "SELF_UPDATE", "false")
+            buildConfigField("boolean", "PLAY_STORE", "true")
         }
     }
     val official = rootProject.file("../../private/android/official")
