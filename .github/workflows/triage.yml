@@ -7,14 +7,16 @@ on:
   pull_request_target:
     types: [opened, synchronize, reopened]
 
-permissions:
-  contents: read
-  issues: write
-  pull-requests: write
+# Nothing at the top: Dependabot's runs get a read-only token, and asking for more here made
+# every Dependabot pull request fail at startup. Each job asks for what it needs.
+permissions: {}
 
 jobs:
   label:
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'pull_request_target' && github.actor != 'dependabot[bot]'
+    permissions:
+      contents: read
+      pull-requests: write
     runs-on: ubuntu-latest
     steps:
       # Reads only the changed file names; the pull request's code is never checked out or run.
@@ -23,6 +25,10 @@ jobs:
           sync-labels: true
 
   welcome:
+    if: github.actor != 'dependabot[bot]'
+    permissions:
+      issues: write
+      pull-requests: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/first-interaction@v3
