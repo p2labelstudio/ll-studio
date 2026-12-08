@@ -18,7 +18,7 @@ const tourSchema = {
   description:
     "A 55-second tour of LL Studio: barcodes, labels from Excel and databases, live data, printing from any device to any printer, the Android app, BarTender files and team plans.",
   thumbnailUrl: `${SITE}/media/ll-studio-tour.jpg`,
-  uploadDate: "2026-12-07",
+  uploadDate: "2026-12-07T12:00:00+05:30",
   duration: "PT55S",
   contentUrl: `${SITE}/media/ll-studio-tour.mp4`,
   embedUrl: `https://www.youtube.com/embed/${TOUR.id}`,

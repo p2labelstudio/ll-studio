@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import PageHead from "@/components/PageHead";
 import CtaBand from "@/components/CtaBand";
-import { longDate } from "@/components/Article";
+import PostCard from "@/components/PostCard";
 import { posts } from "@/lib/posts";
 import { JsonLd, crumbs } from "@/lib/seo";
 
@@ -27,19 +26,9 @@ export default function Blog() {
         </a>
       </PageHead>
       <section className="band" aria-label="Articles">
-        <ul className="row-list">
+        <ul className="post-grid">
           {posts.map((p) => (
-            <li key={p.slug} data-rv>
-              <h3>
-                <Link href={`/blog/${p.slug}`}>{p.title}</Link>
-              </h3>
-              <div>
-                <p className="post-meta">
-                  {p.topic} · <time dateTime={p.date}>{longDate(p.date)}</time>
-                </p>
-                <p>{p.description}</p>
-              </div>
-            </li>
+            <PostCard key={p.slug} p={p} />
           ))}
         </ul>
       </section>

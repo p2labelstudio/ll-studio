@@ -2663,3 +2663,58 @@ iframe.tour-video {
   color: var(--ink);
   border-color: var(--ink);
 }
+
+/* ---------------- Blog: article with a side rail, posts as cards ---------------- */
+.article-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 44rem) minmax(260px, 320px);
+  gap: clamp(32px, 5vw, 72px);
+  align-items: start;
+  max-width: 1200px;
+}
+@media (max-width: 960px) { .article-grid { grid-template-columns: 1fr; } }
+.article-rail { display: grid; gap: 16px; position: sticky; top: 96px; }
+@media (max-width: 960px) { .article-rail { position: static; } }
+.rail-card {
+  display: grid;
+  gap: 10px;
+  padding: 22px;
+  border-radius: 20px;
+  background: var(--surface);
+  border: 1px solid #262626; /* taste-skill-ignore */
+}
+.rail-h { font-weight: 600; font-size: 1.0625rem; }
+.rail-card a { text-decoration: underline; text-underline-offset: 0.14em; }
+.rail-try { background: var(--field-1); border-color: var(--field-1); color: #000; }
+.rail-try .btn { justify-self: start; background: #000; color: #fff; text-decoration: none; }
+.toc { display: grid; gap: 8px; counter-reset: toc; font-size: 0.9375rem; }
+.toc a { color: inherit; text-decoration: none; opacity: 0.8; }
+.toc a:hover { opacity: 1; text-decoration: underline; }
+.post-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; max-width: 1200px; }
+@media (max-width: 400px) { .post-grid { grid-template-columns: 1fr; } }
+.post-card {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  height: 100%;
+  padding: 26px;
+  border-radius: 24px;
+  background: var(--surface);
+  border: 1px solid #262626; /* taste-skill-ignore */
+  color: inherit;
+  text-decoration: none;
+}
+.post-card:hover { border-color: var(--accent); }
+.post-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 0.875rem; opacity: 0.8; }
+.post-tag { color: #000; border-radius: 999px; padding: 3px 10px; font-weight: 500; }
+.post-card-title { font-size: clamp(1.25rem, 1.05rem + 0.6vw, 1.5rem); font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; }
+.post-card-text { opacity: 0.75; }
+.post-card-go { color: var(--accent); font-weight: 600; margin-top: auto; }
+.post-more .post-grid { margin-top: 32px; }
+.prose h2[id] { scroll-margin-top: 96px; }
+
+/* Phones: "On this page" comes before the article, the other cards after it. */
+@media (max-width: 960px) {
+  .article-rail { display: contents; }
+  .article-grid > .rail-toc { order: -1; }
+}

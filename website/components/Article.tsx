@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
 import CtaBand from "@/components/CtaBand";
+import OnThisPage, { withHeadings } from "@/components/OnThisPage";
+import PostCard from "@/components/PostCard";
 import { post, posts } from "@/lib/posts";
 import { JsonLd, SITE, crumbs } from "@/lib/seo";
 
@@ -22,6 +24,7 @@ export default function Article({ slug, children }: { slug: string; children: Re
   const p = post(slug);
   const others = posts.filter((x) => x.slug !== slug).slice(0, 3);
   const url = `${SITE}/blog/${slug}`;
+  const { body, headings } = withHeadings(children);
   return (
     <>
       <JsonLd
@@ -52,8 +55,26 @@ export default function Article({ slug, children }: { slug: string; children: Re
             {p.description}
           </p>
         </header>
-        <div className="band">
-          <div className="prose">{children}</div>
+        <div className="band article-body">
+          <div className="article-grid">
+            <div className="prose">{body}</div>
+            <aside className="article-rail" aria-label="More help">
+              <OnThisPage headings={headings} />
+              <section className="rail-card rail-try">
+                <p className="rail-h">Try it with your printer</p>
+                <p>Every new account gets 14 days of the Business plan. No card needed.</p>
+                <Link className="btn btn-small" href="/download">
+                  Download LL Studio
+                </Link>
+              </section>
+              <section className="rail-card">
+                <p className="rail-h">Stuck on something?</p>
+                <p>
+                  Ask us: <a href="https://app.p2label.com/support">open a ticket or chat</a>, or <Link href="/contact">write to us</Link>.
+                </p>
+              </section>
+            </aside>
+          </div>
         </div>
       </article>
       {others.length > 0 && (
@@ -61,16 +82,9 @@ export default function Article({ slug, children }: { slug: string; children: Re
           <h2 id="more-h" className="h2">
             More from the blog
           </h2>
-          <ul className="row-list">
+          <ul className="post-grid">
             {others.map((o) => (
-              <li key={o.slug}>
-                <h3>
-                  <Link href={`/blog/${o.slug}`}>{o.title}</Link>
-                </h3>
-                <div>
-                  <p>{o.description}</p>
-                </div>
-              </li>
+              <PostCard key={o.slug} p={o} />
             ))}
           </ul>
         </nav>
