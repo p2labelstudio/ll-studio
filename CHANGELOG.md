@@ -6,6 +6,10 @@ Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` tur
 section into the release.
 
 ## Unreleased
+Fields asked at print must be filled in before printing.
+
+- **Fields asked at print:** an empty field now stops the print (and says which), so no label
+  goes out with a blank; the fields line up with the rest of the print panel.
 
 ## 0.9.1 (2026-12-08)
 Open Zebra ZPL files, fields asked at print, and Code 11, MSI and Plessey barcodes.

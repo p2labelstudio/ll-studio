@@ -1270,3 +1270,25 @@ fn toolbar_widths() {
         image.save(out.join(format!("toolbar-{width}.png"))).unwrap();
     }
 }
+
+#[test]
+fn print_panel_asks_for_fields_before_printing() {
+    let _gpu = gpu();
+    let mut h = Harness::builder()
+        .with_size(vec2(1600., 980.))
+        .build_eframe(|cc| App::new(cc, None, Box::new(ext::Community)));
+    h.run_steps(4);
+    h.state_mut().start.open = false;
+    let mut project = Project { width: 60., height: 40., elements: vec![], ..Default::default() };
+    project.elements.push(Element::new(Kind::Text, "Batch {{ask:Batch=A1}}", 3., 3., 54., 8.));
+    project.elements.push(Element::new(Kind::Text, "Packed by {{ask:Packer}}", 3., 12., 54., 6.));
+    let mut code = Element::new(Kind::Barcode, "1234567", 3., 20., 54., 16.);
+    code.barcode_format = crate::model::BarcodeFormat::Msi;
+    project.elements.push(code);
+    h.state_mut().replace_document(Document::new(project));
+    h.run_steps(4);
+    h.state_mut().tab = RightTab::Print;
+    h.run_steps(8);
+    assert!(h.query_by_label("Fill in before printing").is_some(), "the print panel lists the asked fields");
+    shot(&mut h, "16-print-asked-fields");
+}

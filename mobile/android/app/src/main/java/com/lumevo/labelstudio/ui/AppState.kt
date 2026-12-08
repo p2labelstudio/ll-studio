@@ -1261,6 +1261,12 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             return
         }
         if (printing) return
+        // Fields asked at print that are still empty stop the print.
+        val missing = asks.filter { (name, default) -> (answers[name] ?: default).isBlank() }.map { it.first }
+        if (!alignment && missing.isNotEmpty()) {
+            say("Fill in ${missing.joinToString(", ")} to print", true)
+            return
+        }
         printing = true
         progress = 0f
         if (chosen.remote) {
