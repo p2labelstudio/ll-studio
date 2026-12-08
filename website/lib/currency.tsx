@@ -8,6 +8,9 @@ const Ctx = createContext<{ cur: Cur; ready: boolean }>({ cur: "USD", ready: fal
 
 export const useCurrency = () => useContext(Ctx);
 
+/** Rupee prices for India once rupee payments are set up (NEXT_PUBLIC_RUPEE_PRICES=true); until then India sees and pays the checkout's prices like everyone else. */
+const RUPEES = process.env.NEXT_PUBLIC_RUPEE_PRICES === "true";
+
 /**
  * The currency comes from where the visitor is, not from a choice: rupees in India, US dollars
  * elsewhere (checkout then charges in the buyer's local currency). The server decides the same way at checkout, from the same IP country.
@@ -18,7 +21,7 @@ export function CurrencyProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     fetch("/api/geo")
       .then((r) => r.json())
-      .then((j: { country?: string }) => j.country === "IN" && set("INR"))
+      .then((j: { country?: string }) => RUPEES && j.country === "IN" && set("INR"))
       .catch(() => set("USD")) // Unknown location: US dollars, as for the rest of the world.
       .finally(() => setReady(true));
   }, []);
