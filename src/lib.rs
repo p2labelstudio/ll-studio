@@ -22,4 +22,5 @@ pub mod print;
 pub mod records;
 pub mod render;
 pub mod sync;
+pub mod telemetry;
 pub mod update;

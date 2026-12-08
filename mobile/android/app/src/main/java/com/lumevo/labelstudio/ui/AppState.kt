@@ -208,6 +208,8 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     var printing by mutableStateOf(false)
     var progress by mutableFloatStateOf(0f)
     var lastPrinted by mutableStateOf<String?>(null)
+    /** Anonymous usage data and the feedback card (Usage.kt). */
+    val usage = Usage(this)
     /** Print speed (0 = the printer's own) and orientation: the label's own, saved with it. */
     val speed: Int get() = label?.speed ?: 0
     val rotate: Int get() = label?.rotate ?: -1
@@ -1178,6 +1180,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     }
 
     private suspend fun record(info: LabelInfo, printerName: String, labels: Int) {
+        usage.count("print")
         val now = System.currentTimeMillis()
         val body = JSONObject().put("name", info.name).put("printer", printerName).put("labels", labels).put("copies", copies)
             .put("time", now).put("device", deviceName).put("template", info.id ?: "")
