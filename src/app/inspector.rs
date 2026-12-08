@@ -664,6 +664,7 @@ impl Inspector {
             insert(ui, "Serial", "{{serial:0001}}".into());
             insert(ui, "Today", "{{date}}".into());
             insert(ui, "Expiry +30d", "{{date+30d}}".into());
+            insert(ui, "Ask at print", "{{ask:Batch}}".into());
         });
         if let Err(err) =
             crate::data::resolve_template(&e.content, doc.project.data.as_deref(), 0)
@@ -672,7 +673,7 @@ impl Inspector {
         }
         ui.small(
             RichText::new(
-                "Fields: {{Column}} · {{#}} · {{serial:0001/1}} · {{date+90d:%d.%m.%Y}} · {{time}}",
+                "Fields: {{Column}} · {{#}} · {{serial:0001/1}} · {{date+90d:%d.%m.%Y}} · {{time}} · {{ask:Batch=A1}}",
             )
             .color(pal.muted),
         );

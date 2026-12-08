@@ -17,8 +17,8 @@ Where LL Studio is listed. Use these links when the site, README, emails or laun
 - Capterra, GetApp and Software Advice are one Gartner vendor portal; each needs its own description.
 - The listing copy and checked facts are in `private/marketing/listings.md`; the YouTube upload sheet is
   `private/marketing/youtube.md`.
-- Paid plans cannot be bought yet. Listings say "Free plan" and "14-day Business trial", never paid
-  prices as if they were for sale.
+- Paid plans are on sale since 8 December 2026 (billing details: private/docs). Listings may now
+  show the paid prices from website/lib/plans.ts.
 - Do not show review badges or star ratings on the site or README until a listing has real reviews.
 - The links live in code too: `website/lib/site.ts` (LISTINGS, REVIEW, TOUR, LAUNCH) feeds the footer,
   the structured data, the download page and the launch-day bar. The apps link to the G2 review form

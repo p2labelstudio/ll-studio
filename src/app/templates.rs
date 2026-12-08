@@ -512,6 +512,7 @@ impl TemplatesPanel {
                 let label = match meta.format.as_str() {
                     "btw" => "BarTender",
                     "wdfx" => "Weida",
+                    "zpl" => "ZPL",
                     _ => "LL Studio",
                 };
                 theme::chip(ui, label, pal.accent);

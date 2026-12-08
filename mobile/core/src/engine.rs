@@ -479,6 +479,16 @@ impl Engine {
             Some(p) => p,
             None => &self.doc()?.project,
         };
+        // Values typed at print for the label's {{ask:Name}} fields.
+        let answered;
+        let p = match opts.get("answers").and_then(Value::as_object).filter(|a| !a.is_empty()) {
+            Some(a) => {
+                let answers = a.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect();
+                answered = label_studio::data::answer_asks(p, &answers);
+                &answered
+            }
+            None => p,
+        };
         let num = |k: &str, d: f64| opts.get(k).and_then(Value::as_f64).unwrap_or(d);
         let dpi = num("dpi", 203.).clamp(100., 600.) as u32;
         let copies = num("copies", 1.).clamp(1., 999.) as u32;

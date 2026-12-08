@@ -218,6 +218,7 @@ impl StartDialog {
                                                 let kind = match m.format.as_str() {
                                                     "btw" => "BarTender",
                                                     "wdfx" => "Weida",
+                                                    "zpl" => "ZPL",
                                                     _ => "LL Studio",
                                                 };
                                                 theme::chip(ui, kind, pal.accent);

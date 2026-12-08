@@ -6,6 +6,17 @@ Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` tur
 section into the release.
 
 ## Unreleased
+Open Zebra ZPL files, fields asked at print, and Code 11, MSI and Plessey barcodes.
+
+- **Open ZPL and .prn files:** a Zebra label opens as an editable label: text, barcodes, boxes,
+  circles, lines and graphics, with serial numbers as counters and ^FN fields as data columns.
+- **Asked at print:** put `{{ask:Batch}}` (or `{{ask:Batch=A1}}` with a default) in any text or
+  barcode, and the print panel asks for the value before each print, on PC and phone.
+- **Code 11, MSI and Plessey barcodes**, with their check digits.
+- **Printer status:** network Zebra and TSPL printers show in the print panel whether they are
+  ready, out of paper or ribbon, open or paused.
+- **Back on LL Studio Cloud:** a device still set to the old account server moves over by
+  itself and stays signed in.
 
 ## 0.9.0 (2026-12-08)
 Cutters and peelers, GS1 barcodes, QR codes for Wi-Fi and contacts, and Continue with Google.

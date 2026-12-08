@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import PageHead from "@/components/PageHead";
-import { REPO, REVIEW } from "@/lib/site";
+import { REPO, REVIEW, STORES } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: "Download the label printing app for Windows, Linux and Android",
@@ -11,8 +11,6 @@ export const metadata: Metadata = {
 const windowsUrl = process.env.NEXT_PUBLIC_WINDOWS_URL;
 const androidUrl = process.env.NEXT_PUBLIC_ANDROID_URL;
 const linuxUrl = process.env.NEXT_PUBLIC_LINUX_URL;
-/** The Google Play listing, once the app is published there. */
-const playUrl = process.env.NEXT_PUBLIC_PLAY_URL;
 
 export default function Download() {
   return (
@@ -24,67 +22,68 @@ export default function Download() {
       />
 
       <section className="band" aria-labelledby="dl-h">
-        <h2 id="dl-h" className="sr-only">
-          Downloads
-        </h2>
+        <div className="dl-head" data-rv>
+          <span className="dl-tag dl-tag-official">Official · signed by us</span>
+          <h2 id="dl-h">Official apps</h2>
+          <p className="muted">For LL Studio Cloud accounts: sync, teams and printing from any device, with automatic updates.</p>
+        </div>
         <div className="dl-grid dl-grid-3">
-          <div className="dl" style={{ background: "var(--field-1)" }} data-rv>
-            <span className="dl-tag">Official app</span>
-            <h2>Windows</h2>
-            <p>The full designer, data printing and print-from-anywhere, for your desk. Windows 10 and 11, 64-bit. Runs quietly in the background so the PC keeps printing for your other devices.</p>
-            <a className="btn" href={windowsUrl ?? "/contact?topic=early"} data-track="file_download" data-track-props='{"platform":"windows","edition":"official"}'>
-              {windowsUrl ? "Download for Windows" : "Get the Windows installer"}
-            </a>
-          </div>
-          {linuxUrl && (
-            <div className="dl" data-rv style={{ ["--d" as string]: "60ms", background: "var(--field-5)" }}>
-              <span className="dl-tag">Official app</span>
-            <h2>Linux</h2>
-              <p>The same desktop app for 64-bit Linux: Ubuntu 24.04, Debian 12, Fedora 38 or newer. Unpack it and run ll-studio.</p>
-              <a className="btn" href={linuxUrl} data-track="file_download" data-track-props='{"platform":"linux","edition":"official"}'>
-                Download for Linux
-              </a>
-            </div>
-          )}
-          <div className="dl" data-rv style={{ ["--d" as string]: "120ms", background: "var(--field-3)" }}>
-            <span className="dl-tag">Official app</span>
-            <h2>Android</h2>
+          <article className="dl" style={{ background: "var(--field-3)" }} data-rv>
+            <header className="dl-card-head">
+              <h3>Android</h3>
+              {!STORES.playLive && <span className="dl-status">Google Play coming soon</span>}
+            </header>
             <p>Print from the phone, share its Bluetooth printer with your other devices. Android 8.0+.</p>
-            <div className="dl-actions">
-              {playUrl && (
-                <a className="btn" href={playUrl} data-track="cta_click" data-track-props='{"label":"google_play","location":"download"}'>
-                  Get it on Google Play
+            <footer className="dl-actions">
+              {STORES.playLive && (
+                <a className="play-badge" href={STORES.play} data-track="cta_click" data-track-props='{"label":"google_play","location":"download"}'>
+                  <img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" width="646" height="250" />
                 </a>
               )}
               <a
-                className={playUrl ? "btn btn-alt" : "btn"}
+                className={STORES.playLive ? "btn btn-alt" : "btn"}
                 href={androidUrl ?? "/contact?topic=early"}
                 data-track="file_download"
                 data-track-props='{"platform":"android","edition":"official"}'
               >
-                {androidUrl ? (playUrl ? "Download the APK" : "Download for Android") : "Get the Android app"}
+                {STORES.playLive ? "Or download the APK" : "Download the APK"}
               </a>
-            </div>
-          </div>
-          <div className="dl dl-wide" data-rv style={{ ["--d" as string]: "180ms", background: "var(--field-2)" }}>
-            <h2>Community edition</h2>
-            <p>
-              Free and open source, for people who run their own server. The same designer and printing for Windows, Linux and Android, with no
-              account with us. Cloud features need your own server; <Link href="/self-host" className="link">here&rsquo;s how</Link>.
-            </p>
-            <a className="btn" href={`${REPO}/releases/latest`} data-track="cta_click" data-track-props='{"label":"community_github","location":"download_card"}'>
-              Get it on GitHub
-            </a>
-          </div>
+            </footer>
+          </article>
+          <article className="dl" data-rv style={{ ["--d" as string]: "60ms", background: "var(--field-1)" }}>
+            <h3>Windows</h3>
+            <p>The full designer, data printing and print-from-anywhere, for your desk. Windows 10 and 11, 64-bit. Keeps printing in the background for your other devices.</p>
+            <footer className="dl-actions">
+              <a className="btn" href={windowsUrl ?? "/contact?topic=early"} data-track="file_download" data-track-props='{"platform":"windows","edition":"official"}'>
+                {windowsUrl ? "Download for Windows" : "Get the Windows installer"}
+              </a>
+            </footer>
+          </article>
+          {linuxUrl && (
+            <article className="dl" data-rv style={{ ["--d" as string]: "120ms", background: "var(--field-4)" }}>
+              <h3>Linux</h3>
+              <p>The same desktop app for 64-bit Linux: Ubuntu 24.04, Debian 12, Fedora 38 or newer. Unpack it and run ll-studio.</p>
+              <footer className="dl-actions">
+                <a className="btn" href={linuxUrl} data-track="file_download" data-track-props='{"platform":"linux","edition":"official"}'>
+                  Download for Linux
+                </a>
+              </footer>
+            </article>
+          )}
         </div>
-        <ul className="soon" aria-label="Coming soon">
-          {["macOS", "iOS"].map((x) => (
-            <li key={x}>
-              <b>{x}</b>
-              <span className="status soon">Coming soon</span>
-            </li>
-          ))}
-        </ul>
+        <div className="dl-soon" data-rv>
+          <ul aria-label="Coming soon">
+            {["macOS", "iOS"].map((x) => (
+              <li key={x}>
+                <b>{x}</b>
+                <span className="status soon">Coming soon</span>
+              </li>
+            ))}
+          </ul>
+          <p className="muted">
+            Need another platform? <Link href="/contact" className="link">Tell us which</Link>.
+          </p>
+        </div>
         {!windowsUrl && !androidUrl && (
           <p className="muted body" style={{ marginTop: 24 }}>
             Download links go live when subscriptions open. Until then these buttons ask for early access.
@@ -92,29 +91,49 @@ export default function Download() {
         )}
       </section>
 
+      <section className="band oss" aria-labelledby="oss-h">
+        <div className="dl-head" data-rv>
+          <span className="dl-tag dl-tag-open">Open source · AGPL-3.0</span>
+          <h2 id="oss-h">Community edition</h2>
+          <p className="muted">
+            Free, for people who run their own server. The same designer and printing, with no account with us; sync and teams need{" "}
+            <Link href="/self-host" className="link">your own server</Link>.
+          </p>
+          <p className="dl-warn">It does not sign in to LL Studio Cloud accounts or the 14-day trial: for those, use an official app above.</p>
+        </div>
+        <ul className="oss-list">
+          <li data-rv>
+            <span className="oss-plat">Windows · Linux · Android</span>
+            <h3>GitHub releases</h3>
+            <p>Windows, Linux and Android, built from the source by GitHub Actions.</p>
+            <a className="btn" href={`${REPO}/releases/latest`} data-track="cta_click" data-track-props='{"label":"community_github","location":"download"}'>
+              Get it on GitHub
+            </a>
+          </li>
+          <li data-rv style={{ ["--d" as string]: "60ms" }}>
+            <span className="oss-plat">Android</span>
+            <h3>Obtainium</h3>
+            <p>Android: installs and updates the app straight from our GitHub releases.</p>
+            <a className="btn" href={STORES.obtainium} data-track="cta_click" data-track-props='{"label":"obtainium","location":"download"}'>
+              Add to Obtainium
+            </a>
+          </li>
+          <li data-rv style={{ ["--d" as string]: "120ms" }}>
+            <span className="oss-plat">Android</span>
+            <h3>Orion Store</h3>
+            <p>Android: the community app in the Orion Store catalogue.</p>
+            <a className="btn" href={STORES.orion} data-track="cta_click" data-track-props='{"label":"orion","location":"download"}'>
+              Get it on Orion Store
+            </a>
+          </li>
+        </ul>
+      </section>
+
       <section className="band" style={{ background: "var(--surface)" }} aria-labelledby="dl-req">
         <h2 id="dl-req" className="h2" data-rv>
           Good to know
         </h2>
         <ul className="row-list" style={{ marginTop: 40 }}>
-          <li data-rv>
-            <h3>macOS and iOS are coming soon</h3>
-            <p>LL Studio runs on Windows 10/11, Linux and Android 8.0+ today. Need another platform? Tell us which.</p>
-          </li>
-          <li data-rv>
-            <h3>Prefer your own server?</h3>
-            <p>
-              The free, open-source community edition is on{" "}
-              <a href={`${REPO}/releases/latest`} className="link" data-track="cta_click" data-track-props='{"label":"community_github","location":"download"}'>
-                GitHub
-              </a>
-              . See{" "}
-              <Link href="/self-host" className="link">
-                running your own server
-              </Link>
-              .
-            </p>
-          </li>
           <li data-rv>
             <h3>Your printer</h3>
             <p>

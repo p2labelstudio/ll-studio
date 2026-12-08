@@ -69,6 +69,12 @@ pub enum BarcodeFormat {
     Gs1_128,
     /// GS1 DataMatrix: Data Matrix with GS1 Application Identifiers.
     Gs1DataMatrix,
+    /// Code 11 (USD-8): digits and "-", for telecom equipment labels.
+    Code11,
+    /// MSI (Modified Plessey): digits, for shelf labels and stock.
+    Msi,
+    /// Plessey: hexadecimal digits, for older library and shelf systems.
+    Plessey,
 }
 impl BarcodeFormat {
     pub const ALL: &'static [Self] = &[
@@ -87,6 +93,9 @@ impl BarcodeFormat {
         Self::Aztec,
         Self::Gs1_128,
         Self::Gs1DataMatrix,
+        Self::Code11,
+        Self::Msi,
+        Self::Plessey,
     ];
     pub fn label(&self) -> &'static str {
         match self {
@@ -105,6 +114,9 @@ impl BarcodeFormat {
             Self::Aztec => "Aztec",
             Self::Gs1_128 => "GS1-128",
             Self::Gs1DataMatrix => "GS1 DataMatrix",
+            Self::Code11 => "Code 11",
+            Self::Msi => "MSI",
+            Self::Plessey => "Plessey",
         }
     }
     pub fn is_2d(&self) -> bool {

@@ -401,6 +401,23 @@ pub fn barcode_matrix(
         BarcodeFormat::Aztec => RFormat::AZTEC,
         BarcodeFormat::Gs1_128 => RFormat::CODE_128,
         BarcodeFormat::Gs1DataMatrix => RFormat::DATA_MATRIX,
+        BarcodeFormat::Code11 | BarcodeFormat::Msi | BarcodeFormat::Plessey => {
+            if content.is_empty() {
+                return Err(format!("{} needs a value", format.label()));
+            }
+            let modules = match format {
+                BarcodeFormat::Code11 => crate::linear::code11(content),
+                BarcodeFormat::Msi => crate::linear::msi(content),
+                _ => crate::linear::plessey(content),
+            }?;
+            let mut out = rxing::common::BitMatrix::new(modules.len() as u32, 1).expect("valid size");
+            for (x, dark) in modules.iter().enumerate() {
+                if *dark {
+                    out.set(x as u32, 0);
+                }
+            }
+            return Ok(out);
+        }
     };
     if *format == BarcodeFormat::Itf14
         && (content.len() != 14 || !content.bytes().all(|b| b.is_ascii_digit()))

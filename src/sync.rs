@@ -257,26 +257,22 @@ impl Cloud {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
         let mut cloud = Self { dir, url: service_url(), state };
-        cloud.keep_previous_default(option_env!("LL_SYNC_PREVIOUS_URL").unwrap_or(""));
+        cloud.come_back_from(option_env!("LL_SYNC_PREVIOUS_URL").unwrap_or(""));
         if !cloud.state.server.is_empty() && std::env::var("LABEL_STUDIO_SYNC_URL").is_err() {
             cloud.url = cloud.state.server.clone();
         }
         cloud
     }
 
-    /// When a build changes its default server, a device already signed in through the
-    /// old default stays on it (its account lives there): the old address becomes this
-    /// device's chosen server. New sign-ins use the new default.
-    fn keep_previous_default(&mut self, previous: &str) {
-        let previous = previous.trim().trim_end_matches('/');
-        if previous.is_empty()
-            || previous == default_service()
-            || !self.state.server.is_empty()
-            || self.state.token.is_empty()
-        {
+    /// A server whose accounts moved to the build's default (LL_SYNC_PREVIOUS_URL): a device
+    /// still set to it comes back to the default and stays signed in, because the move kept
+    /// its session. Any other chosen server is left alone.
+    fn come_back_from(&mut self, moved: &str) {
+        let moved = moved.trim().trim_end_matches('/');
+        if moved.is_empty() || self.state.server.trim_end_matches('/') != moved {
             return;
         }
-        self.state.server = previous.to_string();
+        self.state.server.clear();
         let _ = self.save();
     }
 
@@ -962,19 +958,19 @@ impl Http for UreqHttp {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_device_signed_in_through_the_old_default_stays_on_it() {
-        let dir = std::env::temp_dir().join(format!("ll-prev-{}", std::process::id()));
+    fn a_device_on_a_server_that_moved_here_comes_back_signed_in() {
+        let dir = std::env::temp_dir().join(format!("ll-moved-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut cloud = Cloud::open(dir.clone());
-        cloud.keep_previous_default("https://old.example.test/");
-        assert!(!cloud.custom_server(), "signed out: nothing to keep");
         cloud.state.token = "t".repeat(64);
-        cloud.keep_previous_default("https://old.example.test/");
-        assert_eq!(cloud.state.server, "https://old.example.test");
-        cloud.keep_previous_default("https://older.example.test");
-        assert_eq!(cloud.state.server, "https://old.example.test", "a chosen server is never replaced");
+        cloud.state.server = "https://old.example.test".into();
+        cloud.come_back_from("https://other.example.test/");
+        assert_eq!(cloud.state.server, "https://old.example.test", "another chosen server stays");
+        cloud.come_back_from("https://old.example.test/");
+        assert!(!cloud.custom_server());
+        assert!(cloud.signed_in(), "the session moved with the account");
         let reopened: State = serde_json::from_slice(&std::fs::read(dir.join("sync.json")).unwrap()).unwrap();
-        assert_eq!(reopened.server, "https://old.example.test");
+        assert_eq!(reopened.server, "");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

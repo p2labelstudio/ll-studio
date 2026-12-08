@@ -177,6 +177,8 @@ pub fn counter(spec: &str, n: i128) -> Result<String, String> {
 /// * `{{serial:0001}}` / `{{serial:0010/10}}` – padded counter with optional step
 /// * `{{date}}`, `{{date:%d.%m.%Y}}`, `{{date+90d}}`, `{{date+6m:%m/%y}}` – dates
 /// * `{{time}}`, `{{time:%H:%M:%S}}` – current time
+/// * `{{ask:Batch number}}`, `{{ask:Batch number=A12}}` – asked for when printing (see
+///   [`asks`] and [`answer_asks`]); on screen it shows its default or its name
 pub fn resolve_template(
     template: &str,
     data: Option<&DataSource>,
@@ -198,7 +200,10 @@ pub fn resolve_template(
             .find("}}")
             .ok_or("Unclosed {{data field}} in object content")?;
         let key = rest[..end].trim();
-        let value = if key == "#" {
+        let value = if let Some(spec) = key.strip_prefix("ask:") {
+            let (name, default) = spec.split_once('=').unwrap_or((spec, ""));
+            if default.is_empty() { format!("[{}]", name.trim()) } else { default.to_string() }
+        } else if key == "#" {
             (source_row + 1).to_string()
         } else if let Some(spec) = key.strip_prefix("serial:") {
             let (seed, step) = spec.split_once('/').unwrap_or((spec, "1"));
@@ -501,5 +506,73 @@ mod tests {
             vec![vec!["a".into(), "b".into()]]
         )
         .is_err());
+    }
+}
+
+/// The questions a label asks when printing: `{{ask:Name}}` or `{{ask:Name=default}}` in any
+/// object, each name once, in the order they appear, with its default.
+pub fn asks(project: &crate::model::Project) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for e in &project.elements {
+        let mut rest = e.content.as_str();
+        while let Some(start) = rest.find("{{ask:") {
+            rest = &rest[start + 6..];
+            let Some(end) = rest.find("}}") else { break };
+            let (name, default) = rest[..end].split_once('=').unwrap_or((&rest[..end], ""));
+            let name = name.trim().to_string();
+            if !name.is_empty() && !out.iter().any(|(n, _)| *n == name) {
+                out.push((name, default.to_string()));
+            }
+            rest = &rest[end + 2..];
+        }
+    }
+    out
+}
+
+/// The label with the answers in place of its `{{ask:…}}` fields (a missing answer keeps
+/// the default).
+pub fn answer_asks(project: &crate::model::Project, answers: &std::collections::BTreeMap<String, String>) -> crate::model::Project {
+    let mut p = project.clone();
+    for e in &mut p.elements {
+        if !e.content.contains("{{ask:") {
+            continue;
+        }
+        let mut out = String::new();
+        let mut rest = e.content.as_str();
+        while let Some(start) = rest.find("{{ask:") {
+            out.push_str(&rest[..start]);
+            let after = &rest[start + 6..];
+            let Some(end) = after.find("}}") else {
+                out.push_str(&rest[start..]);
+                rest = "";
+                break;
+            };
+            let (name, default) = after[..end].split_once('=').unwrap_or((&after[..end], ""));
+            out.push_str(answers.get(name.trim()).map(String::as_str).unwrap_or(default));
+            rest = &after[end + 2..];
+        }
+        out.push_str(rest);
+        e.content = out;
+    }
+    p
+}
+
+#[cfg(test)]
+mod ask_tests {
+    use super::*;
+    use crate::model::{Element, Kind, Project};
+
+    #[test]
+    fn asks_are_listed_answered_and_shown() {
+        let mut p = Project::default();
+        p.elements = vec![
+            Element::new(Kind::Text, "Batch {{ask:Batch=A1}} / {{ask:Weight}} kg", 0., 0., 10., 5.),
+            Element::new(Kind::Barcode, "{{ask:Batch=A1}}", 0., 6., 10., 5.),
+        ];
+        assert_eq!(asks(&p), vec![("Batch".to_string(), "A1".to_string()), ("Weight".to_string(), String::new())]);
+        let answered = answer_asks(&p, &[("Weight".to_string(), "2.5".to_string())].into_iter().collect());
+        assert_eq!(answered.elements[0].content, "Batch A1 / 2.5 kg");
+        assert_eq!(answered.elements[1].content, "A1");
+        assert_eq!(resolve_template("{{ask:Weight}} kg", None, 0).unwrap(), "[Weight] kg");
     }
 }

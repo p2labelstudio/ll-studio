@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.lumevo.labelstudio.core.Engine
@@ -167,6 +168,20 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
 
     // Open label
     var label by mutableStateOf<LabelInfo?>(null)
+    /** The open label's {{ask:Name=default}} fields, and the values typed for them at print. */
+    var asks by mutableStateOf<List<Pair<String, String>>>(emptyList())
+    val answers = mutableStateMapOf<String, String>()
+
+    /** Reads which values the open label asks for at print. */
+    suspend fun loadAsks() {
+        val list = Engine.call("asks").getOrNull()?.let(::JSONArray) ?: return
+        asks = (0 until list.length()).map { list.getJSONObject(it).let { o -> o.getString("name") to o.optString("default") } }
+    }
+
+    /** The typed values for the open label's asked fields (a blank one keeps its default). */
+    private fun answersJson(): JSONObject = JSONObject().also { o ->
+        asks.forEach { (name, default) -> o.put(name, answers[name]?.takeIf { it.isNotBlank() } ?: default) }
+    }
     var page by mutableIntStateOf(0)
     var selected by mutableStateOf<Int?>(null)
     var editing by mutableStateOf(false)
@@ -902,7 +917,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     private suspend fun printRemote(info: LabelInfo, p: Printer, pages: List<Int>, alignment: Boolean): Result<String> = runCatching<String> {
         remoteStage = "Sending to ${p.via}…"
         // The engine answers in JSON: a quoted string.
-        val project = org.json.JSONTokener(Engine.call("project_json").getOrThrow()).nextValue() as String
+        val project = org.json.JSONTokener(Engine.call("project_json", JSONObject().put("answers", answersJson())).getOrThrow()).nextValue() as String
         val labels = if (alignment) 1 else pages.size * copies * (info.columns * info.rows).coerceAtLeast(1)
         val options = JSONObject().put("pages", JSONArray(pages)).put("copies", copies).put("alignment", alignment)
         // On the same network: straight there, sealed with the account's key; else the cloud.
@@ -1271,7 +1286,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
                 printing = false
                 return@launch
             }
-            val options = jobOptions(p, JSONArray(pages), copies, alignment).put("darkness", info.darkness)
+            val options = jobOptions(p, JSONArray(pages), copies, alignment).put("darkness", info.darkness).put("answers", answersJson())
             val result = Engine.encode(options).mapCatching { bytes ->
                 // AirPrint jobs were sent by the engine itself.
                 if (p.link != Link.Ipp) Spooler.send(context, p, bytes) { progress = it }
