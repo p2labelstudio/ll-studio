@@ -11,6 +11,8 @@ export const metadata: Metadata = {
 const windowsUrl = process.env.NEXT_PUBLIC_WINDOWS_URL;
 const androidUrl = process.env.NEXT_PUBLIC_ANDROID_URL;
 const linuxUrl = process.env.NEXT_PUBLIC_LINUX_URL;
+/** The Google Play listing, once the app is published there. */
+const playUrl = process.env.NEXT_PUBLIC_PLAY_URL;
 
 export default function Download() {
   return (
@@ -45,8 +47,30 @@ export default function Download() {
           <div className="dl" data-rv style={{ ["--d" as string]: "120ms", background: "var(--field-3)" }}>
             <h2>Android</h2>
             <p>Print from the phone, share its Bluetooth printer with your other devices. Android 8.0+.</p>
-            <a className="btn" href={androidUrl ?? "/contact?topic=early"} data-track="file_download" data-track-props='{"platform":"android","edition":"official"}'>
-              {androidUrl ? "Download for Android" : "Get the Android app"}
+            <div className="dl-actions">
+              {playUrl && (
+                <a className="btn" href={playUrl} data-track="cta_click" data-track-props='{"label":"google_play","location":"download"}'>
+                  Get it on Google Play
+                </a>
+              )}
+              <a
+                className={playUrl ? "btn btn-alt" : "btn"}
+                href={androidUrl ?? "/contact?topic=early"}
+                data-track="file_download"
+                data-track-props='{"platform":"android","edition":"official"}'
+              >
+                {androidUrl ? (playUrl ? "Download the APK" : "Download for Android") : "Get the Android app"}
+              </a>
+            </div>
+          </div>
+          <div className="dl dl-wide" data-rv style={{ ["--d" as string]: "180ms", background: "var(--field-2)" }}>
+            <h2>Community edition</h2>
+            <p>
+              Free and open source, for people who run their own server. The same designer and printing for Windows, Linux and Android, with no
+              account with us. Cloud features need your own server; <Link href="/self-host" className="link">here&rsquo;s how</Link>.
+            </p>
+            <a className="btn" href={`${REPO}/releases/latest`} data-track="cta_click" data-track-props='{"label":"community_github","location":"download_card"}'>
+              Get it on GitHub
             </a>
           </div>
         </div>

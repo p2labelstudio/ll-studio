@@ -1733,6 +1733,30 @@ table.compare {
   background: #fff;
   color: #000;
 }
+/* More than one way to install (Google Play and the APK): side by side, wrapping on phones. */
+.dl-actions {
+  margin-top: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.dl-actions .btn {
+  margin-top: 0;
+}
+.dl .btn.btn-alt {
+  background: transparent;
+  color: #000;
+  box-shadow: inset 0 0 0 2px #000;
+}
+.dl .btn.btn-alt:hover {
+  background: #000;
+  color: #fff;
+}
+/* The community edition spans the whole row under the official downloads. */
+.dl-grid .dl.dl-wide {
+  grid-column: 1 / -1;
+  min-height: 0;
+}
 .dl .btn[aria-disabled="true"] {
   opacity: 0.6;
   pointer-events: none;
