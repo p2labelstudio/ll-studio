@@ -2718,3 +2718,15 @@ iframe.tour-video {
   .article-rail { display: contents; }
   .article-grid > .rail-toc { order: -1; }
 }
+
+/* "Official app" above each official download, so it reads apart from the community edition. */
+.dl-tag {
+  align-self: flex-start;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: #000;
+  color: #fff;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  margin-bottom: -6px;
+}

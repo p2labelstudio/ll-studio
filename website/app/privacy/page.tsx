@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 export default function Privacy() {
   return (
     <>
-      <PageHead title="Privacy." lead="Effective 5 December 2026. Plain words." color="var(--field-5)" />
+      <PageHead title="Privacy." lead="Effective 8 December 2026. Plain words." color="var(--field-5)" />
       <section className="band">
         <div className="prose">
           <h2>Who we are</h2>
@@ -54,13 +54,36 @@ export default function Privacy() {
             </li>
           </ul>
 
+          <h2>Usage data from the apps</h2>
+          <p>
+            To learn which features matter and what to fix, the apps can send a short report once a day. It holds counts only: how often features are
+            used (printing, printing from data, barcodes, imports), the kinds of printers used (for example TSPL, ZPL or a Windows driver), the
+            platform, app version and edition, and how many days the app has been in use. It carries a random number made on the device, not your
+            name or email. Our server adds the country and city it works out from your connection&rsquo;s IP address and does not store the IP
+            address itself.
+          </p>
+          <ul>
+            <li>
+              <b>The apps from p2label.com and Google Play</b> send it unless you turn it off: Settings › Privacy on Android, or Account › Privacy
+              and usage data on Windows and Linux. When you are signed in, the device&rsquo;s approximate location (country and city) is also kept
+              with that device in your account, next to the device and printer counts the service already holds.
+            </li>
+            <li>
+              <b>The community edition</b> asks first and sends nothing unless you say yes. You can change your answer any time in the same place.
+            </li>
+          </ul>
+          <p>
+            It never includes your labels, data files, what you type, or account details. After a week of use the apps may also ask how
+            LL Studio is working for you; answering is optional, and an email address is only sent if you add one for a reply.
+          </p>
+
           <h2>What we use it for</h2>
           <ul>
             <li>To run the service you asked for: sign-in, sync, printing through your other devices, teams and integrations.</li>
             <li>To send the emails the service needs: password reset codes and team invitations. No newsletters unless you ask for them.</li>
             <li>To bill your plan and keep the records tax law requires.</li>
             <li>To keep the service secure: stopping password guessing and abuse, and investigating problems.</li>
-            <li>To understand which pages help people and improve the website.</li>
+            <li>To understand which pages help people and improve the website, and which app features to improve next.</li>
           </ul>
           <p>We do not sell your data, show ads, or use your labels or data to train AI models.</p>
 

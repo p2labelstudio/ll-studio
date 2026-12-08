@@ -349,6 +349,11 @@ impl Cloud {
         !self.state.token.is_empty()
     }
 
+    /// This device's session, when signed in (the usage report of an official app carries it).
+    pub fn session_token(&self) -> Option<&str> {
+        (!self.state.token.is_empty()).then_some(self.state.token.as_str())
+    }
+
     pub fn email(&self) -> Option<&str> {
         self.signed_in().then_some(self.state.email.as_str())
     }

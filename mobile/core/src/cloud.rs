@@ -237,6 +237,53 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
                 PrintCheck::Removed { until } => json!({ "ok": false, "removed": true, "until": until }),
             });
         }
+        // Anonymous usage data and the feedback card (label_studio::telemetry). `official`: the
+        // app's edition shares by default; the community edition asks first.
+        "usage" | "usage_count" | "usage_consent" | "usage_send" | "feedback_send" | "feedback_later" | "feedback_done" => {
+            let dir = DIR.lock().unwrap_or_else(|e| e.into_inner()).clone().ok_or("Engine not started")?;
+            let mut t = label_studio::telemetry::Telemetry::load_in(&dir);
+            let official = args.get("official").and_then(Value::as_bool).unwrap_or(false);
+            let arg = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+            match method {
+                "usage_count" => {
+                    if !arg("what").is_empty() {
+                        t.count(&arg("what"));
+                    }
+                    if !arg("printer").is_empty() {
+                        t.printer(&arg("printer"));
+                    }
+                }
+                "usage_consent" => t.consent = Some(args.get("on").and_then(Value::as_bool).unwrap_or(false)),
+                "feedback_later" => t.feedback_later(),
+                "feedback_done" => t.feedback_finished(),
+                "usage_send" | "feedback_send" => {
+                    let (site, token) = {
+                        let guard = CLOUD.lock().unwrap_or_else(|e| e.into_inner());
+                        let c = guard.as_ref().ok_or("Engine not started")?;
+                        (label_studio::sync::site_url(c.service()), c.session_token().map(str::to_string))
+                    };
+                    if method == "feedback_send" {
+                        label_studio::telemetry::send_feedback(http, &site, &t.install_id, &arg("edition"), &arg("better"), &arg("wanted"), &arg("email"))?;
+                        t.feedback_finished();
+                    } else if let Some(mut report) = t.due(official, &arg("edition"), "android", &arg("version")) {
+                        if official {
+                            if let Some(token) = token {
+                                report["token"] = token.into();
+                            }
+                        }
+                        label_studio::telemetry::send(http, &site, &report)?;
+                        t.sent();
+                    }
+                }
+                _ => {}
+            }
+            t.save();
+            return Ok(json!({
+                "consent": t.consent,
+                "sharing": t.sharing(official),
+                "feedbackDue": t.feedback_due(),
+            }));
+        }
         _ => {}
     }
     let mut guard = CLOUD.lock().unwrap_or_else(|e| e.into_inner());

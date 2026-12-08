@@ -38,6 +38,12 @@ pub struct CloudPanel {
     name: String,
     company: String,
     creating: bool,
+    /// "Continue with Google" (LL Studio Cloud accounts).
+    google: super::google::GoogleSignIn,
+    /// A message from the sign-in form for the status line (Google sign-in finished or failed).
+    note: Option<(String, bool)>,
+    /// Anonymous usage data and the feedback card (usage.rs).
+    pub usage: super::usage::Usage,
     working: Option<mpsc::Receiver<Done>>,
     /// What the worker is doing, shown beside the spinner.
     stage: &'static str,
@@ -155,6 +161,9 @@ impl CloudPanel {
             password: String::new(),
             name: String::new(),
             company: String::new(),
+            google: super::google::GoogleSignIn::new(),
+            note: None,
+            usage: super::usage::Usage::new(false, "Community"),
             creating: false,
             working: None,
             stage: "",
@@ -532,6 +541,10 @@ impl CloudPanel {
         {
             self.sync(ctx, library);
         }
+        self.usage.tick(ctx, &self.cloud);
+        if let Some(note) = self.note.take() {
+            return Some(note);
+        }
         let done = self.working.as_ref()?.try_recv().ok()?;
         self.working = None;
         let message = self.finish(ctx, library, font, done);
@@ -635,6 +648,7 @@ impl CloudPanel {
         let pal = theme::palette(ui.ctx());
         let ctx = ui.ctx().clone();
         let (signed_in, email, last) = (self.signed_in, self.account.clone(), self.last_sync);
+        egui::CollapsingHeader::new("Privacy and usage data").id_salt("usage").show(ui, |ui| self.usage.settings_ui(ui));
         ui.horizontal(|ui| {
             ui.label(RichText::new("Suggestions or problems?").color(pal.muted));
             let subject =
@@ -663,6 +677,16 @@ impl CloudPanel {
             ui.add_space(6.);
             self.server_choice(ui);
             ui.add_space(4.);
+            if self.reset.is_none() {
+                match self.google.ui(ui, &self.cloud, &device_name()) {
+                    Some(super::google::Outcome::Done(text)) => {
+                        self.signed_in_elsewhere(&ctx, library);
+                        self.note = Some((text, false));
+                    }
+                    Some(super::google::Outcome::Failed(text)) => self.note = Some((text, true)),
+                    None => {}
+                }
+            }
             if self.reset.is_some() {
                 self.reset_form(ui, &ctx);
                 if self.busy() {

@@ -6,6 +6,8 @@ mod data_panel;
 mod document;
 pub mod ext;
 mod font_library;
+mod usage;
+mod google;
 mod inspector;
 mod pdf_window;
 mod plan_ui;
@@ -192,6 +194,7 @@ fn shortcut(ctx: &egui::Context, mods: Modifiers, key: Key) -> bool {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>, ext: Box<dyn ext::Extension>) -> Self {
+        let edition = ext.edition();
         egui_extras::install_image_loaders(&cc.egui_ctx);
         theme::install_fonts(&cc.egui_ctx);
         let get = |key: &str| cc.storage.and_then(|s| s.get_string(key));
@@ -272,7 +275,12 @@ impl App {
             print: PrintDialog::new(printer, profiles, history),
             start: StartDialog::new(),
             library,
-            cloud: cloud::CloudPanel::new(),
+            cloud: {
+                // Official editions share usage data unless switched off; the community edition asks.
+                let mut panel = cloud::CloudPanel::new();
+                panel.usage = usage::Usage::new(edition != "Community", edition);
+                panel
+            },
             fonts: font_library::FontLibrary::default(),
             gate_message: None,
             templates: TemplatesPanel::new(),
@@ -1553,6 +1561,10 @@ impl eframe::App for App {
 
         // Background work.
         self.print.share_profiles();
+        {
+            let handle = self.cloud.handle();
+            self.cloud.usage.windows(ctx, &handle);
+        }
         while let Some(done) = self.hosted.as_ref().and_then(|rx| rx.try_recv().ok()) {
             if done.ok {
                 self.cloud.record_print(
@@ -1577,6 +1589,12 @@ impl eframe::App for App {
         }
         if let Some((error, text)) = self.print.poll(ctx) {
             if !error {
+                self.cloud.usage.count("print");
+                if self.doc.project.data.is_some() {
+                    self.cloud.usage.count("print_records");
+                }
+                let kind = format!("{:?}", self.print.profile().language).to_lowercase();
+                self.cloud.usage.printer(&kind);
                 let printer = self.print.printer_label();
                 // A spreadsheet printed from is kept in the account, as the phone does.
                 if let Some(table) = self.doc.project.data.clone() {

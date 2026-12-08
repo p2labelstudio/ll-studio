@@ -84,6 +84,9 @@ class MainActivity : ComponentActivity() {
                         androidx.compose.material3.SnackbarHost(snackbar)
                         return@Surface
                     }
+                    // Usage data (asked first in the community edition) and the feedback card.
+                    androidx.compose.runtime.LaunchedEffect(Unit) { s.usage.start() }
+                    com.lumevo.labelstudio.ui.UsagePrompts(s)
                     // The four tabs are one screen; switching between them does not fade.
                     AnimatedContent(if (s.screen in Tabs) Screen.Home else s.screen, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "screen") { screen ->
                         when (screen) {
