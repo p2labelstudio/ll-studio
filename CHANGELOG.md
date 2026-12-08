@@ -6,6 +6,8 @@ Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` tur
 section into the release.
 
 ## Unreleased
+
+## 0.9.1 (2026-12-08)
 Open Zebra ZPL files, fields asked at print, and Code 11, MSI and Plessey barcodes.
 
 - **Open ZPL and .prn files:** a Zebra label opens as an editable label: text, barcodes, boxes,
