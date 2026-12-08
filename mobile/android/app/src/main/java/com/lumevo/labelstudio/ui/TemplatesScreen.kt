@@ -349,7 +349,7 @@ private fun LibraryPane(s: AppState) {
         Tip("Labels in the cloud: on all your signed-in devices") { CategoryChip(R.drawable.ic_cloud, "Cloud ($cloud)", inCloud) { inCloud = true } }
         Grow()
         IconAction(R.drawable.ic_star, if (starredOnly) "Showing starred labels (tap for all)" else "Show starred labels only", on = starredOnly) { starredOnly = !starredOnly }
-        IconAction(R.drawable.ic_download, "Import a label file (.lsp, BarTender .btw, Weida .wdfx)") { importer.launch(arrayOf("*/*")) }
+        IconAction(R.drawable.ic_download, "Import a label file (.lsp, BarTender .btw, Weida .wdfx, ZPL .zpl or .prn)") { importer.launch(arrayOf("*/*")) }
     }
     val shown = s.templates.filter { it.cloud == inCloud && (!starredOnly || it.favourite) }
     SyncRefresh(s, Modifier.fillMaxSize()) {

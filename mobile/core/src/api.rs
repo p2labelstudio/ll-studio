@@ -62,7 +62,17 @@ impl Engine {
             // Writes a label as a file to share: `kind` "lsp" (the label itself) or "png".
             // The open label as one self-contained text (data and pictures included), to
             // print on another device's printer.
-            "project_json" => serde_json::to_string(&self.doc()?.project).map(Value::String).map_err(|e| e.to_string()),
+            // The open label as JSON; `answers` fills its {{ask:Name}} fields (for a print sent elsewhere).
+            "project_json" => {
+                let p = &self.doc()?.project;
+                let answers: std::collections::BTreeMap<String, String> = args
+                    .get("answers")
+                    .and_then(Value::as_object)
+                    .map(|a| a.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect())
+                    .unwrap_or_default();
+                let p = if answers.is_empty() { p.clone() } else { label_studio::data::answer_asks(p, &answers) };
+                serde_json::to_string(&p).map(Value::String).map_err(|e| e.to_string())
+            }
             "export" => self.export(text(args, "id"), text(args, "kind")).map(|p| json!({ "path": p.to_string_lossy() })),
             // The open label's pages (0-based) as png, jpg (a file each) or one pdf.
             "export_open" => {
@@ -297,6 +307,11 @@ impl Engine {
             }
 
             // ---------------- output ----------------
+            // The values the open label asks for at print ({{ask:Name=default}}).
+            "asks" => Ok(json!(label_studio::data::asks(&self.doc()?.project)
+                .into_iter()
+                .map(|(name, default)| json!({ "name": name, "default": default }))
+                .collect::<Vec<_>>())),
             // The open label as a PNG file (`page`, `dpi`); returns its path.
             "snapshot" => {
                 let dpi = number(args, "dpi", 203.) as f32;

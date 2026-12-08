@@ -1717,7 +1717,8 @@ table.compare {
   gap: 18px;
   min-height: 26rem;
 }
-.dl h2 {
+.dl h2,
+.dl h3 {
   font-size: clamp(2rem, 3.6vw, 3.5rem);
   letter-spacing: -0.03em;
   line-height: 1;
@@ -1752,23 +1753,24 @@ table.compare {
   background: #000;
   color: #fff;
 }
-/* The community edition spans the whole row under the official downloads. */
-.dl-grid .dl.dl-wide {
-  grid-column: 1 / -1;
-  min-height: 0;
-}
 .dl .btn[aria-disabled="true"] {
   opacity: 0.6;
   pointer-events: none;
 }
 
-.soon {
+.dl-soon {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+  margin-top: 16px;
+}
+.dl-soon ul {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  margin-top: 16px;
 }
-.soon li {
+.dl-soon li {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -1777,7 +1779,7 @@ table.compare {
   background: var(--surface);
   font-size: 1.125rem;
 }
-.soon b {
+.dl-soon b {
   font-weight: 500;
 }
 .prose {
@@ -2729,4 +2731,117 @@ iframe.tour-video {
   font-size: 0.8125rem;
   font-weight: 500;
   margin-bottom: -6px;
+}
+
+/* Download page: the official apps first, then the open-source community edition. */
+.dl-head {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 24px;
+  max-width: 62ch;
+}
+.dl-head h2 {
+  font-size: clamp(1.75rem, 1.3rem + 1.6vw, 2.5rem);
+  letter-spacing: -0.02em;
+  line-height: 1.05;
+  font-weight: 600;
+}
+.dl-head .dl-tag {
+  justify-self: start;
+  margin-bottom: 0;
+}
+.dl-tag.dl-tag-open {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--muted);
+}
+/* Google's own badge (its artwork has a margin, so it sits a little larger than the buttons). */
+.play-badge {
+  display: inline-flex;
+  border-radius: 10px;
+}
+.play-badge img {
+  display: block;
+  height: 64px;
+  width: auto;
+  margin: -10px -9px;
+}
+.play-badge:focus-visible {
+  outline: 2px solid #000;
+  outline-offset: 2px;
+}
+/* "Google Play coming soon": plain status text beside the heading, not a button. */
+.dl-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.dl-status {
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 0.08);
+  font-size: var(--step-small);
+  font-weight: 500;
+}
+.dl-actions {
+  align-items: center;
+}
+.dl-tag.dl-tag-official {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.dl-warn {
+  color: var(--field-4);
+  font-size: var(--step-small);
+  font-weight: 500;
+}
+.band.oss {
+  border-top: 1px solid #262626;
+}
+.oss-plat {
+  font-size: var(--step-small);
+  color: var(--muted);
+  font-weight: 500;
+}
+.oss-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 16px;
+}
+.oss-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 24px;
+  border-radius: var(--r);
+  background: var(--surface);
+  border: 1px solid #2e2e2e;
+}
+.oss-list h3 {
+  font-size: 1.375rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.oss-list p {
+  color: var(--muted);
+}
+.oss-list .btn {
+  align-self: flex-start;
+  margin-top: auto;
+  background: transparent;
+  color: var(--ink);
+  border: 1.5px solid var(--ink);
+}
+.oss-list .btn:hover {
+  background: var(--ink);
+  color: #000;
+}
+/* Official cards: as many per row as fit (two or three), no taller than their content needs. */
+.dl-grid.dl-grid-3 {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+}
+.dl-grid.dl-grid-3 .dl {
+  grid-column: auto;
+  min-height: 19rem;
 }

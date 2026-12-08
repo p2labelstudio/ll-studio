@@ -14,6 +14,7 @@ pub mod fontlib;
 pub mod fonts;
 pub mod formats;
 pub mod gs1;
+pub mod linear;
 pub mod library;
 pub mod model;
 pub mod paths;

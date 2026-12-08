@@ -31,6 +31,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -212,6 +213,21 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                 }
                 SettingRow(if (info.pages > 1) "Copies of each $unit" else "Copies", "Identical prints of the same $unit") {
                     Stepper(s.copies, 1..999, "copies") { s.copies = it }
+                }
+            }
+
+            // ---------------- asked at print ({{ask:Name}} fields) ----------------
+            LaunchedEffect(info) { s.loadAsks() }
+            if (s.asks.isNotEmpty()) {
+                PrintCard("Asked at print", R.drawable.ic_type) {
+                    s.asks.forEach { (name, default) ->
+                        OutlinedTextField(
+                            s.answers[name] ?: default, { s.answers[name] = it },
+                            Modifier.fillMaxWidth(), label = { Text(name) }, singleLine = true,
+                            placeholder = if (default.isNotEmpty()) ({ Text(default) }) else null,
+                        )
+                    }
+                    Text("Printed on every label of this run", color = pal.muted, style = MaterialTheme.typography.labelMedium)
                 }
             }
 

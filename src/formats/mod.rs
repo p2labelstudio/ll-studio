@@ -2,6 +2,7 @@
 //! BarTender `.btw`.
 pub mod btw;
 pub mod wdfx;
+pub mod zpl;
 
 use crate::model::Project;
 use ab_glyph::FontArc;
@@ -12,6 +13,8 @@ pub enum Format {
     Project,
     Wdfx,
     Btw,
+    /// ZPL (Zebra) label files.
+    Zpl,
 }
 impl Format {
     pub fn of(path: &Path) -> Self {
@@ -23,6 +26,7 @@ impl Format {
         {
             Some("wdfx") => Self::Wdfx,
             Some("btw") => Self::Btw,
+            Some("zpl") | Some("prn") => Self::Zpl,
             _ => Self::Project,
         }
     }
@@ -31,11 +35,12 @@ impl Format {
             Self::Project => "LL Studio",
             Self::Wdfx => "Weida",
             Self::Btw => "BarTender",
+            Self::Zpl => "ZPL",
         }
     }
 }
 
-pub const OPEN_EXTENSIONS: &[&str] = &["lsp", "json", "wdfx", "btw"];
+pub const OPEN_EXTENSIONS: &[&str] = &["lsp", "json", "wdfx", "btw", "zpl", "prn"];
 
 /// Writes through a temporary file so an interrupted save never truncates a template.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -63,6 +68,20 @@ pub fn open(path: &Path, font: &FontArc) -> Result<(Project, String), String> {
                     project.elements.len()
                 ),
             };
+            return Ok((project, message));
+        }
+        Format::Zpl => {
+            let imported = zpl::load(path)?;
+            let mut project = imported.project;
+            project.name = file_stem(path);
+            project.normalize();
+            let mut message = format!("Opened ZPL label with {} objects", project.elements.len());
+            if imported.labels > 1 {
+                message.push_str(&format!(" (the first of {} labels)", imported.labels));
+            }
+            if !imported.skipped.is_empty() {
+                message.push_str(&format!("; not imported: {}", imported.skipped.iter().cloned().collect::<Vec<_>>().join(", ")));
+            }
             return Ok((project, message));
         }
         Format::Wdfx => {
@@ -103,6 +122,7 @@ pub fn save(
             wdfx::save(path, project, &file_stem(path))?;
             Ok("Saved Weida template with embedded images and data".into())
         }
+        Format::Zpl => Err("ZPL files open as labels but are not saved over: save as .lsp, or use Print › Export › Printer file for ZPL to send to a printer".into()),
         Format::Btw => {
             let source = native_source.ok_or(
                 "New BarTender documents cannot be created natively. Open the .btw you want to \

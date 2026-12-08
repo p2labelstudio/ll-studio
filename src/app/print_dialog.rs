@@ -120,6 +120,8 @@ pub struct PrintDialog {
     /// The plan allows printing through other devices, and the owner may buy more.
     pub remote_allowed: bool,
     pub can_bill: bool,
+    /// Values typed for the label's {{ask:…}} fields, by name.
+    pub answers: BTreeMap<String, String>,
 }
 
 /// One unit of output: which data page of which (possibly filtered) project.
@@ -250,6 +252,7 @@ impl PrintDialog {
             plan_request: None,
             remote_allowed: true,
             can_bill: true,
+            answers: BTreeMap::new(),
         }
     }
 
@@ -476,6 +479,9 @@ impl PrintDialog {
 
         // What this print is, worked out first so the pinned footer can show it.
         let (subset, pages) = pages_for(project, self.range, current, self.from, self.to, picked);
+        // Fields asked for at print time ({{ask:Name}}), filled from what is typed below.
+        let asks = crate::data::asks(project);
+        let subset = if asks.is_empty() { subset } else { crate::data::answer_asks(&subset, &self.answers) };
         let sheets = if has_data {
             pages.len()
         } else {
@@ -717,6 +723,21 @@ impl PrintDialog {
                         if info.jobs > 0 {
                             theme::chip(ui, &format!("{} in queue", info.jobs), pal.muted);
                         }
+                        // A network Zebra or TSPL printer says whether it has paper, its head is shut…
+                        if self.job.is_none() && info.port.starts_with("tcp://") && matches!(language, Language::Zpl | Language::Tspl) {
+                            match print::status::latest(&info.port, language) {
+                                Some(Ok(s)) => {
+                                    theme::chip(ui, &s.text(), if s.ready() { pal.success } else { pal.danger })
+                                        .on_hover_text("What the printer reports about itself (asked every 15 seconds)");
+                                }
+                                Some(Err(e)) => {
+                                    theme::chip(ui, "No status", pal.muted).on_hover_text(e);
+                                }
+                                None => {
+                                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+                                }
+                            }
+                        }
                     });
                 }
             });
@@ -760,6 +781,22 @@ impl PrintDialog {
                 row(ui, "Copies", |ui| stepper(ui, &mut self.copies, 1, 999, 1., |v| format!("{v:.0}")))
                     .on_hover_text(if has_data { "Copies of each record" } else { "Copies of each label" });
             });
+
+            // Values the label asks for at every print ({{ask:Name}} fields).
+            if !asks.is_empty() {
+                card(ui, |ui| {
+                    card_title(ui, "type", "Asked at print");
+                    egui::Grid::new("print-asks").num_columns(2).spacing([8., 4.]).show(ui, |ui| {
+                        for (name, default) in &asks {
+                            ui.label(RichText::new(name).color(pal.muted));
+                            let value = self.answers.entry(name.clone()).or_insert_with(|| default.clone());
+                            ui.add(egui::TextEdit::singleline(value).hint_text(default.as_str()).desired_width(f32::INFINITY));
+                            ui.end_row();
+                        }
+                    });
+                    ui.label(RichText::new("Printed on every label of this run. Type new values before the next print.").color(pal.muted).small());
+                });
+            }
 
             // Values typed at print time (like a data-entry form).
             if let Some(data) = project.data.as_mut() {

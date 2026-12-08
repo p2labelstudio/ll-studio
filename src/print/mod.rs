@@ -9,6 +9,7 @@ pub mod gdi;
 pub mod ipp;
 pub mod lang;
 pub mod spool;
+pub mod status;
 
 use image::RgbaImage;
 pub use lang::{Finish, Language, MediaSettings, MediaType, Output, Sensing};

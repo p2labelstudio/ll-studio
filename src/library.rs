@@ -271,6 +271,7 @@ impl Library {
             .map(|s| match formats::Format::of(s) {
                 formats::Format::Btw => "btw",
                 formats::Format::Wdfx => "wdfx",
+                formats::Format::Zpl => "zpl",
                 formats::Format::Project => "lsp",
             })
             .unwrap_or("lsp")

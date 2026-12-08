@@ -5,6 +5,14 @@ export const REPO = (process.env.NEXT_PUBLIC_REPO_URL ?? "https://github.com/p2l
 
 export const PORTAL = (process.env.NEXT_PUBLIC_PORTAL_URL ?? "https://app.p2label.com").replace(/\/$/, "");
 
+/** Where else the apps are listed. Google Play shows once NEXT_PUBLIC_PLAY_LIVE is "true". */
+export const STORES = {
+  play: "https://play.google.com/store/apps/details?id=com.p2label.llstudio",
+  playLive: process.env.NEXT_PUBLIC_PLAY_LIVE === "true",
+  orion: "https://rookieenough.github.io/Orion-Data/app/?id=ll-studio",
+  obtainium: `https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/${REPO}`,
+};
+
 /** Whether paid plans can be bought yet. Off until payments launch: the site shows prices as a
  *  preview and every plan button leads to the free download instead of a purchase. */
 export const BILLING_OPEN = process.env.NEXT_PUBLIC_BILLING_OPEN === "true";

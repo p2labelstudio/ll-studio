@@ -13,7 +13,11 @@
 </p>
 
 <p align="center">
+  <!-- Google Play (official app): show once the listing is public.
+  <a href="https://play.google.com/store/apps/details?id=com.p2label.llstudio"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" height="58" alt="Get it on Google Play" style="margin:-9px -8px"></a>
+  -->
   <a href="https://rookieenough.github.io/Orion-Data/app/?id=ll-studio"><img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/main/assets/orion-badge.png" height="40" alt="Get it on Orion Store"></a>
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/p2labelstudio/ll-studio"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" height="40" alt="Get it on Obtainium"></a>
 </p>
 
 A label designer and printing tool for thermal label printers, on Windows, Linux and
