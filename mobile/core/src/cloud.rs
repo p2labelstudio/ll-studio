@@ -128,6 +128,19 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
     match method {
         // A newer signed release with an APK for this phone, or null.
         "update_check" => return update_check(http, args["version"].as_str().unwrap_or("0"), args["abis"].as_array()),
+        // A network printer's own status (Zebra ~HS, TSPL <ESC>!?): {"ready", "text"}. Blocks
+        // for up to about three seconds, so it runs here, beside the engine's queue.
+        "printer_status" => {
+            use label_studio::print::{lang::Language, status};
+            let language = match args["language"].as_str().unwrap_or_default() {
+                "zpl" => Language::Zpl,
+                "tspl" => Language::Tspl,
+                other => return Err(format!("No status query for {other} printers")),
+            };
+            let address = args["address"].as_str().unwrap_or_default();
+            let s = status::ask(&format!("tcp://{address}"), language)?;
+            return Ok(json!({ "ready": s.ready(), "text": s.text() }));
+        }
         "font_library" => {
             return serde_json::to_value(fontlib::catalogue(http)?).map_err(|e| e.to_string());
         }

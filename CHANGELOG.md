@@ -6,8 +6,16 @@ Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` tur
 section into the release.
 
 ## Unreleased
-Fields asked at print must be filled in before printing.
+Google sign-in with your phone's own account picker, GS1 DataBar, MicroPDF417 and MaxiCode, and the LL logo as the app icon.
 
+- **Continue with Google, done in the app:** on Android the phone's own Google account picker
+  opens instead of the browser. On Windows and Linux the browser still shows Google's page
+  (Google allows nothing else on a computer), and it hands the sign-in straight back to the app.
+- **GS1 DataBar** (Omnidirectional, Limited and Expanded), **MicroPDF417** and **MaxiCode**
+  barcodes, also when opening a Zebra ZPL file.
+- **Printer status on Android:** network Zebra and TSPL printers show whether they are ready,
+  out of paper or ribbon, open or paused.
+- **New app icon:** the LL label logo from p2label.com, on Windows, Linux and Android.
 - **Fields asked at print:** an empty field now stops the print (and says which), so no label
   goes out with a blank; the fields line up with the rest of the print panel.
 

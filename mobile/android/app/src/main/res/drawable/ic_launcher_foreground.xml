@@ -1,8 +1,12 @@
+<!-- The LL Studio mark (assets/brand/mark.svg): a die-cut label with "LL" knocked out, the same
+     as the website icon. Sized to stay inside the adaptive icon's 66 dp safe circle. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <group android:translateX="30" android:translateY="30" android:scaleX="2" android:scaleY="2">
-        <path android:pathData="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z" android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-        <path android:pathData="M6.0 7.5a1.5 1.5 0 1 0 3.0 0a1.5 1.5 0 1 0 -3.0 0" android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    <group android:translateX="19.44" android:translateY="19.44" android:scaleX="1.08" android:scaleY="1.08">
+        <path
+            android:fillColor="#FF93F1F7"
+            android:fillType="evenOdd"
+            android:pathData="M13,13H51A7,7 0,0 1,58 20V27A5,5 0,0 0,58 37V44A7,7 0,0 1,51 51H13A7,7 0,0 1,6 44V37A5,5 0,0 0,6 27V20A7,7 0,0 1,13 13ZM16,19V43H30V36H23V19ZM35,27V43H49V36H42V27Z" />
     </group>
 </vector>

@@ -104,7 +104,12 @@ export default function Download() {
         <ul className="oss-list">
           <li data-rv>
             <span className="oss-plat">Windows · Linux · Android</span>
-            <h3>GitHub releases</h3>
+            <h3 className="oss-name">
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
+                <path d="M12 .3a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1-.7.1-.7.1-.7 1.2 0 1.9 1.2 1.9 1.2 1 1.8 2.8 1.3 3.5 1 0-.8.4-1.3.7-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2 0-.3-.5-1.5.2-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.7 18.3 5 18.3 5c.7 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.5.4.9 1.1.9 2.2v3.3c0 .3.1.7.8.6A12 12 0 0 0 12 .3" />
+              </svg>
+              GitHub releases
+            </h3>
             <p>Windows, Linux and Android, built from the source by GitHub Actions.</p>
             <a className="btn" href={`${REPO}/releases/latest`} data-track="cta_click" data-track-props='{"label":"community_github","location":"download"}'>
               Get it on GitHub
@@ -112,7 +117,10 @@ export default function Download() {
           </li>
           <li data-rv style={{ ["--d" as string]: "60ms" }}>
             <span className="oss-plat">Android</span>
-            <h3>Obtainium</h3>
+            <h3 className="oss-name">
+              <img src="/stores/obtainium.png" alt="" width="24" height="24" />
+              Obtainium
+            </h3>
             <p>Android: installs and updates the app straight from our GitHub releases.</p>
             <a className="btn" href={STORES.obtainium} data-track="cta_click" data-track-props='{"label":"obtainium","location":"download"}'>
               Add to Obtainium
@@ -120,7 +128,10 @@ export default function Download() {
           </li>
           <li data-rv style={{ ["--d" as string]: "120ms" }}>
             <span className="oss-plat">Android</span>
-            <h3>Orion Store</h3>
+            <h3 className="oss-name">
+              <img src="/stores/orion.svg" alt="" width="24" height="24" />
+              Orion Store
+            </h3>
             <p>Android: the community app in the Orion Store catalogue.</p>
             <a className="btn" href={STORES.orion} data-track="cta_click" data-track-props='{"label":"orion","location":"download"}'>
               Get it on Orion Store

@@ -274,3 +274,8 @@ covered by the licence; see [TRADEMARKS.md](TRADEMARKS.md). Icons from [Lucide](
     <img alt="Star history of LL Studio" src="https://api.star-history.com/svg?repos=p2labelstudio/ll-studio&type=Date">
   </picture>
 </a>
+
+## Thanks
+
+[ZPLab](https://github.com/u8array/ZPLab) by u8array, an open ZPL label designer, showed us
+what LL Studio was missing for Zebra printers. Thank you.

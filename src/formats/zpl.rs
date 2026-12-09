@@ -287,7 +287,7 @@ pub fn parse(text: &str, dpmm: f32) -> Result<Imported, String> {
                 let digits: String = start.chars().filter(|c| c.is_ascii_digit()).collect();
                 f.serial = Some(if digits.is_empty() { "0001".into() } else { digits });
             }
-            "BC" | "B3" | "BA" | "BE" | "B8" | "BU" | "B9" | "B2" | "BK" | "BQ" | "BX" | "B7" | "BO" | "B0" | "B1" | "BM" | "BP" => {
+            "BC" | "B3" | "BA" | "BE" | "B8" | "BU" | "B9" | "B2" | "BK" | "BQ" | "BX" | "B7" | "BO" | "B0" | "B1" | "BM" | "BP" | "BR" | "BF" | "BD" => {
                 let format = match name.as_str() {
                     "BC" => BarcodeFormat::Code128,
                     "B3" => BarcodeFormat::Code39,
@@ -303,6 +303,14 @@ pub fn parse(text: &str, dpmm: f32) -> Result<Imported, String> {
                     "BP" => BarcodeFormat::Plessey,
                     "BX" => BarcodeFormat::DataMatrix,
                     "B7" => BarcodeFormat::Pdf417,
+                    "BF" => BarcodeFormat::MicroPdf417,
+                    "BD" => BarcodeFormat::MaxiCode,
+                    // ^BR's 2nd parameter is the DataBar type: 5 Limited, 6 Expanded, else Omnidirectional.
+                    "BR" => match part(&p, 1) {
+                        "5" => BarcodeFormat::DataBarLimited,
+                        "6" => BarcodeFormat::DataBarExpanded,
+                        _ => BarcodeFormat::DataBar,
+                    },
                     _ => BarcodeFormat::Aztec,
                 };
                 if name == "BQ" {
@@ -314,7 +322,9 @@ pub fn parse(text: &str, dpmm: f32) -> Result<Imported, String> {
                         "BC" => (num(&p, 1).unwrap_or(bar_height), part(&p, 2) != "N"),
                         "B3" | "B1" | "BM" | "BP" => (num(&p, 2).unwrap_or(bar_height), part(&p, 3) != "N"),
                         "BX" => (num(&p, 1).unwrap_or(module) * 20., false),
-                        "B7" | "BO" | "B0" => (num(&p, 1).unwrap_or(bar_height), false),
+                        "B7" | "BO" | "B0" | "BF" => (num(&p, 1).unwrap_or(bar_height), false),
+                        "BR" => (num(&p, 4).unwrap_or(bar_height), false),
+                        "BD" => (0., false),
                         _ => (num(&p, 1).unwrap_or(bar_height), part(&p, 2) != "N"),
                     };
                     f.barcode = Some((format, h, readable));
@@ -398,7 +408,16 @@ pub fn parse(text: &str, dpmm: f32) -> Result<Imported, String> {
                 } else if let Some((format, h, readable)) = f.barcode.clone() {
                     let modules = crate::render::barcode_modules(&format, &data).unwrap_or(data.len() as u32 * 11 + 35) as f32;
                     let two_d = format.is_2d();
-                    let (w, h) = if two_d { (h.max(module * 10.), h.max(module * 10.)) } else { (modules * module, h) };
+                    let (w, h) = match format {
+                        // MaxiCode has one size: 28.14 × 26.91 mm.
+                        BarcodeFormat::MaxiCode => (28.14 * dpmm, 26.91 * dpmm),
+                        // MicroPDF417 is wider than tall: its own module grid at this module width.
+                        BarcodeFormat::MicroPdf417 => crate::render::barcode_matrix(&format, &data)
+                            .map(|m| (m.width() as f32 * module, m.height() as f32 * module))
+                            .unwrap_or((h.max(module * 10.) * 2., h.max(module * 10.))),
+                        _ if two_d => (h.max(module * 10.), h.max(module * 10.)),
+                        _ => (modules * module, h),
+                    };
                     let top = if f.baseline { f.y - h } else { f.y };
                     let extra = if readable && !two_d { 3. } else { 0. };
                     let mut e = Element::new(Kind::Barcode, data.clone(), mm(f.x), mm(top), mm(w), mm(h) + extra);
@@ -484,6 +503,18 @@ mod tests {
         assert!(img.image.as_ref().unwrap().bytes.starts_with(&[0x89, b'P', b'N', b'G']));
         // Compressed: "I" repeats the next digit 3 times.
         assert_eq!(graphic_rows("IF0,", 2, 2).unwrap(), vec![0xFF, 0xF0]);
+    }
+
+    #[test]
+    fn databar_micropdf_and_maxicode() {
+        let zpl = "^XA^FO10,10^BRN,6,2,2,50^FD(01)09501101530003(3103)000150^FS^FO10,100^BRN,1,2,2,40^FD0950110153000^FS                   ^FO10,200^BFN,8,3^FDHELLO^FS^FO300,10^BD2,1,1^FDparcel^FS^XZ";
+        let i = parse(zpl, 8.).unwrap();
+        let formats: Vec<_> = i.project.elements.iter().map(|e| e.barcode_format.clone()).collect();
+        assert_eq!(formats, [BarcodeFormat::DataBarExpanded, BarcodeFormat::DataBar, BarcodeFormat::MicroPdf417, BarcodeFormat::MaxiCode]);
+        let maxi = &i.project.elements[3];
+        assert!((maxi.width - 28.14).abs() < 0.01 && (maxi.height - 26.91).abs() < 0.01);
+        // MicroPDF417 is wider than tall.
+        assert!(i.project.elements[2].width > i.project.elements[2].height);
     }
 
     #[test]

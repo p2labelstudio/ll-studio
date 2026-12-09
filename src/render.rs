@@ -382,6 +382,83 @@ fn shape_points(shape: ShapeKind, w: f32, h: f32, inset: f32) -> Vec<(f32, f32)>
 }
 
 /// Encodes a linear or 2D barcode as a module matrix (one cell per module).
+/// The symbols rxing cannot make, from anyd: GS1 DataBar (one row of modules), MicroPDF417
+/// (rows two modules tall) and MaxiCode (its 30 × 33 grid; drawn as hexagons by
+/// `maxicode_image`). Quiet zones are left out, as for rxing's codes.
+fn anyd_matrix(format: &BarcodeFormat, content: &str) -> Result<rxing::common::BitMatrix, String> {
+    use anyd::codes::{databar::DataBarEncoder, maxicode::MaxiCodeEncoder, pdf417::MicroPdf417Encoder};
+    use anyd::output::Encoding;
+    use anyd::traits::Encode;
+    let digits = || content.bytes().filter(|b| !b.is_ascii_whitespace()).collect::<Vec<u8>>();
+    let err = |e: anyd::Error| e.to_string();
+    let bars = DataBarEncoder::new();
+    let encoding = match format {
+        BarcodeFormat::DataBar => bars.encode(&bars.build_omni(&digits()).map_err(err)?),
+        BarcodeFormat::DataBarLimited => bars.encode(&bars.build_limited(&digits()).map_err(err)?),
+        BarcodeFormat::DataBarExpanded => {
+            let elements = crate::gs1::parse(content)?;
+            let reduced = crate::gs1::encoded(&elements, '\u{1d}');
+            bars.encode(&bars.build_expanded(reduced.as_bytes()).map_err(err)?)
+        }
+        BarcodeFormat::MicroPdf417 => {
+            let micro = MicroPdf417Encoder::new();
+            micro.encode(&micro.build_text(content).map_err(err)?)
+        }
+        _ => {
+            let maxi = MaxiCodeEncoder::new();
+            maxi.encode(&maxi.build_text(content).map_err(err)?)
+        }
+    }
+    .map_err(err)?;
+    let mut out;
+    match encoding {
+        Encoding::Linear(p) => {
+            out = rxing::common::BitMatrix::new(p.modules.len() as u32, 1).map_err(|e| e.to_string())?;
+            for (x, _) in p.modules.iter().enumerate().filter(|(_, dark)| **dark) {
+                out.set(x as u32, 0);
+            }
+        }
+        Encoding::Matrix(m) => {
+            out = rxing::common::BitMatrix::new(m.width() as u32, m.height() as u32).map_err(|e| e.to_string())?;
+            for y in 0..m.height() {
+                for x in (0..m.width()).filter(|x| m.get(*x, y)) {
+                    out.set(x as u32, y as u32);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A MaxiCode as printed: hexagonal modules and the bullseye, as large as fits `w` × `h`
+/// dots (black where dark), or why it cannot be drawn that small.
+fn maxicode_image(content: &str, w: u32, h: u32) -> Result<RgbaImage, String> {
+    use anyd::codes::maxicode::{render_hex, MaxiCodeEncoder};
+    use anyd::output::Encoding;
+    use anyd::traits::Encode;
+    let encoder = MaxiCodeEncoder::new();
+    let symbol = encoder.build_text(content).map_err(|e| format!("MaxiCode: {e}"))?;
+    let Encoding::Matrix(mut grid) = encoder.encode(&symbol).map_err(|e| format!("MaxiCode: {e}"))? else {
+        return Err("MaxiCode: no symbol".into());
+    };
+    // The object is the symbol itself; the label around it is the quiet zone.
+    grid.quiet_zone = 0;
+    // Scale from a trial render: the symbol's size grows in step with the module pitch.
+    let probe = render_hex(&grid, 10.);
+    let pitch = 10. * (w as f32 / probe.width() as f32).min(h as f32 / probe.height() as f32);
+    if pitch < 3. {
+        return Err("MaxiCode needs a larger object at this resolution".into());
+    }
+    let gray = render_hex(&grid, pitch);
+    let mut out = RgbaImage::from_pixel(gray.width() as u32, gray.height() as u32, Rgba([0, 0, 0, 0]));
+    for y in 0..gray.height() {
+        for x in (0..gray.width()).filter(|x| gray.get(*x, y) < 128) {
+            out.put_pixel(x as u32, y as u32, Rgba([0, 0, 0, 255]));
+        }
+    }
+    Ok(out)
+}
+
 pub fn barcode_matrix(
     format: &BarcodeFormat,
     content: &str,
@@ -401,6 +478,16 @@ pub fn barcode_matrix(
         BarcodeFormat::Aztec => RFormat::AZTEC,
         BarcodeFormat::Gs1_128 => RFormat::CODE_128,
         BarcodeFormat::Gs1DataMatrix => RFormat::DATA_MATRIX,
+        BarcodeFormat::DataBar
+        | BarcodeFormat::DataBarLimited
+        | BarcodeFormat::DataBarExpanded
+        | BarcodeFormat::MicroPdf417
+        | BarcodeFormat::MaxiCode => {
+            if content.is_empty() {
+                return Err(format!("{} needs a value", format.label()));
+            }
+            return anyd_matrix(format, content).map_err(|e| format!("{}: {e}", format.label()));
+        }
         BarcodeFormat::Code11 | BarcodeFormat::Msi | BarcodeFormat::Plessey => {
             if content.is_empty() {
                 return Err(format!("{} needs a value", format.label()));
@@ -981,6 +1068,11 @@ fn render_element(
             }
             overflow = Some(compose(parts));
         }
+        Kind::Barcode if e.barcode_format == BarcodeFormat::MaxiCode => {
+            let symbol = maxicode_image(content, ew, eh)?;
+            let (sw, sh) = symbol.dimensions();
+            overflow = Some(compose(vec![(symbol, (ew as i64 - sw as i64) / 2, (eh as i64 - sh as i64) / 2)]));
+        }
         Kind::Barcode => {
             let matrix = barcode_matrix(&e.barcode_format, content)?;
             let two_d = e.barcode_format.is_2d();
@@ -1478,6 +1570,8 @@ mod tests {
             (BarcodeFormat::Aztec, "LMB0125-1000702", R::AZTEC),
             (BarcodeFormat::Gs1_128, "(01)09501101530003(17)261231(10)AB12", R::CODE_128),
             (BarcodeFormat::Gs1DataMatrix, "(01)09501101530003(10)AB12(21)7", R::DATA_MATRIX),
+            (BarcodeFormat::DataBar, "09501101530003", R::RSS_14),
+            (BarcodeFormat::DataBarExpanded, "(01)09501101530003(3103)000150", R::RSS_EXPANDED),
         ];
         for dpi in [203., 300.] {
             for (format, value, expected) in &cases {
@@ -1502,8 +1596,8 @@ mod tests {
                 .unwrap_or_else(|err| {
                     panic!("{} at {dpi} dpi did not scan: {err}", format.label())
                 });
-                // GS1 readers return the elements without brackets, separators as GS.
-                let text = decoded.getText().replace('\u{1d}', "");
+                // GS1 readers return the elements with or without brackets, separators as GS.
+                let text = decoded.getText().replace(['\u{1d}', '(', ')'], "");
                 let gs1 = value.replace(['(', ')'], "");
                 // Codabar readers drop the A-D start/stop guards.
                 let value = if *format == BarcodeFormat::Codabar {
@@ -1548,6 +1642,30 @@ mod tests {
                 assert!(decoded.getText().ends_with("LMB0125-1000702"));
             }
         }
+    }
+    /// MaxiCode is drawn as hexagons around a bullseye; rxing reads it from the bare symbol.
+    #[test]
+    fn maxicode_and_micropdf417_render() {
+        use rxing::{BarcodeFormat as R, DecodeHints};
+        let font = load_font().unwrap();
+        let mut e = element(Kind::Barcode, "LL Studio 1Z999AA10123456784", 0., 0., 28.14, 26.91);
+        e.barcode_format = BarcodeFormat::MaxiCode;
+        let p = Project { width: 28.14, height: 26.91, elements: vec![e], ..Default::default() };
+        let img = render(&p, Calibration::default(), 300., &font, false).unwrap();
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bench/out");
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = img.save(dir.join("maxicode.png"));
+        let luma: Vec<u8> = img.pixels().map(|p| p[0]).collect();
+        let hints = DecodeHints { PureBarcode: Some(true), ..Default::default() };
+        let decoded = rxing::helpers::detect_in_luma_with_hints(luma, img.width(), img.height(), Some(R::MAXICODE), &mut hints.clone())
+            .expect("MaxiCode did not scan");
+        assert!(decoded.getText().contains("LL Studio 1Z999AA10123456784"), "{}", decoded.getText());
+
+        // MicroPDF417: rows two modules tall, a few columns wide.
+        let m = barcode_matrix(&BarcodeFormat::MicroPdf417, "LMB0125-1000702").unwrap();
+        assert!(m.width() >= 38 && m.height() >= 22 && m.height() % 2 == 0, "{}x{}", m.width(), m.height());
+        assert!(barcode_matrix(&BarcodeFormat::DataBarLimited, "15012345678907").is_ok());
+        assert!(barcode_matrix(&BarcodeFormat::DataBarLimited, "25012345678903").is_err());
     }
     #[test]
     fn alignment_sheet_has_numbered_ruler() {
