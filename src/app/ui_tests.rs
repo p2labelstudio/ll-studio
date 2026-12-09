@@ -520,6 +520,7 @@ fn editions_add_a_sign_in_method_people_can_see() {
         h.state_mut().force_sign_in_gate = true;
         h.run_steps(4);
     }
+    shot(&mut h, "17-sign-in-gate");
     let button = h.get_by_label("Edition sign-in");
     let bottom = button.bounding_box().map_or(f64::MAX, |b| b.y1);
     assert!(bottom < 980., "the button is on screen, not pushed below the form (bottom {bottom})");

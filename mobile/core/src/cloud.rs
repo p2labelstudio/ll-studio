@@ -117,6 +117,7 @@ fn status(cloud: &Cloud) -> Value {
         // the community edition: it asks for a server).
         "server": cloud.service(), "custom_server": cloud.custom_server(),
         "default_server": label_studio::sync::default_service(),
+        "cloud_server": label_studio::sync::CLOUD_SERVICE,
     })
 }
 

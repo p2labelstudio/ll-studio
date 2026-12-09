@@ -825,8 +825,12 @@ impl App {
                         .show(ui, |ui| {
                             ui.set_width(400.);
                             ui.vertical_centered(|ui| {
-                                ui.add(theme::icon_image(ui, "tag", 34., pal.accent));
-                                ui.heading(egui::RichText::new("LL Studio").strong());
+                                ui.add(
+                                    egui::Image::new(egui::include_image!("../../assets/brand/tile-light.svg"))
+                                        .fit_to_exact_size(egui::vec2(48., 48.)),
+                                );
+                                ui.add_space(4.);
+                                ui.heading(egui::RichText::new("Sign in to LL Studio").strong());
                                 ui.label(
                                     egui::RichText::new(
                                         "Sign in to start designing and printing labels.",
@@ -844,6 +848,7 @@ impl App {
                                 let details = self.cloud.plan_details().cloned();
                                 let extension = &mut self.ext;
                                 let mut outcome = None;
+                                self.cloud.in_gate = true;
                                 self.cloud.ui_with(ui, &self.library, &mut |ui, email| {
                                     let cx = ext::Cx { ctx: &frame_ctx, cloud: &handle, plan: &plan, details: details.as_ref(), signed_in: false };
                                     if let Some(done) = extension.sign_in(ui, &cx, email) {

@@ -57,6 +57,11 @@ pub fn desktop_folder() -> PathBuf {
     base.join("Label Studio").join("Cloud")
 }
 
+/// LL Studio Cloud, the hosted service. Every edition may sign in to it; the community
+/// edition asks first whether to use it or a server of your own. New accounts there start
+/// a 14-day trial and then keep the free plan.
+pub const CLOUD_SERVICE: &str = "https://api.p2label.com";
+
 /// The service a build connects to by default: `LL_SYNC_URL` at build time (official
 /// builds set their cloud), else none: the community edition asks for a server.
 pub fn default_service() -> String {

@@ -3,6 +3,16 @@ package com.lumevo.labelstudio.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.font.FontWeight
+import com.lumevo.labelstudio.R
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -60,7 +70,7 @@ fun GoogleSignIn(s: AppState) {
         clientId = offer?.optString("clientId")?.takeIf { it.isNotEmpty() && it != "null" }
     }
     if (!available) return
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (!waiting) {
             OutlinedButton({
                 scope.launch {
@@ -99,11 +109,20 @@ fun GoogleSignIn(s: AppState) {
                     }
                     waiting = false
                 }
-            }, Modifier.fillMaxWidth()) { Text("Continue with Google") }
-            Text("Works with LL Studio Cloud accounts (p2label.com).", color = pal.muted, style = MaterialTheme.typography.bodySmall)
+            }, Modifier.fillMaxWidth().height(50.dp), border = androidx.compose.foundation.BorderStroke(1.dp, pal.border)) {
+                androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_google), null, Modifier.size(20.dp))
+                Spacer(Modifier.width(12.dp))
+                Text("Continue with Google", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+            }
         } else {
             Text("Finish signing in with Google in your browser…", color = pal.muted)
             TextButton({ waiting = false }) { Text("Cancel") }
+        }
+        // "or", before the email and password.
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            HorizontalDivider(Modifier.weight(1f), color = pal.border)
+            Text("or", Modifier.padding(horizontal = 12.dp), color = pal.muted, style = MaterialTheme.typography.bodySmall)
+            HorizontalDivider(Modifier.weight(1f), color = pal.border)
         }
     }
 }

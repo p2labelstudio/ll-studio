@@ -244,6 +244,10 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     var server by mutableStateOf("")
     var customServer by mutableStateOf(false)
     var defaultServer by mutableStateOf("")
+    /** LL Studio Cloud's address (the official builds' default; a choice in the community edition). */
+    var cloudServer by mutableStateOf("")
+    /** Signing in to LL Studio Cloud (its Google sign-in and trial), not a server of your own. */
+    val onCloud get() = cloudServer.isNotEmpty() && server.trimEnd('/') == cloudServer
     /** Which edition screen [Screen.EditionPage] shows. */
     var editionScreen by mutableStateOf("")
     var history by mutableStateOf<List<PrintRecord>>(emptyList())
@@ -1070,6 +1074,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         server = o.optString("server")
         customServer = o.optBoolean("custom_server")
         defaultServer = o.optString("default_server")
+        cloudServer = o.optString("cloud_server").trimEnd('/')
     }
 
     /** Chooses the server (signed out only): "" is the build's own, else a self-hosted address. */
