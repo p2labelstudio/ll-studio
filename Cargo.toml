@@ -23,6 +23,8 @@ ab_glyph = "0.2"
 qrcode = { version = "0.14", default-features = false }
 rfd = { version = "0.15", optional = true }
 rxing = { version = "0.9.3", default-features = false, features = ["encoders", "encoding_rs", "oned", "datamatrix", "pdf417", "aztec"] }
+# GS1 DataBar, MicroPDF417 and MaxiCode encoders (rxing has none for these).
+anyd = { version = "=0.3.1", default-features = false, features = ["std", "encode", "databar", "pdf417", "maxicode"] }
 calamine = "0.36.1"
 csv = "1.4"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -55,7 +57,7 @@ eframe = { version = "0.31.1", optional = true, default-features = false, featur
 [dev-dependencies]
 egui_kittest = { version = "0.31.1", features = ["wgpu", "snapshot", "eframe"] }
 # Decoders verify that rendered codes scan; test builds only.
-rxing = { version = "0.9.3", default-features = false, features = ["encoders", "decoders", "encoding_rs", "oned", "qrcode", "datamatrix", "pdf417", "aztec"] }
+rxing = { version = "0.9.3", default-features = false, features = ["encoders", "decoders", "encoding_rs", "oned", "qrcode", "datamatrix", "pdf417", "aztec", "maxicode"] }
 
 [profile.release]
 opt-level = 2

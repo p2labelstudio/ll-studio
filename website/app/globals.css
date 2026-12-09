@@ -2812,7 +2812,7 @@ iframe.tour-video {
 .oss-list li {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   padding: 24px;
   border-radius: var(--r);
   background: var(--surface);
@@ -2844,4 +2844,22 @@ iframe.tour-video {
 .dl-grid.dl-grid-3 .dl {
   grid-column: auto;
   min-height: 19rem;
+}
+
+.oss-list h3.oss-name {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  line-height: 1.15;
+}
+.oss-name :is(svg, img) {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+/* A rounded square looks bigger than the round marks beside it. */
+.oss-name img[src$="orion.svg"] {
+  width: 22px;
+  height: 22px;
+  margin-inline: 1px;
 }

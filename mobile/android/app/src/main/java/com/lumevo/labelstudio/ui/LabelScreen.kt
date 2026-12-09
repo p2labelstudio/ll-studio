@@ -75,7 +75,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.lumevo.labelstudio.R
 import com.lumevo.labelstudio.core.LabelInfo
+import com.lumevo.labelstudio.core.Engine
+import com.lumevo.labelstudio.print.Language
 import com.lumevo.labelstudio.print.Link
+import com.lumevo.labelstudio.print.Printer
 import com.lumevo.labelstudio.core.Obj
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -392,6 +395,10 @@ fun LinkStatus(s: AppState) {
                 null -> return
             }
         }
+        p.link == Link.Tcp && (p.language == Language.Zpl || p.language == Language.Tspl) -> {
+            NetworkStatus(s, p)
+            return
+        }
         p.link != Link.Ble && p.link != Link.Classic -> return
         s.linking -> Triple("Connecting…", pal.muted, "Connecting to ${p.name}")
         s.linked.equals(p.address, ignoreCase = true) -> Triple("Connected", pal.success, "${p.name} is connected")
@@ -407,6 +414,36 @@ fun LinkStatus(s: AppState) {
             Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(color))
             Spacer(Modifier.width(5.dp))
             Text(text, color = color, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        }
+    }
+}
+
+/**
+ * What a network Zebra or TSPL printer says about itself (ready, out of paper, head open…),
+ * asked every 15 seconds while the print panel is open and never while a job is sending.
+ */
+@Composable
+private fun NetworkStatus(s: AppState, p: Printer) {
+    var status by remember(p.address) { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var problem by remember(p.address) { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(p.address, p.language, s.printing) {
+        while (!s.printing) {
+            Engine.cloud("printer_status", JSONObject().put("address", p.address).put("language", p.language.code))
+                .onSuccess { r -> JSONObject(r).let { status = it.optBoolean("ready") to it.optString("text"); problem = null } }
+                .onFailure { problem = it.message ?: "No answer"; status = null }
+            kotlinx.coroutines.delay(15_000)
+        }
+    }
+    val (text, color, tip) = when {
+        status != null -> Triple(status!!.second, if (status!!.first) pal.success else pal.danger, "What ${p.name} reports about itself")
+        problem != null -> Triple("No status", pal.muted, problem!!)
+        else -> return
+    }
+    Tip(tip) {
+        Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(color))
+            Spacer(Modifier.width(5.dp))
+            Text(text, color = color, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

@@ -19,6 +19,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.lumevo.labelstudio.core.Engine
 import org.json.JSONObject
 
@@ -31,28 +38,51 @@ fun siteUrl(service: String): String {
 }
 
 /**
- * "Continue with Google": the browser signs in at Google through LL Studio Cloud, and the app
- * picks up the session with a one-time poll code. Shown only when the server offers it (LL Studio
- * Cloud does; a self-hosted server usually does not).
+ * "Continue with Google": the phone's own Google account picker (Credential Manager) gives an
+ * ID token for the server's web client, which the server checks and turns into a session.
+ * Without Google Play services, or on a server that does not name its client, the browser
+ * signs in at Google instead and the app picks up the session with a one-time poll code.
+ * Shown only when the server offers it (LL Studio Cloud does; a self-hosted server usually not).
  */
 @Composable
 fun GoogleSignIn(s: AppState) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var available by remember { mutableStateOf(false) }
+    var clientId by remember { mutableStateOf<String?>(null) }
     var waiting by remember { mutableStateOf(false) }
     LaunchedEffect(s.server) {
         // Quietly: a server without it (or no network) just hides the button.
-        available = runCatching {
-            Engine.cloud("call_public", JSONObject().put("kind", "query").put("path", "google:available").put("args", JSONObject())).getOrNull()
-                ?.let(::JSONObject)?.optBoolean("google") == true
-        }.getOrDefault(false)
+        val offer = runCatching {
+            Engine.cloud("call_public", JSONObject().put("kind", "query").put("path", "google:available").put("args", JSONObject())).getOrNull()?.let(::JSONObject)
+        }.getOrNull()
+        available = offer?.optBoolean("google") == true
+        clientId = offer?.optString("clientId")?.takeIf { it.isNotEmpty() && it != "null" }
     }
     if (!available) return
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (!waiting) {
             OutlinedButton({
                 scope.launch {
+                    val web = clientId
+                    if (web != null) {
+                        val token = try {
+                            val request = GetCredentialRequest.Builder().addCredentialOption(GetSignInWithGoogleOption.Builder(web).build()).build()
+                            val credential = CredentialManager.create(context).getCredential(context, request).credential
+                            if (credential is CustomCredential && credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                                GoogleIdTokenCredential.createFrom(credential.data).idToken
+                            } else null
+                        } catch (_: GetCredentialCancellationException) {
+                            return@launch
+                        } catch (_: GetCredentialException) {
+                            null // No Google Play services or no account picker: the browser below.
+                        }
+                        if (token != null) {
+                            val r = s.call("action", "google:withIdToken", JSONObject().put("idToken", token).put("device", android.os.Build.MODEL), signedIn = false)?.let(::JSONObject)
+                            r?.optString("token")?.takeIf { it.isNotEmpty() }?.let { s.adoptSession(it, r.optString("email")) }
+                            return@launch
+                        }
+                    }
                     val poll = java.util.UUID.randomUUID().toString() + java.util.UUID.randomUUID().toString()
                     val device = java.net.URLEncoder.encode(android.os.Build.MODEL, "UTF-8")
                     openLink(context, "${siteUrl(s.server)}/google/start?poll=$poll&device=$device")

@@ -75,6 +75,16 @@ pub enum BarcodeFormat {
     Msi,
     /// Plessey: hexadecimal digits, for older library and shelf systems.
     Plessey,
+    /// GS1 DataBar Omnidirectional: a GTIN (13 or 14 digits) on fresh food and coupons.
+    DataBar,
+    /// GS1 DataBar Limited: a smaller GTIN symbol (indicator digit 0 or 1) for small items.
+    DataBarLimited,
+    /// GS1 DataBar Expanded: GS1 elements ("(01)…(3103)…(17)…") for weight and dates.
+    DataBarExpanded,
+    /// MicroPDF417: a small stacked code for little labels.
+    MicroPdf417,
+    /// MaxiCode: the fixed-size hexagon code on parcel labels (mode 4, any text).
+    MaxiCode,
 }
 impl BarcodeFormat {
     pub const ALL: &'static [Self] = &[
@@ -96,6 +106,11 @@ impl BarcodeFormat {
         Self::Code11,
         Self::Msi,
         Self::Plessey,
+        Self::DataBar,
+        Self::DataBarLimited,
+        Self::DataBarExpanded,
+        Self::MicroPdf417,
+        Self::MaxiCode,
     ];
     pub fn label(&self) -> &'static str {
         match self {
@@ -117,14 +132,19 @@ impl BarcodeFormat {
             Self::Code11 => "Code 11",
             Self::Msi => "MSI",
             Self::Plessey => "Plessey",
+            Self::DataBar => "GS1 DataBar",
+            Self::DataBarLimited => "GS1 DataBar Limited",
+            Self::DataBarExpanded => "GS1 DataBar Expanded",
+            Self::MicroPdf417 => "MicroPDF417",
+            Self::MaxiCode => "MaxiCode",
         }
     }
     pub fn is_2d(&self) -> bool {
-        matches!(self, Self::DataMatrix | Self::Pdf417 | Self::Aztec | Self::Gs1DataMatrix)
+        matches!(self, Self::DataMatrix | Self::Pdf417 | Self::Aztec | Self::Gs1DataMatrix | Self::MicroPdf417 | Self::MaxiCode)
     }
     /// Content is GS1 element strings ("(01)09501101530003(17)261231").
     pub fn is_gs1(&self) -> bool {
-        matches!(self, Self::Gs1_128 | Self::Gs1DataMatrix)
+        matches!(self, Self::Gs1_128 | Self::Gs1DataMatrix | Self::DataBarExpanded)
     }
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug, Default)]

@@ -124,5 +124,9 @@ dependencies {
     // Barcode scanning (Google's scanner screen: no camera permission) and reading text from photos.
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
+    // "Continue with Google" with the phone's own account picker (Credential Manager).
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
