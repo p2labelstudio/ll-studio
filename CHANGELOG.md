@@ -6,6 +6,8 @@ Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` tur
 section into the release.
 
 ## Unreleased
+
+## 0.9.2 (2026-12-09)
 Google sign-in with your phone's own account picker, GS1 DataBar, MicroPDF417 and MaxiCode, and the LL logo as the app icon.
 
 - **Continue with Google, done in the app:** on Android the phone's own Google account picker
