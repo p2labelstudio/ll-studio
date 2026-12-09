@@ -96,10 +96,10 @@ export default function Download() {
           <span className="dl-tag dl-tag-open">Open source · AGPL-3.0</span>
           <h2 id="oss-h">Community edition</h2>
           <p className="muted">
-            Free, for people who run their own server. The same designer and printing, with no account with us; sync and teams need{" "}
-            <Link href="/self-host" className="link">your own server</Link>.
+            Free and open source. The same designer and printing; for sync and teams, sign in to{" "}
+            <Link href="/self-host" className="link">your own server</Link> or to LL Studio Cloud (a 14-day trial, then the free plan).
           </p>
-          <p className="dl-warn">It does not sign in to LL Studio Cloud accounts or the 14-day trial: for those, use an official app above.</p>
+          <p className="dl-warn">Paid plan features (live data, schedules, the print API, single sign-on) are in the official apps above.</p>
         </div>
         <ul className="oss-list">
           <li data-rv>

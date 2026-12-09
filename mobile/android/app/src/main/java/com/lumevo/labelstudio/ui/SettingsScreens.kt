@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.imePadding
@@ -183,35 +186,21 @@ fun SettingsTab(s: AppState) {
 @Composable
 fun AccountScreen(s: AppState, gate: Boolean = false) {
     val context = LocalContext.current
-    var creating by remember { mutableStateOf(false) }
-    var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("") }
-    var company by remember { mutableStateOf("") }
-    var again by remember { mutableStateOf("") }
     var summary by remember { mutableStateOf<JSONObject?>(null) }
     var deleting by remember { mutableStateOf(false) }
-    // Forgotten password: 0 no, 1 asking for a code, 2 code sent.
-    var resetting by remember { mutableIntStateOf(0) }
-    var code by remember { mutableStateOf("") }
     var changing by remember { mutableStateOf(false) }
     var current by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     LaunchedEffect(s.signedIn, s.lastSync) { summary = if (s.signedIn) s.accountSummary() else null }
     Column(Modifier.fillMaxSize().background(pal.raised).then(if (gate) Modifier.systemBarsPadding().imePadding() else Modifier)) {
         if (!gate) TopBar(T("Account"), s::back)
+        if (!s.signedIn) {
+            SignInForm(s, gate, Modifier.weight(1f))
+            return@Column
+        }
         SyncRefresh(s, Modifier.weight(1f)) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (gate) {
-                Spacer(Modifier.height(24.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Ic(R.drawable.ic_tag, null, Modifier.size(32.dp), tint = pal.accent)
-                    Spacer(Modifier.width(10.dp))
-                    Text("LL Studio", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                }
-                Text("Sign in to start designing and printing labels. LL Studio is free.", color = pal.muted)
-                Spacer(Modifier.height(8.dp))
-            }
             if (s.signedIn) {
                 Text(s.email.orEmpty(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(if (s.plan.source == "trial") s.plan.title else "${s.plan.name} plan", color = pal.accent, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { s.screen = Screen.Plan })
@@ -252,62 +241,6 @@ fun AccountScreen(s: AppState, gate: Boolean = false) {
                 }
                 OutlinedButton({ s.signOut() }, Modifier.fillMaxWidth()) { Text(T("Sign out")) }
                 TextButton({ deleting = true }) { Text("Delete account", color = pal.danger) }
-            } else {
-                Text(if (creating) "Create an account" else T("Sign in"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text("One account keeps your labels, printers, data files and print history the same on this phone and on LL Studio for Windows.", color = pal.muted)
-                ServerChoice(s)
-                if (resetting > 0) {
-                    Text("Reset your password", fontWeight = FontWeight.SemiBold)
-                    OutlinedTextField(email, { email = it.trim() }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
-                    if (resetting == 1) {
-                        Button({ scope.launch { if (s.requestReset(email)) { resetting = 2; s.say("If the address has an account, a code is on its way. It works for 30 minutes.") } } }, enabled = email.contains('@'), modifier = Modifier.fillMaxWidth()) { Text("Email me a code") }
-                    } else {
-                        OutlinedTextField(code, { code = it.trim() }, label = { Text("Code from the email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(password, { password = it }, label = { Text("New password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), supportingText = { Text("At least 8 characters") }, modifier = Modifier.fillMaxWidth())
-                        Button({ s.resetPassword(email, code, password) { ok -> if (ok) { resetting = 0; code = ""; password = "" } } }, enabled = code.length >= 6 && password.length >= 8 && !s.syncing, modifier = Modifier.fillMaxWidth()) { Text("Set password and sign in") }
-                    }
-                    TextButton({ resetting = 0 }) { Text("Back to sign in") }
-                    return@Column
-                }
-                GoogleSignIn(s)
-                if (creating) {
-                    OutlinedTextField(
-                        name, { name = it }, label = { Text("Your name") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words), modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                OutlinedTextField(email, { email = it.trim() }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(
-                    password, { password = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth(),
-                    supportingText = { if (creating) Text("At least 8 characters") },
-                )
-                if (creating) {
-                    OutlinedTextField(
-                        again, { again = it }, label = { Text("Password again") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                        isError = again.isNotEmpty() && again != password, modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        company, { company = it }, label = { Text("Company (optional)") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words), modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                Button(
-                    {
-                        s.signIn(email, password, creating, name, company) { ok, confirm ->
-                            if (ok || confirm) { password = ""; again = "" }
-                            // A new account waits for its emailed link: sign in after opening it.
-                            if (confirm) creating = false
-                        }
-                    },
-                    enabled = !s.syncing && email.contains('@') && password.length >= (if (creating) 8 else 1) && (!creating || (again == password && name.isNotBlank())),
-                    colors = ButtonDefaults.buttonColors(containerColor = pal.accent),
-                    modifier = Modifier.fillMaxWidth().height(50.dp),
-                ) { Text(if (s.syncing) "Please wait…" else if (creating) "Create account" else T("Sign in"), fontWeight = FontWeight.SemiBold) }
-                TextButton({ creating = !creating }, Modifier.fillMaxWidth()) { Text(if (creating) "I already have an account" else "New here? Create an account") }
-                if (!creating) TextButton({ resetting = 1 }, Modifier.fillMaxWidth()) { Text("Forgot your password?") }
-                com.lumevo.labelstudio.edition.current.SignInExtras(s, email)
-                if (gate) TextButton({ sendFeedback(context, "Help signing in", "") }) { Text("Trouble signing in? ${BuildConfig.SUPPORT_EMAIL}") }
             }
         }
         }
@@ -479,23 +412,161 @@ fun WidgetsScreen(s: AppState) {
     }
 }
 
-/** Sign-in: LL Studio Cloud (when this build has it) or your own server's address. */
+/**
+ * Signing in (or making an account), on one screen that fits without scrolling: the logo,
+ * Google (LL Studio Cloud only), email and password, and at the foot which server this is,
+ * with the switch to your own server (or, in the community edition, to LL Studio Cloud).
+ */
 @Composable
-fun ServerChoice(s: AppState) {
-    var own by remember(s.customServer, s.defaultServer) { mutableStateOf(s.customServer || s.defaultServer.isEmpty()) }
-    var address by remember(s.server) { mutableStateOf(if (s.customServer) s.server else "") }
-    if (s.defaultServer.isNotEmpty()) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(!own, { own = false; if (s.customServer) s.setServer("") }, label = { Text("LL Studio Cloud") })
-            FilterChip(own, { own = true }, label = { Text("Your own server") })
+fun SignInForm(s: AppState, gate: Boolean, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var creating by remember { mutableStateOf(false) }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var company by remember { mutableStateOf("") }
+    // Forgotten password: 0 no, 1 asking for a code, 2 code sent.
+    var resetting by remember { mutableIntStateOf(0) }
+    var code by remember { mutableStateOf("") }
+    // Your own server: chosen at the foot; Google and single sign-on are LL Studio Cloud's.
+    var own by remember(s.server, s.cloudServer) { mutableStateOf(!s.onCloud) }
+    var address by remember(s.server) { mutableStateOf(if (s.customServer && !s.onCloud) s.server else "") }
+    val field = Modifier.fillMaxWidth()
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxWidth()) {
+        val screen = maxHeight
+        Column(
+            Modifier.fillMaxWidth().heightIn(min = screen).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // ---------------- the logo and what this is ----------------
+                // On a tall screen the form sits a little lower, so the middle is not empty.
+                Spacer(Modifier.height(((screen - 680.dp) / 3).coerceIn(0.dp, 96.dp)))
+                androidx.compose.foundation.Image(
+                    androidx.compose.ui.res.painterResource(R.drawable.ic_logo_tile), "LL Studio",
+                    Modifier.size(52.dp).border(1.dp, pal.border, RoundedCornerShape(12.dp)),
+                )
+                Text(
+                    when { resetting > 0 -> "Reset your password"; creating -> "Create your account"; else -> "Sign in to LL Studio" },
+                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    when {
+                        resetting > 0 -> "We email you a code to set a new password."
+                        creating && !own -> "Free to start, with a 14-day trial of every feature."
+                        else -> "Your labels, printers and data, the same on this phone and your computer."
+                    },
+                    color = pal.muted,
+                )
+                Spacer(Modifier.height(4.dp))
+
+                if (resetting > 0) {
+                    OutlinedTextField(email, { email = it.trim() }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = field)
+                    if (resetting == 1) {
+                        Button(
+                            { scope.launch { if (s.requestReset(email)) { resetting = 2; s.say("If the address has an account, a code is on its way. It works for 30 minutes.") } } },
+                            enabled = email.contains('@'), colors = ButtonDefaults.buttonColors(containerColor = pal.accent), modifier = field.height(50.dp),
+                        ) { Text("Email me a code", fontWeight = FontWeight.SemiBold) }
+                    } else {
+                        OutlinedTextField(code, { code = it.trim() }, label = { Text("Code from the email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = field)
+                        OutlinedTextField(password, { password = it }, label = { Text("New password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), supportingText = { Text("At least 8 characters") }, modifier = field)
+                        Button(
+                            { s.resetPassword(email, code, password) { ok -> if (ok) { resetting = 0; code = ""; password = "" } } },
+                            enabled = code.length >= 6 && password.length >= 8 && !s.syncing, colors = ButtonDefaults.buttonColors(containerColor = pal.accent), modifier = field.height(50.dp),
+                        ) { Text("Set password and sign in", fontWeight = FontWeight.SemiBold) }
+                    }
+                    TextButton({ resetting = 0 }, Modifier.fillMaxWidth()) { Text("Back to sign in") }
+                } else {
+                    // ---------------- Google (LL Studio Cloud) or the server's address ----------------
+                    if (!own) GoogleSignIn(s) else {
+                        OutlinedTextField(
+                            address, { address = it.trim() }, label = { Text("Your server's address") }, placeholder = { Text("192.168.1.20:3210") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = field,
+                            supportingText = { Text("Your own LL Studio server (server/README.md on GitHub)") },
+                        )
+                    }
+                    if (creating) {
+                        OutlinedTextField(name, { name = it }, label = { Text("Your name") }, singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words), modifier = field)
+                    }
+                    OutlinedTextField(email, { email = it.trim() }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = field)
+                    OutlinedTextField(
+                        password, { password = it }, label = { Text("Password") }, singleLine = true,
+                        visualTransformation = if (showPassword) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = field,
+                        trailingIcon = {
+                            androidx.compose.material3.IconButton({ showPassword = !showPassword }) {
+                                Ic(if (showPassword) R.drawable.ic_eye_off else R.drawable.ic_eye, if (showPassword) "Hide password" else "Show password", tint = pal.muted)
+                            }
+                        },
+                        supportingText = if (creating) ({ Text("At least 8 characters") }) else null,
+                    )
+                    if (creating) {
+                        OutlinedTextField(company, { company = it }, label = { Text("Company (optional)") }, singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words), modifier = field)
+                    }
+                    Button(
+                        {
+                            scope.launch {
+                                // Your own server: its address is used as the sign-in starts.
+                                if (own && address.trimEnd('/') != s.server.trimEnd('/')) {
+                                    s.setServer(address).join()
+                                    if (!s.customServer || s.onCloud) return@launch
+                                }
+                                s.signIn(email, password, creating, name, company) { ok, confirm ->
+                                    if (ok || confirm) password = ""
+                                    // A new account waits for its emailed link: sign in after opening it.
+                                    if (confirm) creating = false
+                                }
+                            }
+                        },
+                        enabled = !s.syncing && (if (own) address.isNotBlank() else s.onCloud) && email.contains('@') && password.length >= (if (creating) 8 else 1) && (!creating || name.isNotBlank()),
+                        colors = ButtonDefaults.buttonColors(containerColor = pal.accent),
+                        modifier = field.height(50.dp),
+                    ) { Text(if (s.syncing) "Please wait…" else if (creating) "Create account" else T("Sign in"), fontWeight = FontWeight.SemiBold) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        val edge = PaddingValues(horizontal = 0.dp)
+                        TextButton({ creating = !creating }, contentPadding = edge) { Text(if (creating) "I have an account" else "Create account") }
+                        if (!creating) TextButton({ resetting = 1 }, contentPadding = edge) { Text("Forgot password?") }
+                    }
+                    if (!own) com.lumevo.labelstudio.edition.current.SignInExtras(s, email)
+                }
+            }
+
+            // ---------------- which server, and help ----------------
+            Column(Modifier.fillMaxWidth().padding(top = 16.dp).then(if (gate) Modifier else Modifier.navigationBarsPadding()), horizontalAlignment = Alignment.CenterHorizontally) {
+                HorizontalDivider(color = pal.border)
+                Spacer(Modifier.height(4.dp))
+                val small = MaterialTheme.typography.bodySmall
+                if (own) {
+                    if (s.cloudServer.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            {
+                                own = false
+                                s.setServer(if (s.defaultServer.trimEnd('/') == s.cloudServer) "" else s.cloudServer)
+                            },
+                            Modifier.fillMaxWidth(), border = androidx.compose.foundation.BorderStroke(1.dp, pal.border),
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("No server? Use LL Studio Cloud", fontWeight = FontWeight.SemiBold)
+                                if (s.defaultServer.isEmpty()) Text("14-day trial of every feature, then free", color = pal.muted, style = small)
+                            }
+                        }
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Signing in to LL Studio Cloud ·", color = pal.muted, style = small)
+                        TextButton({ own = true }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                            Text("Use your own server", style = small, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+                if (gate) TextButton({ sendFeedback(context, "Help signing in", "") }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    Text("Trouble signing in? ", color = pal.muted, style = small)
+                    Text(BuildConfig.SUPPORT_EMAIL, style = small, fontWeight = FontWeight.Medium)
+                }
+            }
         }
     }
-    if (!own) return
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(address, { address = it.trim() }, label = { Text("Server address") }, placeholder = { Text("192.168.1.20:3210") }, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.weight(1f))
-        Spacer(Modifier.width(8.dp))
-        Button({ s.setServer(address) }, enabled = address.isNotBlank()) { Text("Use") }
-    }
-    Text(if (s.server.isEmpty()) "Run your own LL Studio server (see server/README.md), then enter its address." else "Signing in to ${s.server}", color = pal.muted, style = MaterialTheme.typography.bodySmall)
 }

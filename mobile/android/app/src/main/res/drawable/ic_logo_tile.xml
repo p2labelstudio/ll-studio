@@ -1,0 +1,10 @@
+<!-- The LL Studio logo tile (assets/brand: the cyan mark on a black rounded square), the same
+     as the app icon and p2label.com. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="56dp" android:height="56dp" android:viewportWidth="64" android:viewportHeight="64">
+    <path android:fillColor="#FF000000" android:pathData="M14,0H50A14,14 0,0 1,64 14V50A14,14 0,0 1,50 64H14A14,14 0,0 1,0 50V14A14,14 0,0 1,14 0Z" />
+    <group android:translateX="5.12" android:translateY="5.12" android:scaleX="0.84" android:scaleY="0.84">
+        <path android:fillColor="#FF93F1F7" android:fillType="evenOdd"
+            android:pathData="M13,13H51A7,7 0,0 1,58 20V27A5,5 0,0 0,58 37V44A7,7 0,0 1,51 51H13A7,7 0,0 1,6 44V37A5,5 0,0 0,6 27V20A7,7 0,0 1,13 13ZM16,19V43H30V36H23V19ZM35,27V43H49V36H42V27Z" />
+    </group>
+</vector>

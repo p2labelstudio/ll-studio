@@ -6,7 +6,7 @@ Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` tur
 section into the release.
 
 ## Unreleased
-Google sign-in with your phone's own account picker, GS1 DataBar, MicroPDF417 and MaxiCode, and the LL logo as the app icon.
+A new sign-in page with Google's own account picker, GS1 DataBar, MicroPDF417 and MaxiCode, and the LL logo as the app icon.
 
 - **Continue with Google, done in the app:** on Android the phone's own Google account picker
   opens instead of the browser. On Windows and Linux the browser still shows Google's page
@@ -15,6 +15,10 @@ Google sign-in with your phone's own account picker, GS1 DataBar, MicroPDF417 an
   barcodes, also when opening a Zebra ZPL file.
 - **Printer status on Android:** network Zebra and TSPL printers show whether they are ready,
   out of paper or ribbon, open or paused.
+- **A clearer sign-in page:** Google first, then email and password; "Use your own server" moved
+  to the foot, and Google is hidden when a server of your own is chosen. The page fits the screen.
+- **The community edition can use LL Studio Cloud:** a 14-day trial of every feature, then the
+  free plan, or your own server as before.
 - **New app icon:** the LL label logo from p2label.com, on Windows, Linux and Android.
 - **Fields asked at print:** an empty field now stops the print (and says which), so no label
   goes out with a blank; the fields line up with the rest of the print panel.

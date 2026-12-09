@@ -16,7 +16,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Where suggestions and problem reports go.
-const SUPPORT_EMAIL: &str = "support@example.com";
+const SUPPORT_EMAIL: &str = "support@p2label.com";
 /// Where people who like LL Studio can review it.
 const REVIEW_URL: &str = "https://www.g2.com/products/ll-studio/take_survey";
 
@@ -73,6 +73,8 @@ pub struct CloudPanel {
     /// The server field on the sign-in page, and whether "Your own server" is chosen.
     server_input: String,
     own_server: bool,
+    /// Drawn as the first screen (the sign-in gate): only the form, no settings around it.
+    pub in_gate: bool,
     /// Forgotten password: None, or whether the code was sent.
     reset: Option<bool>,
     reset_code: String,
@@ -184,6 +186,7 @@ impl CloudPanel {
             plan_checked: None,
             server_input: String::new(),
             own_server: false,
+            in_gate: false,
             reset: None,
             reset_code: String::new(),
             change_open: false,
@@ -195,8 +198,11 @@ impl CloudPanel {
                 let c = panel.cloud();
                 (c.custom_server(), c.service().to_string())
             };
-            panel.own_server = custom || crate::sync::default_service().is_empty();
-            panel.server_input = if custom { service } else { String::new() };
+            // LL Studio Cloud, unless a server of your own is set (the community edition
+            // starts with your own server; LL Studio Cloud is one choice away).
+            let on_cloud = service.trim_end_matches('/') == crate::sync::CLOUD_SERVICE;
+            panel.own_server = !on_cloud && (custom || crate::sync::default_service().is_empty());
+            panel.server_input = if custom && !on_cloud { service } else { String::new() };
         }
         panel.refresh();
         panel
@@ -251,20 +257,14 @@ impl CloudPanel {
     /// The server chosen on the sign-in page: shows the field, applies a change.
     fn server_choice(&mut self, ui: &mut egui::Ui) {
         let pal = theme::palette(ui.ctx());
-        if !crate::sync::default_service().is_empty() {
-            ui.horizontal(|ui| {
-                let mut own = self.own_server;
-                ui.radio_value(&mut own, false, "LL Studio Cloud");
-                ui.radio_value(&mut own, true, "Your own server");
-                if own != self.own_server {
-                    self.own_server = own;
-                    if !own {
-                        let _ = self.cloud().set_server("");
-                    }
+        let community = crate::sync::default_service().is_empty();
+        if !self.own_server {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Signing in to LL Studio Cloud ·").color(pal.muted).small());
+                if ui.link(RichText::new("Use your own server").small()).clicked() {
+                    self.own_server = true;
                 }
             });
-        }
-        if !self.own_server {
             return;
         }
         let current = self.cloud().service().to_string();
@@ -293,12 +293,21 @@ impl CloudPanel {
             ui.colored_label(pal.danger, e);
         }
         let current = self.cloud().service().to_string();
-        let note = if current.is_empty() {
-            "Run your own LL Studio server (see server/README.md), then enter its address.".to_string()
+        let note = if current.is_empty() || current.trim_end_matches('/') == crate::sync::CLOUD_SERVICE {
+            "Your own LL Studio server (see server/README.md), then Use.".to_string()
         } else {
             format!("Signing in to {current}")
         };
         ui.label(RichText::new(note).color(pal.muted).small());
+        ui.add_space(4.);
+        // LL Studio Cloud: the build's own default when that is it, else its address.
+        if ui.link("No server? Use LL Studio Cloud").clicked() {
+            self.own_server = false;
+            let _ = self.cloud().set_server(if community { crate::sync::CLOUD_SERVICE } else { "" });
+        }
+        if community {
+            ui.label(RichText::new("A 14-day trial of every feature, then the free plan.").color(pal.muted).small());
+        }
     }
 
     /// "Forgot your password?": an emailed code, then a new password.
@@ -644,10 +653,135 @@ impl CloudPanel {
             .show(ui, |ui| self.page(ui, library, more));
     }
 
+    /// Signing in or making an account: Google (LL Studio Cloud only), email and password,
+    /// an edition's other methods (`more`), and at the foot which server this is.
+    fn sign_in_form(&mut self, ui: &mut egui::Ui, library: &Library, more: &mut dyn FnMut(&mut egui::Ui, &str)) {
+        let ctx = ui.ctx().clone();
+        // Google signs in to LL Studio Cloud accounts only.
+        if self.reset.is_none() && !self.own_server {
+            match self.google.ui(ui, &self.cloud, &device_name()) {
+                Some(super::google::Outcome::Done(text)) => {
+                    self.signed_in_elsewhere(&ctx, library);
+                    self.note = Some((text, false));
+                }
+                Some(super::google::Outcome::Failed(text)) => self.note = Some((text, true)),
+                None => {}
+            }
+        }
+        if self.reset.is_some() {
+            self.reset_form(ui, &ctx);
+            if self.busy() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(self.stage);
+                });
+            }
+            return;
+        }
+        if self.creating {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.name)
+                    .hint_text("Your name")
+                    .desired_width(f32::INFINITY),
+            );
+        }
+        ui.add(
+            egui::TextEdit::singleline(&mut self.email)
+                .hint_text("Email")
+                .desired_width(f32::INFINITY),
+        );
+        let entered = ui.add(
+            egui::TextEdit::singleline(&mut self.password)
+                .password(true)
+                .hint_text(if self.creating {
+                    "Password (at least 8 characters)"
+                } else {
+                    "Password"
+                })
+                .desired_width(f32::INFINITY),
+        );
+        if self.creating {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.company)
+                    .hint_text("Company (optional)")
+                    .desired_width(f32::INFINITY),
+            );
+        }
+        ui.add_space(4.);
+        let ready = self.email.contains('@')
+            && self.password.len() >= if self.creating { 8 } else { 1 }
+            && (!self.creating || !self.name.trim().is_empty())
+            && !self.busy();
+        let go = ui
+            .add_enabled_ui(ready, |ui| {
+                theme::primary_button(
+                    ui,
+                    Some("user"),
+                    if self.creating {
+                        "Create account"
+                    } else {
+                        "Sign in"
+                    },
+                )
+                .on_hover_text("Connect this PC to your account")
+            })
+            .inner;
+        if (go.clicked()
+            || (entered.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
+            && ready
+        {
+            let (email, password, create) = (
+                self.email.trim().to_string(),
+                self.password.clone(),
+                self.creating,
+            );
+            let (name, company) = (self.name.trim().to_string(), self.company.trim().to_string());
+            self.spawn("Signing in…", &ctx, move |cloud| {
+                Done::Account(
+                    cloud
+                        .sign_up_as(&UreqHttp, &email, &password, &device_name(), create, &name, &company)
+                        .map(|_| {
+                            if create {
+                                "Account created".to_string()
+                            } else {
+                                "Signed in".to_string()
+                            }
+                        }),
+                )
+            });
+        }
+        ui.horizontal_wrapped(|ui| {
+            let switch = if self.creating { "I already have an account" } else { "New here? Create an account" };
+            if ui.link(switch).clicked() {
+                self.creating = !self.creating;
+            }
+            if !self.creating && ui.link("Forgot your password?").clicked() {
+                self.reset = Some(false);
+            }
+        });
+        let typed = self.email.trim().to_string();
+        more(ui, &typed);
+        if self.busy() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(self.stage);
+            });
+        }
+        ui.add_space(6.);
+        ui.separator();
+        self.server_choice(ui);
+    }
+
     fn page(&mut self, ui: &mut egui::Ui, library: &Library, more: &mut dyn FnMut(&mut egui::Ui, &str)) {
         let pal = theme::palette(ui.ctx());
         let ctx = ui.ctx().clone();
         let (signed_in, email, last) = (self.signed_in, self.account.clone(), self.last_sync);
+        // Set by the gate for this frame only.
+        let gate = std::mem::take(&mut self.in_gate);
+        if !signed_in && gate {
+            self.sign_in_form(ui, library, more);
+            return;
+        }
         egui::CollapsingHeader::new("Privacy and usage data").id_salt("usage").show(ui, |ui| self.usage.settings_ui(ui));
         ui.horizontal(|ui| {
             ui.label(RichText::new("Suggestions or problems?").color(pal.muted));
@@ -675,118 +809,7 @@ impl CloudPanel {
             );
             ui.label(RichText::new("One account keeps your labels, printers and print history the same on this PC and in LL Studio on your phone.").color(pal.muted));
             ui.add_space(6.);
-            self.server_choice(ui);
-            ui.add_space(4.);
-            if self.reset.is_none() {
-                match self.google.ui(ui, &self.cloud, &device_name()) {
-                    Some(super::google::Outcome::Done(text)) => {
-                        self.signed_in_elsewhere(&ctx, library);
-                        self.note = Some((text, false));
-                    }
-                    Some(super::google::Outcome::Failed(text)) => self.note = Some((text, true)),
-                    None => {}
-                }
-            }
-            if self.reset.is_some() {
-                self.reset_form(ui, &ctx);
-                if self.busy() {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(self.stage);
-                    });
-                }
-                return;
-            }
-            if self.creating {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.name)
-                        .hint_text("Your name")
-                        .desired_width(f32::INFINITY),
-                );
-            }
-            ui.add(
-                egui::TextEdit::singleline(&mut self.email)
-                    .hint_text("Email")
-                    .desired_width(f32::INFINITY),
-            );
-            let entered = ui.add(
-                egui::TextEdit::singleline(&mut self.password)
-                    .password(true)
-                    .hint_text(if self.creating {
-                        "Password (at least 8 characters)"
-                    } else {
-                        "Password"
-                    })
-                    .desired_width(f32::INFINITY),
-            );
-            if self.creating {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.company)
-                        .hint_text("Company (optional)")
-                        .desired_width(f32::INFINITY),
-                );
-            }
-            ui.add_space(4.);
-            let ready = self.email.contains('@')
-                && self.password.len() >= if self.creating { 8 } else { 1 }
-                && (!self.creating || !self.name.trim().is_empty())
-                && !self.busy();
-            let go = ui
-                .add_enabled_ui(ready, |ui| {
-                    theme::primary_button(
-                        ui,
-                        Some("user"),
-                        if self.creating {
-                            "Create account"
-                        } else {
-                            "Sign in"
-                        },
-                    )
-                    .on_hover_text("Connect this PC to your account")
-                })
-                .inner;
-            if (go.clicked()
-                || (entered.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
-                && ready
-            {
-                let (email, password, create) = (
-                    self.email.trim().to_string(),
-                    self.password.clone(),
-                    self.creating,
-                );
-                let (name, company) = (self.name.trim().to_string(), self.company.trim().to_string());
-                self.spawn("Signing in…", &ctx, move |cloud| {
-                    Done::Account(
-                        cloud
-                            .sign_up_as(&UreqHttp, &email, &password, &device_name(), create, &name, &company)
-                            .map(|_| {
-                                if create {
-                                    "Account created".to_string()
-                                } else {
-                                    "Signed in".to_string()
-                                }
-                            }),
-                    )
-                });
-            }
-            ui.horizontal_wrapped(|ui| {
-                let switch = if self.creating { "I already have an account" } else { "New here? Create an account" };
-                if ui.link(switch).clicked() {
-                    self.creating = !self.creating;
-                }
-                if !self.creating && ui.link("Forgot your password?").clicked() {
-                    self.reset = Some(false);
-                }
-            });
-            let typed = self.email.trim().to_string();
-            more(ui, &typed);
-            if self.busy() {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(self.stage);
-                });
-            }
-            ui.add_space(6.);
+            self.sign_in_form(ui, library, more);
             return;
         }
         ui.add_space(6.);

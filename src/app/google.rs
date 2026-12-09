@@ -231,10 +231,10 @@ impl GoogleSignIn {
                     _ => return None,
                 };
                 ui.add_space(4.);
+                let g = egui::Image::new(egui::include_image!("../../assets/brand/google-g.svg")).fit_to_exact_size(egui::vec2(16., 16.));
                 let go = ui
-                    .add_sized([ui.available_width(), 34.], egui::Button::new(RichText::new("Continue with Google").strong()))
+                    .add_sized([ui.available_width(), 34.], egui::Button::image_and_text(g, RichText::new("Continue with Google").strong()))
                     .on_hover_text("Sign in, or make an account, with your Google account in the browser");
-                ui.label(RichText::new("Works with LL Studio Cloud accounts (p2label.com).").small().color(pal.muted));
                 if go.clicked() {
                     if let Some(client_id) = &offer.desktop {
                         match Self::start_direct(ui.ctx(), cloud, client_id, device) {

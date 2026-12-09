@@ -27,7 +27,7 @@ android {
         versionCode = 6
         versionName = "0.9.1"
         // Where suggestions and problem reports are sent.
-        buildConfigField("String", "SUPPORT_EMAIL", "\"support@example.com\"")
+        buildConfigField("String", "SUPPORT_EMAIL", "\"support@p2label.com\"")
         // Builds from p2label.com and GitHub update themselves; a Play build leaves that to the store.
         buildConfigField("boolean", "SELF_UPDATE", "true")
         // Installed from Google Play: plans are not bought in the app; it points to the account website.
