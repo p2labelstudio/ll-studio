@@ -113,4 +113,6 @@ const site = url.replace(/:3210\b/, ":3211");
 assert.equal((await (await fetch(`${site}/health`)).json()).edition, "community");
 assert.equal((await (await fetch(`${site}/plans`)).json()).plans[0].id, "community");
 
+// The tests after this one make accounts too.
+setEnv("SIGNUPS", "open");
 console.log("community server test passed");

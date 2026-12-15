@@ -806,6 +806,25 @@ fn plan_window_team_and_printer_limit() {
     h.state_mut().plans.set_team(team, Some(invited));
     h.run_steps(8);
     shot(&mut h, "17-plan-team");
+    h.state_mut().plans.show_tab(plan_ui::Tab::Shared);
+    let shared = serde_json::json!({
+        "items": [
+            { "kind": "printer", "id": "p1", "name": "Counter Zebra", "by": "owner@example.com", "updated": now, "access": null },
+            { "kind": "template", "id": "t1", "name": "Price tag 50×30", "by": "designer@example.com", "updated": now, "access": null },
+            { "kind": "template", "id": "t2", "name": "Payroll envelope", "by": "owner@example.com", "updated": now, "access": ["u2"] },
+            { "kind": "data", "id": "stock.xlsx", "name": "stock.xlsx", "by": "owner@example.com", "updated": now, "access": null },
+            { "kind": "device", "id": "u1/PC/z", "name": "4BARCODE 4B-2054N on PC FRONT-DESK", "by": "owner@example.com", "updated": now, "access": [] }
+        ],
+        "deleted": [{ "kind": "template", "id": "t3", "name": "Old shelf label", "by": "designer@example.com", "updated": now, "access": null, "deleted": now, "until": now + 30 * 86_400_000 }],
+        "people": [
+            { "id": "u1", "email": "owner@example.com", "role": "owner", "always": true },
+            { "id": "u2", "email": "designer@example.com", "role": "editor", "always": false },
+            { "id": "u3", "email": "packing@example.com", "role": "print", "always": false }
+        ]
+    });
+    h.state_mut().plans.shared.set_for_test(shared, 2);
+    h.run_steps(8);
+    shot(&mut h, "17-shared-items");
     h.state_mut().plans.open = false;
     h.state_mut().tab = RightTab::Print;
     h.state_mut().print.set_limit(2, 2);

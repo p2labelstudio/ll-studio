@@ -225,8 +225,14 @@ fun AccountScreen(s: AppState, gate: Boolean = false) {
                         line("history", "Print history")
                     }
                 }
+                val alone = s.templates.count { !it.cloud }
+                if (s.plan.inTeam && s.plan.canDesign && alone > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("$alone label${if (alone == 1) " is" else "s are"} only on this phone.", color = pal.muted, modifier = Modifier.weight(1f))
+                    TextButton({ s.shareAll() }, enabled = !s.syncing) { Text("Share with the team") }
+                }
                 Text(
-                    "Printers, data files, print history and settings sync by themselves. A label syncs when you choose “Keep in the cloud” from its ⋯ menu under Templates › My labels, so you decide which ones leave this phone.",
+                    if (s.plan.inTeam) "Your team shares these labels, printers and data files. New labels are shared from the start; “Stop sharing with the team” in a label’s ⋯ menu keeps it on your own devices. Print history and settings are yours."
+                    else "Printers, data files, print history and settings sync by themselves. A label syncs when you choose “Keep in the cloud” from its ⋯ menu under Templates › My labels, so you decide which ones leave this phone.",
                     color = pal.muted,
                     style = MaterialTheme.typography.bodySmall,
                 )

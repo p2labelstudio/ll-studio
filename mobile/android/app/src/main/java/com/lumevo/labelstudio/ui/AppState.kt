@@ -31,7 +31,7 @@ import java.io.File
 enum class Screen {
     Home, Templates, Help, Settings,
     Label, Printers, NewLabel, Excel, ImagePrint, Pdf, History, Account, DataFiles, Language, HelpTopic, About, Fonts, Widgets,
-    Plan, Team,
+    Plan, Team, Shared,
     /** A screen the edition adds (`editionScreen` says which). */
     EditionPage,
 }
@@ -65,6 +65,10 @@ class PlanInfo(val json: JSONObject) {
     val printersUsed: Int get() = json.optInt("printersUsed")
     val editorsUsed: Int get() = json.optInt("editorsUsed", 1)
     val printOnly: Int get() = json.optInt("printOnly")
+    /** Whether other people work in this organization, sharing its labels, printers and data. */
+    val inTeam: Boolean get() = sharedLibrary && editorsUsed + printOnly > 1
+    /** May choose who uses a shared item. */
+    val canRestrict: Boolean get() = inTeam && (json.optString("role") == "owner" || json.optString("role") == "admin")
     val devicesFlagged: Boolean get() = json.optBoolean("devicesFlagged")
     val offline: Boolean get() = json.optBoolean("offline")
     val checked: Long get() = json.optLong("checked")
@@ -586,6 +590,13 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         Engine.call("cloud", JSONObject().put("id", t.id).put("on", on)).orSay()
         refreshTemplates().join()
         sync(quiet = true)
+    }
+
+    /** Shares every label kept only on this phone with the team. */
+    fun shareAll() = scope.launch {
+        templates.filter { !it.cloud }.forEach { Engine.call("cloud", JSONObject().put("id", it.id).put("on", true)).orSay() }
+        refreshTemplates().join()
+        sync()
     }
 
     /** Shares a saved label as its file ("lsp") or as a picture ("png"). */
@@ -1165,6 +1176,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             val o = JSONObject(text)
             lastSync = o.optLong("last_sync")
             val changed = o.optJSONArray("changed")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
+            if (o.optBoolean("teamChanged")) loadPlan(true)
             if ("template" in changed) refreshTemplates()
             if ("printer" in changed) adoptPrinters()
             if ("history" in changed) refreshHistory()

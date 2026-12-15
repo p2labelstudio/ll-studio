@@ -204,7 +204,7 @@ icons!(
     "log-out",
     "locate",
     "scan",
-    "user",
+    "user", "share-2",
     "align-bottom",
     "align-hcenter",
     "align-left",

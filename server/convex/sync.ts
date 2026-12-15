@@ -5,6 +5,7 @@ import { docName, recordDocs } from "./ext";
 import { entitled, entitledRead } from "./orgs";
 import { CAN } from "./plans";
 import { KINDS } from "./schema";
+import { allowed, dropFile, isShared, passOn } from "./workspace";
 
 /** Labels an account may keep in the cloud on a plan without a limit (a safety cap). */
 const MAX_TEMPLATES = 5000;
@@ -15,8 +16,9 @@ const MAX_HISTORY = 2000;
 
 /** Changes after `cursor`, oldest first. Ask again from the returned cursor while `more`. */
 export const pull = query({
-  args: { token: v.string(), cursor: v.number(), limit: v.optional(v.number()) },
-  handler: async (ctx, { token, cursor, limit }) => {
+  // `own`: only what stays with the person (the rest syncs through workspace.ts).
+  args: { token: v.string(), cursor: v.number(), limit: v.optional(v.number()), own: v.optional(v.boolean()) },
+  handler: async (ctx, { token, cursor, limit, own }) => {
     const user = await account(ctx, token);
     const n = Math.min(Math.max(limit ?? 50, 1), 100);
     const rows = await ctx.db
@@ -25,7 +27,7 @@ export const pull = query({
       .take(n + 1);
     const page = rows.slice(0, n);
     const docs = await Promise.all(
-      page.map(async (d) => ({
+      page.filter((d) => !own || !isShared(d.kind)).map(async (d) => ({
         kind: d.kind,
         id: d.docId,
         rev: d.rev,
@@ -78,16 +80,15 @@ export const push = mutation({
   handler: async (ctx, { token, docs }) => {
     const user = await account(ctx, token);
     if (docs.length > 50) throw new ConvexError("too_many");
-    const { role, ent } = await entitled(ctx, user);
+    const { org, role, ent } = await entitled(ctx, user);
+    const accepted: typeof docs = [];
     const maxTemplates = ent.limits.templates ?? MAX_TEMPLATES;
     let rev = user.rev;
     const results: { kind: string; id: string; status: string; rev: number }[] = [];
     const changed: { kind: string; name: string; deleted: boolean }[] = [];
     for (const c of docs) {
       const answer = (status: string, r = 0) => results.push({ kind: c.kind, id: c.id, status, rev: r });
-      const drop = async () => {
-        if (c.storageId) await ctx.storage.delete(c.storageId);
-      };
+      const drop = () => dropFile(ctx, c.storageId);
       if (!(KINDS as readonly string[]).includes(c.kind) || !c.id || c.id.length > 120) {
         await drop();
         answer("invalid");
@@ -147,16 +148,19 @@ export const push = mutation({
       };
       if (c.deleted) await drop();
       if (existing) {
-        if (existing.storageId && existing.storageId !== fields.storageId) await ctx.storage.delete(existing.storageId);
         await ctx.db.patch(existing._id, fields);
+        if (existing.storageId !== fields.storageId) await dropFile(ctx, existing.storageId);
       } else {
         await ctx.db.insert("docs", { userId: user._id, kind: c.kind, docId: c.id, ...fields });
       }
       answer("ok", rev);
+      accepted.push(c);
       // Print history entries are prints (logged as such); the rest is logged by name.
       if (c.kind !== "history") changed.push({ kind: c.kind, name: docName(c.body ?? existing?.body, c.id), deleted: c.deleted });
     }
     if (rev !== user.rev) await ctx.db.patch(user._id, { rev });
+    // Labels, printers and data files come this way only from apps older than the workspace.
+    await passOn(ctx, { org, role, ent, user }, accepted);
     await recordDocs(ctx, token, "doc", changed);
     if (docs.some((c) => c.kind === "history")) {
       const history = await ctx.db
@@ -180,11 +184,19 @@ export const summary = query({
     const counts: Record<string, number> = {};
     let bytes = 0;
     for await (const d of ctx.db.query("docs").withIndex("by_user_rev", (q) => q.eq("userId", user._id))) {
-      if (d.deleted) continue;
+      if (d.deleted || (user.pooled && isShared(d.kind))) continue;
       counts[d.kind] = (counts[d.kind] ?? 0) + 1;
       bytes += d.size;
     }
-    const { ent } = await entitledRead(ctx, user);
+    const { org, role, ent } = await entitledRead(ctx, user);
+    if (org && user.pooled) {
+      for await (const d of ctx.db.query("orgdocs").withIndex("by_org_rev", (q) => q.eq("orgId", org._id))) {
+        const kind = d.kind ?? "template";
+        if (d.deleted || !isShared(kind) || !allowed(d, role, user._id)) continue;
+        counts[kind] = (counts[kind] ?? 0) + 1;
+        bytes += d.size;
+      }
+    }
     return {
       email: user.email,
       counts,

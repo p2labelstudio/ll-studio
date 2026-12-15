@@ -70,6 +70,10 @@ pub struct CloudPanel {
     /// The plan as the service sent it (usage lists), for the plan window.
     plan_details: Option<Value>,
     plan_checked: Option<Instant>,
+    /// New labels go to the team from the start (set by the last sync).
+    share_new: bool,
+    /// Asked to share every label kept only here; done where the library can be changed.
+    share_all: bool,
     /// The server field on the sign-in page, and whether "Your own server" is chosen.
     server_input: String,
     own_server: bool,
@@ -184,6 +188,8 @@ impl CloudPanel {
             plan: Plan::device(),
             plan_details: None,
             plan_checked: None,
+            share_new: false,
+            share_all: false,
             server_input: String::new(),
             own_server: false,
             in_gate: false,
@@ -232,11 +238,11 @@ impl CloudPanel {
             )
         };
         self.data_files = data_files;
-        let (plan, details) = {
+        let (plan, details, share_new) = {
             let c = self.cloud();
-            (c.plan(), c.plan_details())
+            (c.plan(), c.plan_details(), c.shares_new())
         };
-        (self.plan, self.plan_details) = (plan, details);
+        (self.plan, self.plan_details, self.share_new) = (plan, details, share_new);
         history.sort_by_key(|b| std::cmp::Reverse(uint(&b["time"]).unwrap_or(0)));
         (self.signed_in, self.account, self.last_sync, self.history) =
             (signed_in, account, last_sync, history);
@@ -444,8 +450,12 @@ impl CloudPanel {
             return;
         }
         // Printers the phone can also use travel with the account.
-        for (id, body) in direct::saved().iter().filter_map(shared_printer) {
-            let _ = self.cloud().put(PRINTER, &id, &body);
+        // One someone saved already, here or on another device, stays as it is.
+        let known: Vec<String> = self.cloud().list(PRINTER).iter().filter_map(|(_, b)| local_address(b)).collect();
+        for p in direct::saved().iter().filter(|p| !known.contains(&p.address)) {
+            if let Some((id, body)) = shared_printer(p) {
+                let _ = self.cloud().put(PRINTER, &id, &body);
+            }
         }
         let outgoing = self.cloud().outgoing(library);
         self.dirty = false;
@@ -538,6 +548,16 @@ impl CloudPanel {
         library: &mut Library,
         font: &FontArc,
     ) -> Option<(String, bool)> {
+        library.share_new = self.share_new;
+        if std::mem::take(&mut self.share_all) {
+            let alone: Vec<String> = library.entries().iter().filter(|m| !m.deleted && !m.cloud).map(|m| m.id.clone()).collect();
+            for id in alone {
+                if let Err(e) = library.set_cloud(&id, true) {
+                    return Some((e, true));
+                }
+            }
+            self.sync(ctx, library);
+        }
         // Sync by itself: soon after a change, and every few minutes otherwise.
         let wait = if self.dirty { 5 } else { 300 };
         let plan_due = self.plan_checked.is_none_or(|t| t.elapsed() > PLAN_EVERY);
@@ -610,6 +630,14 @@ impl CloudPanel {
                         Some("light") => Some(false),
                         _ => None,
                     };
+                }
+                if report.team_changed {
+                    self.plan_checked = None;
+                }
+                let kept: Vec<String> = self.cloud().list(PRINTER).iter().filter_map(|(_, b)| local_address(b)).collect();
+                for address in report.removed_printers.iter().filter_map(local_address).filter(|a| !kept.contains(a)) {
+                    // Deleted on another device, or no longer for this person.
+                    let _ = direct::remove(&address);
                 }
                 if report.changed.iter().any(|k| k == PRINTER) {
                     // Printers added on the phone that this PC can reach.
@@ -855,8 +883,8 @@ impl CloudPanel {
             ui.add_space(8.);
             theme::section(ui, "Printers");
             let mut on = share.load(std::sync::atomic::Ordering::Relaxed);
-            if ui.checkbox(&mut on, "Let my other devices print on this PC's printers")
-                .on_hover_text("While LL Studio is open here, your phone and other PCs signed in to this account can print on the printers of this PC")
+            if ui.checkbox(&mut on, if self.plan.in_team() { "Let my team print on this PC's printers" } else { "Let my other devices print on this PC's printers" })
+                .on_hover_text(if self.plan.in_team() { "While LL Studio is open here, everyone in your team can print on the printers of this PC, from their phones and PCs. An owner or admin can restrict a printer under Shared items." } else { "While LL Studio is open here, your phone and other PCs signed in to this account can print on the printers of this PC" })
                 .changed()
             {
                 share.store(on, std::sync::atomic::Ordering::Relaxed);
@@ -889,7 +917,21 @@ impl CloudPanel {
             });
         }
         ui.add_space(4.);
-        ui.label(RichText::new("A label syncs once you turn on its cloud button under Mine, so you choose which labels leave this PC. Printers and print history sync by themselves.").color(pal.muted).small());
+        let team = self.plan.in_team();
+        ui.label(RichText::new(if team {
+            "Your team shares these labels, printers and data files. New labels are shared from the start; a label's cloud button under Mine keeps it on your own devices. Print history and the theme are yours."
+        } else {
+            "A label syncs once you turn on its cloud button under Mine, so you choose which labels leave this PC. Printers and print history sync by themselves."
+        }).color(pal.muted).small());
+        let alone = library.entries().iter().filter(|m| !m.deleted && !m.cloud).count();
+        if team && self.plan.can_design && alone > 0 {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("{alone} label{} only on this PC.", if alone == 1 { " is" } else { "s are" })).color(pal.muted).small());
+                if ui.small_button("Share all with the team").clicked() {
+                    self.share_all = true;
+                }
+            });
+        }
         ui.add_space(8.);
         theme::section(ui, "Printed recently, on any device");
         if self.history.is_empty() {

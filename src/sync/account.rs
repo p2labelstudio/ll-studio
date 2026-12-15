@@ -140,6 +140,11 @@ impl Plan {
         }
     }
 
+    /// Whether other people work in this organization, sharing its labels.
+    pub fn in_team(&self) -> bool {
+        self.shared_library && self.editors_used + self.print_only > 1
+    }
+
     /// "1 of 2", "3 of unlimited".
     pub fn of(used: u32, limit: Option<u32>) -> String {
         match limit {
@@ -437,13 +442,9 @@ impl Cloud {
         }
         args["token"] = json!(self.state.token);
         let reply = self.call(http, "mutation", &format!("team:{what}"), args)?;
-        // Membership changes move the account between organizations: ask again.
+        // Membership changes move the account between organizations: ask again. (The next
+        // sync sees the other workspace by itself.)
         let _ = self.refresh_plan(http);
-        if matches!(what, "join" | "leave" | "switchTo") {
-            // Another organization's library and plan: fetch everything again.
-            self.state.cursor = 0;
-            let _ = self.save();
-        }
         Ok(reply)
     }
 

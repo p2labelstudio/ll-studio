@@ -205,7 +205,7 @@ private fun ContinueCard(s: AppState, t: Template) {
             TextButton({ s.open(t.id, edit = true) }) { Ic(R.drawable.ic_pencil, null); Spacer(Modifier.width(6.dp)); Text(T("Edit")) }
             TextButton({ s.open(t.id) }) { Ic(R.drawable.ic_printer, null); Spacer(Modifier.width(6.dp)); Text(T("Print")) }
             TextButton({ sharing = true }) { Ic(R.drawable.ic_share_2, null); Spacer(Modifier.width(6.dp)); Text(T("Share")) }
-            TextButton({ deleting = true }) { Ic(R.drawable.ic_trash, null, tint = pal.danger) }
+            if (s.plan.canDesign) TextButton({ deleting = true }) { Ic(R.drawable.ic_trash, T("Delete"), tint = pal.danger) }
         }
     }
     if (sharing) ShareDialog(s, t) { sharing = false }
@@ -213,7 +213,7 @@ private fun ContinueCard(s: AppState, t: Template) {
         AlertDialog(
             onDismissRequest = { deleting = false },
             title = { Text("Delete ${t.name}?") },
-            text = { Text(if (t.cloud) "It is removed from this phone and from your other devices." else "It is removed from this phone.") },
+            text = { Text(if (t.cloud && s.plan.inTeam) "It is removed for the whole team. An owner or admin can restore it for 30 days." else if (t.cloud) "It is removed from this phone and from your other devices." else "It is removed from this phone.") },
             confirmButton = { TextButton({ deleting = false; s.delete(t) }) { Text(T("Delete"), color = pal.danger) } },
             dismissButton = { TextButton({ deleting = false }) { Text("Keep") } },
         )

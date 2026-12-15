@@ -7,7 +7,7 @@
   "scripts": {
     "deploy": "convex deploy -y",
     "typecheck": "tsc -p convex --noEmit",
-    "test": "node test/smoke.mjs && node test/community.mjs && node test/relay.mjs http://127.0.0.1:3210"
+    "test": "node test/smoke.mjs && node test/community.mjs && node test/workspace.mjs && node test/relay.mjs http://127.0.0.1:3210"
   },
   "dependencies": {
     "convex": "^1.51.0",

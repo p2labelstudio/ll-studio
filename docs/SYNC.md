@@ -44,6 +44,26 @@ The three steps are separate functions (`Cloud::outgoing`, `exchange`, `apply`) 
 template library is never locked during network calls. The desktop runs `exchange` on a
 worker thread; the phone runs it off the engine's thread.
 
+## Teams: the workspace
+
+Labels, printers and data files belong to the organization, not the person
+(`server/convex/workspace.ts`, the `orgdocs` table); settings and print history stay with the
+account (`sync.ts`, the `docs` table). Every sync starts with `workspace:open`, which says which
+workspace the account is in (`scope`, "organization:role") and moves in what members synced
+before. Then the app pushes and pulls `workspace:*` with the organization's own revisions, and
+`sync:*` with `own` for the rest.
+
+- **Access.** An item without `access` is everyone's. With it, only the owner, admins and the
+  people listed get it; for others `pull` answers `gone` and the app drops its copy. Only owners
+  and admins set it (`workspace:setAccess`). Printers that devices offer (relay.ts) have rules too.
+- **Another team or role.** When `scope` changes the app fetches everything again and removes what
+  it got before and no longer gets. A label edited offline and never sent stays as a local one.
+- **Trash.** A deleted item keeps its body and file for 30 days; owners and admins restore it.
+- **Older apps** keep using `sync:*`: their changes are passed on to the workspace, and changes to
+  documents they know are mirrored back. An app on an older server syncs as it did before.
+
+`node server/test/workspace.mjs <url>` checks all of this against a throwaway server.
+
 ## The service (`sync/`)
 
 ```
@@ -83,7 +103,8 @@ list them with `fonts:list` and download a family when the user adds it
 
 ## Printing through another device
 
-Every signed-in device can print on the printers of the account's other devices: a
+Every signed-in device can print on the printers of the team's other devices (one's own and
+teammates', unless restricted): a
 phone on the PC's USB printer, the PC on a phone's Bluetooth printer.
 
 - **Host.** While LL Studio is open, each device checks in with `relay:publish`, listing

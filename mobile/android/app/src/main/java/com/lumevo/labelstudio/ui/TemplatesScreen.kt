@@ -91,7 +91,7 @@ private fun Paper(bitmap: Bitmap?, width: Float, height: Float, round: Boolean, 
 }
 
 @Composable
-private fun SearchBox(value: String, hint: String, onChange: (String) -> Unit) {
+internal fun SearchBox(value: String, hint: String, onChange: (String) -> Unit) {
     TextField(
         value = value,
         onValueChange = onChange,
@@ -111,7 +111,7 @@ private fun SearchBox(value: String, hint: String, onChange: (String) -> Unit) {
 }
 
 @Composable
-private fun CategoryChip(icon: Int, text: String, on: Boolean, onClick: () -> Unit) {
+internal fun CategoryChip(icon: Int, text: String, on: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
             .clip(RoundedCornerShape(50))
@@ -254,6 +254,7 @@ private fun Card(t: Template, s: AppState) {
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
+    var access by remember { mutableStateOf(false) }
     Column(
         Modifier
             .clip(RoundedCornerShape(12.dp))
@@ -273,7 +274,7 @@ private fun Card(t: Template, s: AppState) {
                 val tint = if (t.cloud) Color.White else pal.muted
                 Ic(if (t.cloud) R.drawable.ic_cloud else R.drawable.ic_smartphone, null, Modifier.size(12.dp), tint = tint)
                 Spacer(Modifier.width(4.dp))
-                Text(if (!t.cloud) "This phone" else if (t.synced) "Cloud" else "Cloud · syncing", color = tint, style = MaterialTheme.typography.labelSmall)
+                Text(if (!t.cloud) "This phone" else (if (s.plan.inTeam) "Team" else "Cloud") + if (t.synced) "" else " · syncing", color = tint, style = MaterialTheme.typography.labelSmall)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -286,16 +287,20 @@ private fun Card(t: Template, s: AppState) {
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem({ Text(T("Edit")) }, { menu = false; s.open(t.id, edit = true) }, leadingIcon = { Ic(R.drawable.ic_pencil, null) })
                     DropdownMenuItem({ Text(if (t.favourite) "Remove star" else "Star") }, { menu = false; s.favourite(t) }, leadingIcon = { Ic(R.drawable.ic_star, null) })
-                    DropdownMenuItem(
-                        { Text(if (t.cloud) "Take out of the cloud" else "Keep in the cloud") },
+                    if (s.plan.canDesign) DropdownMenuItem(
+                        { Text(if (s.plan.inTeam) { if (t.cloud) "Stop sharing with the team" else "Share with the team" } else if (t.cloud) "Take out of the cloud" else "Keep in the cloud") },
                         { menu = false; s.setCloud(t, !t.cloud) },
                         leadingIcon = { Ic(if (t.cloud) R.drawable.ic_cloud_off else R.drawable.ic_cloud_upload, null) },
                     )
-                    DropdownMenuItem({ Text(T("Share")) }, { menu = false; sharing = true }, leadingIcon = { Ic(R.drawable.ic_share_2, null) })
+                    if (t.cloud && s.plan.canRestrict) DropdownMenuItem({ Text("Who can use this") }, { menu = false; access = true }, leadingIcon = { Ic(R.drawable.ic_lock, null) })
+                    DropdownMenuItem({ Text(if (s.plan.inTeam) "Send a copy" else T("Share")) }, { menu = false; sharing = true }, leadingIcon = { Ic(R.drawable.ic_share_2, null) })
+                    // Print-only members use the team's labels as they are.
+                    if (s.plan.canDesign) {
                     HorizontalDivider()
                     DropdownMenuItem({ Text("Rename or tag") }, { menu = false; renaming = true }, leadingIcon = { Ic(R.drawable.ic_tag, null) })
                     DropdownMenuItem({ Text("Duplicate") }, { menu = false; s.duplicate(t) }, leadingIcon = { Ic(R.drawable.ic_copy, null) })
                     DropdownMenuItem({ Text(T("Delete"), color = pal.danger) }, { menu = false; deleting = true }, leadingIcon = { Ic(R.drawable.ic_trash, null, tint = pal.danger) })
+                    }
                 }
             }
         }
@@ -307,6 +312,7 @@ private fun Card(t: Template, s: AppState) {
         }
     }
     if (sharing) ShareDialog(s, t) { sharing = false }
+    if (access) LabelAccessSheet(s, t.id) { access = false }
     if (renaming) {
         var name by remember { mutableStateOf(t.name) }
         var tag by remember { mutableStateOf(t.tag) }
@@ -327,7 +333,7 @@ private fun Card(t: Template, s: AppState) {
         AlertDialog(
             onDismissRequest = { deleting = false },
             title = { Text("Delete ${t.name}?") },
-            text = { Text(if (t.cloud) "It is removed from this phone and from your other devices." else "It is removed from this phone.") },
+            text = { Text(if (t.cloud && s.plan.inTeam) "It is removed for the whole team. An owner or admin can restore it for 30 days." else if (t.cloud) "It is removed from this phone and from your other devices." else "It is removed from this phone.") },
             confirmButton = { TextButton({ deleting = false; s.delete(t) }) { Text(T("Delete"), color = pal.danger) } },
             dismissButton = { TextButton({ deleting = false }) { Text("Keep") } },
         )
@@ -346,7 +352,7 @@ private fun LibraryPane(s: AppState) {
         val personal = s.templates.count { !it.cloud }
         val cloud = s.templates.size - personal
         Tip("Labels kept only on this phone") { CategoryChip(R.drawable.ic_smartphone, "Personal ($personal)", !inCloud) { inCloud = false } }
-        Tip("Labels in the cloud: on all your signed-in devices") { CategoryChip(R.drawable.ic_cloud, "Cloud ($cloud)", inCloud) { inCloud = true } }
+        Tip(if (s.plan.inTeam) "Labels your team shares" else "Labels in the cloud: on all your signed-in devices") { CategoryChip(R.drawable.ic_cloud, "${if (s.plan.inTeam) "Team" else "Cloud"} ($cloud)", inCloud) { inCloud = true } }
         Grow()
         IconAction(R.drawable.ic_star, if (starredOnly) "Showing starred labels (tap for all)" else "Show starred labels only", on = starredOnly) { starredOnly = !starredOnly }
         IconAction(R.drawable.ic_download, "Import a label file (.lsp, BarTender .btw, Weida .wdfx, ZPL .zpl or .prn)") { importer.launch(arrayOf("*/*")) }
@@ -363,6 +369,7 @@ private fun LibraryPane(s: AppState) {
                     s.query.isNotBlank() -> "Every word must appear in the name, tag, label text or data."
                     starredOnly -> "Star a label from its ⋯ menu to keep it here."
                     inCloud && !s.signedIn -> "Sign in to keep labels in the cloud, on all your devices."
+                    inCloud && s.plan.inTeam -> "Labels your team shares appear here. New labels are shared from the start."
                     inCloud -> "Labels in the cloud are on all your devices. To move one here, open its ⋯ menu and choose Keep in the cloud."
                     else -> "Labels you save stay on this phone. Start from New label or a ready-made template, or import a .lsp, BarTender (.btw) or Weida (.wdfx) file."
                 },

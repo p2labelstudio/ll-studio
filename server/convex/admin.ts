@@ -6,6 +6,7 @@
 //   npx convex run auth:setPasswordAdmin '{"email":"…","password":"…"}'
 //   npx convex run auth:createAccount '{"email":"…","password":"…"}'
 //   npx convex run admin:publishRelease '{"version":"…","windowsUrl":"…","androidUrl":"…","notes":"…"}'
+import { bringing } from "./workspace";
 import { ConvexError, v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { findOrg } from "./orgs";
@@ -53,7 +54,7 @@ export const addToTeam = internalMutation({
     if (!user || !team) throw new ConvexError("not_found");
     const m = await ctx.db.query("members").withIndex("by_org_user", (q) => q.eq("orgId", team.org._id).eq("userId", user._id)).first();
     if (m) await ctx.db.patch(m._id, { role: r });
-    else await ctx.db.insert("members", { orgId: team.org._id, userId: user._id, role: r, joined: Date.now() });
+    else await ctx.db.insert("members", { orgId: team.org._id, userId: user._id, role: r, joined: Date.now(), bring: await bringing(ctx, user) });
     await ctx.db.patch(user._id, { orgId: team.org._id });
     return { ok: true, team: team.org.name };
   },

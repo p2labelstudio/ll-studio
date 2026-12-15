@@ -3,6 +3,7 @@ import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation, internalQuery, mutation, query } from "./_generated/server";
 import { account, sha256 } from "./lib";
+import { dropFile } from "./workspace";
 import { recordBy, recordUser } from "./ext";
 import { ensureOrg, entitledRead } from "./orgs";
 
@@ -101,8 +102,8 @@ export const deleteAccount = mutation({
       .withIndex("by_user_rev", (q) => q.eq("userId", user._id))
       .take(200);
     for (const d of docs) {
-      if (d.storageId) await ctx.storage.delete(d.storageId);
       await ctx.db.delete(d._id);
+      await dropFile(ctx, d.storageId);
     }
     if (docs.length === 200) return { done: false };
     // Organizations: an owner with other members must hand over first; one with nobody else
@@ -114,8 +115,8 @@ export const deleteAccount = mutation({
       if (org && org.ownerId === user._id) {
         const shared = await ctx.db.query("orgdocs").withIndex("by_org_rev", (q) => q.eq("orgId", org._id)).take(200);
         for (const d of shared) {
-          if (d.storageId) await ctx.storage.delete(d.storageId);
           await ctx.db.delete(d._id);
+          await dropFile(ctx, d.storageId);
         }
         if (shared.length === 200) return { done: false };
         for (const p of await ctx.db.query("printers").withIndex("by_org", (q) => q.eq("orgId", org._id)).collect()) await ctx.db.delete(p._id);
