@@ -304,7 +304,13 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
     let cloud = guard.as_mut().ok_or("Engine not started")?;
     let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("");
     match method {
-        "status" => Ok(status(cloud)),
+        "status" => {
+            // New labels are shared with a team from the start, also before the first sync.
+            if let Some(e) = ENGINE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                e.library.share_new = cloud.shares_new();
+            }
+            Ok(status(cloud))
+        }
         "sign_in" | "sign_up" => {
             cloud.sign_up_as(http, text("email"), text("password"), text("device"), method == "sign_up", text("name"), text("company"))?;
             Ok(status(cloud))
@@ -463,7 +469,7 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
                 }
             })?;
             let report = report.ok_or("Sync did not finish")?;
-            Ok(json!({ "sent": report.sent, "received": report.received, "changed": report.changed, "problems": report.problems, "last_sync": cloud.last_sync() }))
+            Ok(json!({ "sent": report.sent, "received": report.received, "changed": report.changed, "problems": report.problems, "teamChanged": report.team_changed, "last_sync": cloud.last_sync() }))
         }
         "put" => cloud.put(text("kind"), text("id"), &args["body"]).map(|changed| json!(changed)),
         "remove" => cloud.remove(text("kind"), text("id")).map(|_| Value::Null),

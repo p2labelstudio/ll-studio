@@ -149,6 +149,28 @@ struct State {
     /// the service refuses to overwrite a change made elsewhere meanwhile.
     #[serde(default)]
     revs: BTreeMap<String, u64>,
+    /// The workspace this device is in step with ("organization:role"), "" before the first
+    /// sync with one, and the newest revision fetched from it.
+    #[serde(default)]
+    scope: String,
+    #[serde(default)]
+    team_cursor: u64,
+    /// The server that workspace is on, and whether other people share it.
+    #[serde(default)]
+    scope_server: String,
+    #[serde(default)]
+    team: bool,
+}
+
+/// Labels, printers and data files belong to the organization (`workspace:*` on the
+/// service); settings and print history to the person (`sync:*`).
+fn in_workspace(kind: &str) -> bool {
+    kind == TEMPLATE || kind == PRINTER || kind == DATA
+}
+
+/// The organization in a scope ("organization:role").
+fn org_of(scope: &str) -> &str {
+    scope.rsplit_once(':').map_or(scope, |(org, _)| org)
 }
 
 pub struct Cloud {
@@ -179,6 +201,8 @@ pub struct Incoming {
     deleted: bool,
     keep: bool,
     payload: Option<Vec<u8>>,
+    /// Restricted by the team's owner or an admin: the copy here goes, edited or not.
+    gone: bool,
 }
 
 /// What [`Cloud::exchange`] learned, for [`Cloud::apply`].
@@ -192,6 +216,19 @@ pub struct Exchange {
     pub problems: Vec<String>,
     /// Cloud revisions seen for labels: (id, revision).
     revs: Vec<(String, u64)>,
+    /// The workspace synced with, when the service has one.
+    workspace: Option<Workspace>,
+}
+
+/// The team's workspace as one sync saw it.
+#[derive(Default, Debug)]
+struct Workspace {
+    scope: String,
+    cursor: u64,
+    team: bool,
+    /// Everything in it ("kind/id"), after a full fetch because the account changed team or
+    /// role: what this device got from the last one and is not here goes.
+    all: Option<HashSet<String>>,
 }
 
 #[derive(Default, Debug, Clone, PartialEq)]
@@ -200,6 +237,10 @@ pub struct Report {
     pub received: usize,
     /// Kinds whose local documents changed ("template", "printer", …).
     pub changed: Vec<String>,
+    /// Saved printers that were deleted or restricted elsewhere, as they were.
+    pub removed_printers: Vec<Value>,
+    /// The account's team or role changed: the plan should be asked for again.
+    pub team_changed: bool,
     pub problems: Vec<String>,
 }
 
@@ -244,6 +285,8 @@ fn friendly(code: &str) -> String {
         "no_email" => "This server cannot send email, so ask its owner to reset your password.",
         "account_disabled" => "This account is suspended. Ask the server's owner.",
         "sso_required" => "Your organization signs in with single sign-on. Use \"Continue with single sign-on\".",
+        "scope" => "Your team or role changed just now. Sync again.",
+        "not_found" => "That item is no longer there. Refresh and try again.",
         "sso_expired" => "The single sign-on took too long. Start again.",
         "sso_failed" => "Single sign-on did not work. Try again, or ask your administrator.",
         other if account::friendly(other).is_some() => account::friendly(other).unwrap_or_default(),
@@ -309,12 +352,26 @@ impl Cloud {
         }
         self.state.token = token.to_string();
         self.state.email = email.to_string();
-        self.state.cursor = 0;
-        for e in self.state.entries.values_mut() {
-            e.dirty = true;
-        }
-        self.state.resend_labels = true;
+        self.start_over();
         self.save()
+    }
+
+    /// Signed in: this device's data goes to the account on the next sync. Not what it got
+    /// from a team on the same server: the account gets that from the team if it is in it.
+    fn start_over(&mut self) {
+        self.state.cursor = 0;
+        self.state.team_cursor = 0;
+        let from_team = self.state.team && self.state.scope_server == self.url;
+        if !from_team {
+            self.state.scope.clear();
+            self.state.team = false;
+        }
+        for (key, e) in self.state.entries.iter_mut() {
+            // Only what is here: an item gone from this device (deleted on another, restricted)
+            // is not this account's to delete. A deletion made here and never sent still goes.
+            e.dirty |= !e.deleted && (!from_team || !in_workspace(key.split('/').next().unwrap_or("")));
+        }
+        self.state.resend_labels = !from_team;
     }
 
     /// Changes the password; the account's other devices are signed out.
@@ -449,11 +506,7 @@ impl Cloud {
             .ok_or("The sync service did not sign you in")?
             .to_string();
         self.state.email = reply["email"].as_str().unwrap_or(email).to_string();
-        self.state.cursor = 0;
-        for e in self.state.entries.values_mut() {
-            e.dirty = true;
-        }
-        self.state.resend_labels = true;
+        self.start_over();
         self.save()
     }
 
@@ -642,6 +695,26 @@ impl Cloud {
         Ok(reply["storageId"].clone())
     }
 
+    /// Which workspace the account is in, and moves what it synced before into it. None on
+    /// a server from before workspaces: everything then syncs as the person's own.
+    fn open_workspace(&self, http: &dyn Http) -> Result<Option<Workspace>, String> {
+        // Each call moves up to 50 documents of each kind of source.
+        for _ in 0..2000 {
+            let reply = match self.call(http, "mutation", "workspace:open", json!({ "token": self.state.token })) {
+                Err(e) if e.contains("Could not find public function") => return Ok(None),
+                other => other?,
+            };
+            if !reply["more"].as_bool().unwrap_or(false) {
+                return Ok(Some(Workspace {
+                    scope: reply["scope"].as_str().unwrap_or("").to_string(),
+                    team: reply["team"].as_bool().unwrap_or(false),
+                    ..Default::default()
+                }));
+            }
+        }
+        Err("Moving your labels to the team did not finish. Sync again.".into())
+    }
+
     /// Step 2: sends `outgoing`, then fetches what changed on other devices. Touches no
     /// local files other than the sync state.
     pub fn exchange(
@@ -656,12 +729,47 @@ impl Cloud {
             cursor: self.state.cursor,
             ..Default::default()
         };
+        let Some(mut workspace) = self.open_workspace(http)? else {
+            let mine = self.push(http, &outgoing, None, &mut result)?;
+            result.cursor = self.pull(http, None, json!({}), result.cursor, &mine, &mut result)?;
+            self.save()?;
+            return Ok(result);
+        };
+        let (shared, own): (Vec<_>, Vec<_>) = outgoing.into_iter().partition(|o| in_workspace(&o.kind));
+        let known = !self.state.scope.is_empty();
+        let moved = known && org_of(&self.state.scope) != org_of(&workspace.scope);
+        if !known || moved {
+            // Revisions seen so far were another workspace's numbers.
+            self.state.revs.clear();
+        }
+        // Changes to the last team's items are not this team's: `apply` deals with them.
+        let mine = if moved { HashSet::new() } else { self.push(http, &shared, Some(&workspace.scope), &mut result)? };
+        // Another team or role, or signed in again: fetch everything, so what is gone shows.
+        let whole = known && (self.state.scope != workspace.scope || self.state.team_cursor == 0);
+        let from = if whole || !known { 0 } else { self.state.team_cursor };
+        let before = result.incoming.len();
+        workspace.cursor = self.pull(http, Some(&workspace.scope), json!({}), from, &mine, &mut result)?;
+        if whole {
+            let sent = shared.iter().filter(|o| !moved && !o.deleted).map(|o| format!("{}/{}", o.kind, o.id));
+            let there = result.incoming[before..].iter().filter(|d| !d.deleted).map(|d| format!("{}/{}", d.kind, d.id));
+            workspace.all = Some(there.chain(sent).collect());
+        }
+        let mine = self.push(http, &own, None, &mut result)?;
+        result.cursor = self.pull(http, None, json!({ "own": true }), result.cursor, &mine, &mut result)?;
+        result.workspace = Some(workspace);
+        self.save()?;
+        Ok(result)
+    }
+
+    /// Sends changes to the workspace `scope`, or (None) as the person's own. Returns their
+    /// revisions, which the fetch after this skips.
+    fn push(&mut self, http: &dyn Http, outgoing: &[Outgoing], scope: Option<&str>, result: &mut Exchange) -> Result<HashSet<u64>, String> {
         let mut mine = HashSet::new();
+        // The service before plans existed rejects `base`; it is known to be newer once
+        // it has answered a plan check.
+        let conflicts_checked = scope.is_some() || self.dir.join("plan.json").exists();
         for batch in outgoing.chunks(BATCH) {
             let mut docs = Vec::new();
-            // The service before plans existed rejects `base`; it is known to be newer once
-            // it has answered a plan check.
-            let conflicts_checked = self.dir.join("plan.json").exists();
             for o in batch {
                 let mut doc = json!({ "kind": o.kind, "id": o.id, "updated": o.updated, "deleted": o.deleted });
                 if o.keep {
@@ -681,62 +789,87 @@ impl Cloud {
                 }
                 docs.push(doc);
             }
-            let reply = self.call(
-                http,
-                "mutation",
-                "sync:push",
-                json!({ "token": self.state.token, "docs": docs }),
-            )?;
-            for (o, r) in batch
-                .iter()
-                .zip(reply["results"].as_array().into_iter().flatten())
-            {
-                let key = format!("{}/{}", o.kind, o.id);
-                match r["status"].as_str().unwrap_or("") {
-                    "ok" => {
-                        result.sent += 1;
-                        mine.insert(uint(&r["rev"]).unwrap_or(0));
-                        if o.kind == TEMPLATE {
-                            result.revs.push((o.id.clone(), uint(&r["rev"]).unwrap_or(0)));
-                            result.accepted.push((o.id.clone(), if o.keep { 0 } else { o.revision }));
-                        } else if let Some(e) = self.state.entries.get_mut(&key) {
-                            // Unless it changed again while this was being sent.
-                            if e.updated == o.updated {
-                                e.dirty = false;
-                            }
-                        }
-                    }
-                    // A newer copy exists; the fetch below brings it.
-                    "stale" => {}
-                    // Changed on another device meanwhile: the fetch below brings that
-                    // version, and this device's edits are kept as a copy (see `apply`).
-                    "conflict" => {}
-                    "plan" => {
-                        if !result.problems.iter().any(|p| p.starts_with("Cloud sync is part")) {
-                            result.problems.push("Cloud sync is part of the Solo plan and up. Your labels stay on this device, and what is already in the cloud stays there.".into());
-                        }
-                    }
-                    "role" => {
-                        if !result.problems.iter().any(|p| p.starts_with("Print-only")) {
-                            result.problems.push("Print-only members cannot save labels to the cloud.".into());
-                        }
-                    }
-                    "limit" => result.problems.push("The cloud holds as many labels as your plan allows. Upgrade, or take some out of the cloud to add more.".into()),
-                    "too_large" => result.problems.push(format!("“{}” is too large to sync.", o.id)),
-                    other => result.problems.push(format!("“{}” was not accepted ({other}).", o.id)),
+            let mut args = json!({ "token": self.state.token, "docs": docs });
+            let path = match scope {
+                Some(scope) => {
+                    args["scope"] = json!(scope);
+                    "workspace:push"
                 }
+                None => "sync:push",
+            };
+            let reply = self.call(http, "mutation", path, args)?;
+            for (o, r) in batch.iter().zip(reply["results"].as_array().into_iter().flatten()) {
+                let rev = uint(&r["rev"]).unwrap_or(0);
+                if r["status"] == "ok" {
+                    mine.insert(rev);
+                }
+                self.sent(o, r["status"].as_str().unwrap_or(""), rev, result);
             }
         }
+        Ok(mine)
+    }
+
+    /// What the service answered to one change.
+    fn sent(&mut self, o: &Outgoing, status: &str, rev: u64, result: &mut Exchange) {
+        let mut once = |starts: &str, text: String| {
+            if !result.problems.iter().any(|p| p.starts_with(starts)) {
+                result.problems.push(text);
+            }
+        };
+        match status {
+            "ok" => {
+                result.sent += 1;
+                if o.kind == TEMPLATE {
+                    result.revs.push((o.id.clone(), rev));
+                    result.accepted.push((o.id.clone(), if o.keep { 0 } else { o.revision }));
+                } else if let Some(e) = self.state.entries.get_mut(&format!("{}/{}", o.kind, o.id)) {
+                    // Unless it changed again while this was being sent.
+                    if e.updated == o.updated {
+                        e.dirty = false;
+                    }
+                }
+            }
+            // Stale: a newer copy exists; the fetch after this brings it. Conflict: changed
+            // on another device meanwhile; the fetch brings that version, and this device's
+            // edits are kept as a copy (see `apply`).
+            "stale" | "conflict" => {}
+            // Restricted by an admin: this device's copy goes.
+            "hidden" => result.incoming.push(Incoming {
+                kind: o.kind.clone(),
+                id: o.id.clone(),
+                updated: o.updated,
+                deleted: true,
+                keep: false,
+                payload: None,
+                gone: true,
+            }),
+            "plan" => once("Cloud sync is part", "Cloud sync is part of the Solo plan and up. Your labels stay on this device, and what is already in the cloud stays there.".into()),
+            "role" if o.kind == TEMPLATE => once("Print-only", "Print-only members cannot save labels to the cloud.".into()),
+            // A print-only member's own printers and data files stay on their device.
+            "role" => {}
+            "limit" => result.problems.push("The cloud holds as many labels as your plan allows. Upgrade, or take some out of the cloud to add more.".into()),
+            "too_large" => result.problems.push(format!("“{}” is too large to sync.", o.id)),
+            other => result.problems.push(format!("“{}” was not accepted ({other}).", o.id)),
+        }
+    }
+
+    /// Fetches changes after `cursor` (of a workspace, or the person's own) into `result`;
+    /// returns the new cursor.
+    fn pull(&self, http: &dyn Http, scope: Option<&str>, extra: Value, mut cursor: u64, mine: &HashSet<u64>, result: &mut Exchange) -> Result<u64, String> {
+        let path = if scope.is_some() { "workspace:pull" } else { "sync:pull" };
         loop {
-            let reply = self.call(
-                http,
-                "query",
-                "sync:pull",
-                json!({ "token": self.state.token, "cursor": result.cursor, "limit": 50 }),
-            )?;
+            let mut args = extra.clone();
+            args["token"] = json!(self.state.token);
+            args["cursor"] = json!(cursor);
+            args["limit"] = json!(50);
+            let reply = self.call(http, "query", path, args)?;
+            if scope.is_some_and(|s| reply["scope"] != s) {
+                return Err(friendly("scope"));
+            }
             for d in reply["docs"].as_array().into_iter().flatten() {
+                let rev = uint(&d["rev"]).unwrap_or(0);
                 // Our own uploads come back in the list; nothing to do for those.
-                if mine.contains(&uint(&d["rev"]).unwrap_or(0)) {
+                if mine.contains(&rev) {
                     continue;
                 }
                 let payload = match (d["url"].as_str(), d["body"].as_str()) {
@@ -744,28 +877,25 @@ impl Cloud {
                     (None, Some(body)) => Some(body.as_bytes().to_vec()),
                     _ => None,
                 };
+                let id = d["id"].as_str().unwrap_or("").to_string();
                 if d["kind"] == TEMPLATE {
-                    result.revs.push((
-                        d["id"].as_str().unwrap_or("").to_string(),
-                        uint(&d["rev"]).unwrap_or(0),
-                    ));
+                    result.revs.push((id.clone(), rev));
                 }
                 result.incoming.push(Incoming {
                     kind: d["kind"].as_str().unwrap_or("").to_string(),
-                    id: d["id"].as_str().unwrap_or("").to_string(),
+                    id,
                     updated: uint(&d["updated"]).unwrap_or(0),
                     deleted: d["deleted"].as_bool().unwrap_or(false),
                     keep: d["keep"].as_bool().unwrap_or(false),
                     payload,
+                    gone: d["gone"].as_bool().unwrap_or(false),
                 });
             }
-            result.cursor = uint(&reply["cursor"]).unwrap_or(result.cursor);
+            cursor = uint(&reply["cursor"]).unwrap_or(cursor);
             if !reply["more"].as_bool().unwrap_or(false) {
-                break;
+                return Ok(cursor);
             }
         }
-        self.save()?;
-        Ok(result)
     }
 
     /// Step 3: stores what arrived and records what the cloud accepted.
@@ -801,12 +931,16 @@ impl Cloud {
                     .as_ref()
                     .is_some_and(|m| m.synced != m.revision && (m.cloud || m.deleted));
                 // Deleted elsewhere but changed here: the change wins and is uploaded again.
-                if edited_here && d.deleted {
+                if edited_here && d.deleted && !d.gone {
+                    continue;
+                }
+                // Already the same here (a full fetch brings everything).
+                if !d.deleted && local.as_ref().is_some_and(|m| !m.deleted && m.cloud && m.synced == m.revision && Library::stamp_of(m) == d.updated) {
                     continue;
                 }
                 // Changed both here and elsewhere since the last sync: nothing is overwritten.
                 // This device's version becomes a copy, and the label takes the other one.
-                if edited_here && local.as_ref().is_some_and(|m| !m.deleted) {
+                if edited_here && !d.gone && local.as_ref().is_some_and(|m| !m.deleted) {
                     match library.duplicate(&d.id, font) {
                         Ok(copy) => {
                             let name = local
@@ -841,13 +975,15 @@ impl Cloud {
                 continue;
             }
             let key = format!("{}/{}", d.kind, d.id);
-            if self
-                .state
-                .entries
-                .get(&key)
-                .is_some_and(|e| e.dirty && e.updated > d.updated)
-            {
+            let here = self.state.entries.get(&key);
+            if here.is_some_and(|e| !d.gone && e.updated >= d.updated && (e.dirty || e.updated == d.updated && e.deleted == d.deleted)) {
                 continue;
+            }
+            if d.deleted && here.is_none_or(|e| e.deleted) {
+                continue;
+            }
+            if d.deleted && d.kind == PRINTER {
+                report.removed_printers.extend(self.get(PRINTER, &d.id));
             }
             let path = self.path(&d.kind, &d.id);
             let stored = match (&d.payload, d.deleted) {
@@ -863,6 +999,11 @@ impl Cloud {
                 }
             };
             match stored {
+                Ok(()) if d.gone => {
+                    self.state.entries.remove(&key);
+                    report.received += 1;
+                    changed.insert(d.kind);
+                }
                 Ok(()) => {
                     self.state.entries.insert(
                         key,
@@ -878,6 +1019,20 @@ impl Cloud {
                 Err(e) => report.problems.push(e),
             }
         }
+        if let Some(w) = exchange.workspace {
+            if let Some(all) = &w.all {
+                for kind in self.drop_missing(library, all, &mut report) {
+                    changed.insert(kind);
+                }
+            }
+            report.team_changed = self.state.scope != w.scope || self.state.team != w.team;
+            self.state.scope = w.scope;
+            self.state.team_cursor = w.cursor;
+            self.state.team = w.team;
+            self.state.scope_server = self.url.clone();
+        }
+        // New labels in a team are the team's from the start.
+        library.share_new = self.state.team && self.plan().shared_library;
         self.state.cursor = exchange.cursor;
         self.state.last_sync = now_ms();
         if let Err(e) = self.save() {
@@ -886,6 +1041,54 @@ impl Cloud {
         report.changed = changed.into_iter().collect();
         report.changed.sort();
         report
+    }
+
+    /// The account works in another team or role now: what came from the workspace before and
+    /// is not in `all` goes from this device. A label edited here and never sent stays, as
+    /// this device's own. Returns the kinds that changed.
+    fn drop_missing(&mut self, library: &mut Library, all: &HashSet<String>, report: &mut Report) -> Vec<String> {
+        let mut changed = Vec::new();
+        let labels: Vec<_> = library
+            .entries()
+            .iter()
+            .filter(|m| m.cloud && m.synced != 0 && !all.contains(&format!("{TEMPLATE}/{}", m.id)))
+            .map(|m| (m.id.clone(), m.deleted, m.synced == m.revision, Library::stamp_of(m)))
+            .collect();
+        for (id, deleted, same, stamp) in labels {
+            let done = if deleted || !same {
+                let kept = if deleted { Ok(()) } else { library.set_cloud(&id, false) };
+                kept.and_then(|_| library.mark_synced(&id, 0))
+            } else {
+                library.apply_remote_delete(&id, stamp, false)
+            };
+            match done {
+                Ok(()) => changed.push(TEMPLATE.to_string()),
+                Err(e) => report.problems.push(e),
+            }
+        }
+        let gone: Vec<String> = self
+            .state
+            .entries
+            .iter()
+            .filter(|(key, e)| !e.deleted && !e.dirty && in_workspace(key.split('/').next().unwrap_or("")) && !all.contains(*key))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in gone {
+            let Some((kind, id)) = key.split_once('/') else { continue };
+            if kind == PRINTER {
+                report.removed_printers.extend(self.get(kind, id));
+            }
+            let _ = std::fs::remove_file(self.path(kind, id));
+            self.state.entries.remove(&key);
+            changed.push(kind.to_string());
+        }
+        changed
+    }
+
+    /// Whether new labels are shared with a team by default, as known now (for an app's
+    /// start; `apply` keeps it up to date).
+    pub fn shares_new(&self) -> bool {
+        self.signed_in() && self.state.team && self.plan().shared_library
     }
 
     /// The three steps in one call, for callers that own the library outright.
@@ -990,6 +1193,10 @@ mod tests {
         docs: RefCell<Vec<Value>>,
         files: RefCell<Vec<Vec<u8>>>,
         rev: RefCell<u64>,
+        /// The workspace's scope; None is a server from before workspaces.
+        scope: RefCell<Option<String>>,
+        /// Labels this account may not see.
+        hidden: RefCell<Vec<String>>,
     }
     impl Http for Fake {
         fn post(&self, url: &str, _ct: &str, body: &[u8]) -> Result<Vec<u8>, String> {
@@ -1003,12 +1210,25 @@ mod tests {
             }
             let req: Value = serde_json::from_slice(body).unwrap();
             let args = &req["args"];
+            let scope = self.scope.borrow().clone();
             let value = match req["path"].as_str().unwrap() {
+                "workspace:open" if scope.is_none() => {
+                    return Ok(json!({ "status": "error", "errorMessage": "Could not find public function for 'workspace:open'." }).to_string().into_bytes());
+                }
+                "workspace:open" => json!({ "scope": scope, "team": true, "more": false }),
+                "workspace:push" if args["scope"] != json!(scope) => {
+                    return Ok(json!({ "status": "error", "errorData": "scope" }).to_string().into_bytes());
+                }
                 "auth:signIn" | "auth:signUp" => json!({ "token": "tok", "email": args["email"] }),
+                "accounts:signOut" => Value::Null,
                 "sync:uploadUrl" => json!("upload:1"),
-                "sync:push" => {
+                "sync:push" | "workspace:push" => {
                     let mut results = Vec::new();
                     for c in args["docs"].as_array().unwrap() {
+                        if self.hidden.borrow().iter().any(|h| c["id"] == h.as_str()) {
+                            results.push(json!({ "status": "hidden", "rev": 0 }));
+                            continue;
+                        }
                         let mut docs = self.docs.borrow_mut();
                         let at = docs
                             .iter()
@@ -1029,17 +1249,23 @@ mod tests {
                     }
                     json!({ "results": results })
                 }
-                "sync:pull" => {
+                "sync:pull" | "workspace:pull" => {
+                    let own = args["own"] == true;
                     let cursor = uint(&args["cursor"]).unwrap();
                     let mut docs: Vec<Value> = self
                         .docs
                         .borrow()
                         .iter()
                         .filter(|d| uint(&d["rev"]).unwrap() > cursor)
+                        .filter(|d| scope.is_none() || own != in_workspace(d["kind"].as_str().unwrap()))
                         .cloned()
                         .collect();
                     docs.sort_by_key(|d| uint(&d["rev"]));
                     for d in docs.iter_mut() {
+                        if self.hidden.borrow().iter().any(|h| d["id"] == h.as_str()) {
+                            d["deleted"] = json!(true);
+                            d["gone"] = json!(true);
+                        }
                         d["url"] = match d["storageId"].as_str() {
                             Some(f) if d["deleted"] == false => json!(format!("file:{}", &f[1..])),
                             _ => Value::Null,
@@ -1049,7 +1275,7 @@ mod tests {
                         }
                     }
                     let cursor = docs.last().map_or(cursor, |d| uint(&d["rev"]).unwrap());
-                    json!({ "docs": docs, "cursor": cursor as f64, "more": false })
+                    json!({ "docs": docs, "cursor": cursor as f64, "more": false, "scope": scope })
                 }
                 other => panic!("unexpected call {other}"),
             };
@@ -1152,6 +1378,95 @@ mod tests {
         assert!(b.library.get(&shared).is_none());
         assert!(b.cloud.list(PRINTER).is_empty());
         assert_eq!(a.library.list().len(), 1, "the private label is untouched");
+    }
+
+    /// The server gets workspaces, an admin restricts a label, then the person leaves the team.
+    #[test]
+    fn a_team_workspace_shares_hides_and_leaves() {
+        let http = Fake::default();
+        let font = crate::render::load_font().unwrap();
+        let mut a = device("team-a");
+        let mut b = device("team-b");
+        let mut p = Project::default();
+        let mut label = |d: &mut Device, name: &str| {
+            p.name = name.into();
+            d.library.store(&p, None, None, &font).unwrap()
+        };
+        for d in [&mut a, &mut b] {
+            d.cloud.sign_in(&http, "a@b.c", "password", "x", false).unwrap();
+        }
+        let (shelf, secret, edited) = (label(&mut a, "Shelf"), label(&mut a, "Secret"), label(&mut a, "Edited"));
+        for id in [&shelf, &secret, &edited] {
+            a.library.set_cloud(id, true).unwrap();
+        }
+        a.cloud.put(PRINTER, "pr1", &json!({ "name": "Counter", "address": "10.0.0.9" })).unwrap();
+        a.cloud.put(HISTORY, "h1", &json!({ "name": "Shelf" })).unwrap();
+        a.cloud.sync(&http, &mut a.library, &font).unwrap();
+        b.cloud.sync(&http, &mut b.library, &font).unwrap();
+        assert_eq!(b.library.list().len(), 3);
+
+        // The server is updated: the same things, nothing lost or copied.
+        *http.scope.borrow_mut() = Some("team:editor".into());
+        for d in [&mut a, &mut b] {
+            let r = d.cloud.sync(&http, &mut d.library, &font).unwrap();
+            assert_eq!((r.received, r.problems.len(), d.library.list().len()), (0, 0, 3));
+        }
+        b.cloud.state.entries.clear();
+
+        // Restricted: gone even where it was edited meanwhile.
+        http.hidden.borrow_mut().push(secret.clone());
+        let mut changed = b.library.load(&secret).unwrap();
+        changed.name = "Secret 2".into();
+        b.library.store(&changed, Some(&secret), None, &font).unwrap();
+        b.cloud.sync(&http, &mut b.library, &font).unwrap();
+        assert!(b.library.get(&secret).is_none());
+        assert_eq!(b.library.list().len(), 2, "no copy of a restricted label");
+
+        // Out of the team: its items go; a label edited here and not sent stays, unshared.
+        let mut mine = a.library.load(&edited).unwrap();
+        mine.name = "Edited here".into();
+        a.library.store(&mine, Some(&edited), None, &font).unwrap();
+        http.docs.borrow_mut().retain(|d| d["kind"] == HISTORY);
+        *http.scope.borrow_mut() = Some("home:owner".into());
+        let r = a.cloud.sync(&http, &mut a.library, &font).unwrap();
+        assert_eq!(r.removed_printers, [json!({ "name": "Counter", "address": "10.0.0.9" })]);
+        assert!(a.cloud.get(PRINTER, "pr1").is_none());
+        assert!(a.cloud.get(HISTORY, "h1").is_some(), "print history is the person's own");
+        let left = a.library.list();
+        assert_eq!(left.iter().map(|m| (m.name.as_str(), m.cloud)).collect::<Vec<_>>(), [("Edited here", false)]);
+        a.cloud.sync(&http, &mut a.library, &font).unwrap();
+        assert!(http.docs.borrow().iter().all(|d| d["kind"] == HISTORY), "nothing of the old team reaches the new one");
+
+        // What was deleted or restricted here for one person is not deleted for the next one
+        // who signs in on this device.
+        let mut c = device("team-c");
+        *http.scope.borrow_mut() = Some("team:editor".into());
+        c.cloud.put(PRINTER, "pr2", &json!({ "name": "Back room" })).unwrap();
+        c.cloud.sign_in(&http, "c@b.c", "password", "x", false).unwrap();
+        c.cloud.sync(&http, &mut c.library, &font).unwrap();
+        http.hidden.borrow_mut().push("pr2".into());
+        *http.rev.borrow_mut() += 1;
+        let rev = *http.rev.borrow();
+        http.docs.borrow_mut().iter_mut().find(|d| d["id"] == "pr2").unwrap()["rev"] = json!(rev);
+        c.cloud.sync(&http, &mut c.library, &font).unwrap();
+        assert!(c.cloud.get(PRINTER, "pr2").is_none());
+        *http.scope.borrow_mut() = Some("home:owner".into());
+        c.cloud.state.team = false;
+        c.cloud.sign_out(&http).unwrap();
+        http.hidden.borrow_mut().clear();
+        *http.scope.borrow_mut() = Some("team:admin".into());
+        c.cloud.sign_in(&http, "admin@b.c", "password", "x", false).unwrap();
+        c.cloud.sync(&http, &mut c.library, &font).unwrap();
+        assert!(http.docs.borrow().iter().any(|d| d["id"] == "pr2" && d["deleted"] == false));
+        assert!(c.cloud.get(PRINTER, "pr2").is_some());
+        http.docs.borrow_mut().retain(|d| d["kind"] == HISTORY);
+
+        // Signing in as someone else on the same server does not hand over the team's items.
+        b.cloud.sign_out(&http).unwrap();
+        b.cloud.sign_in(&http, "other@b.c", "password", "x", false).unwrap();
+        b.cloud.sync(&http, &mut b.library, &font).unwrap();
+        assert!(b.library.list().is_empty());
+        assert!(http.docs.borrow().iter().all(|d| d["kind"] == HISTORY));
     }
 
     #[test]

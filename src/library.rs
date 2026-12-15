@@ -124,6 +124,8 @@ struct Index {
 pub struct Library {
     dir: PathBuf,
     index: Index,
+    /// New labels are kept in the cloud from the start (in a team they are the team's).
+    pub share_new: bool,
 }
 
 fn now() -> u64 {
@@ -171,7 +173,7 @@ impl Library {
                 version: 1,
                 templates: Vec::new(),
             });
-        let mut library = Self { dir, index };
+        let mut library = Self { dir, index, share_new: false };
         library.backfill_search_text();
         Ok(library)
     }
@@ -298,7 +300,7 @@ impl Library {
             objects: project.elements.len(),
             deleted: false,
             text: search_text(project),
-            cloud: false,
+            cloud: self.share_new,
             synced: 0,
             stamp: now_ms(),
             favourite: false,

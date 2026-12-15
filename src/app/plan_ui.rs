@@ -11,6 +11,8 @@ use std::sync::{mpsc, Arc, Mutex};
 pub enum Tab {
     Plan,
     Team,
+    /// What the team shares and who may use it (shared_ui.rs; owners and admins).
+    Shared,
     /// A tab an edition added (`ext::Extension::account_tabs`).
     Ext(&'static str),
 }
@@ -45,6 +47,7 @@ pub struct PlanWindow {
     org_name: String,
     confirm: Option<Confirm>,
     message: Option<(String, bool)>,
+    pub shared: super::shared_ui::SharedItems,
     /// The plan changed (purchase, team change): the cloud panel re-reads it.
     pub plan_changed: bool,
 }
@@ -72,7 +75,7 @@ fn role_tip(role: &str) -> &'static str {
     }
 }
 
-fn date(ms: u64) -> String {
+pub fn date(ms: u64) -> String {
     chrono::DateTime::from_timestamp_millis(ms as i64)
         .map(|t| {
             t.with_timezone(&chrono::Local)
@@ -97,6 +100,7 @@ impl PlanWindow {
             org_name: String::new(),
             confirm: None,
             message: None,
+            shared: Default::default(),
             plan_changed: false,
         }
     }
@@ -107,6 +111,13 @@ impl PlanWindow {
         self.tab = tab;
         self.team = None;
         self.message = None;
+        self.shared.reset("");
+    }
+
+    /// Opens the shared items at one of them.
+    pub fn show_shared(&mut self, name: &str) {
+        self.show_tab(Tab::Shared);
+        self.shared.reset(name);
     }
 
     fn busy(&self) -> bool {
@@ -230,6 +241,9 @@ impl PlanWindow {
             .show(ctx, |ui| {
                 let cx = ext::Cx { ctx, cloud, plan, details, signed_in: true };
                 let mut tabs = vec![(Tab::Plan, "Plan & usage", "star"), (Tab::Team, "Team", "user")];
+                if plan.in_team() && matches!(plan.role.as_str(), "owner" | "admin") {
+                    tabs.push((Tab::Shared, "Shared items", "share-2"));
+                }
                 for t in extension.account_tabs(&cx) {
                     tabs.push((Tab::Ext(t.id), t.title, t.icon));
                 }
@@ -255,6 +269,9 @@ impl PlanWindow {
                         {
                             self.tab = tab;
                             self.message = None;
+                            if tab == Tab::Shared {
+                                self.shared.reset("");
+                            }
                         }
                     }
                     if self.busy() {
@@ -278,6 +295,7 @@ impl PlanWindow {
                             extension.plan_extras(ui, &cx);
                         }
                         Tab::Team => self.team_tab(ui, cloud, plan, details),
+                        Tab::Shared => self.shared.ui(ui, cloud),
                         Tab::Ext(id) => extension.account_tab(id, ui, &cx),
                     });
             });
@@ -523,7 +541,7 @@ impl PlanWindow {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let editable = manage && !you && role != "owner" && (me_owner || role != "admin");
                         if editable {
-                            if ui.small_button("Remove").on_hover_text("They lose access to this team; their own labels stay theirs").clicked() {
+                            if ui.small_button("Remove").on_hover_text("They lose access to the team's labels, printers and data; the team keeps what they made").clicked() {
                                 self.confirm = Some(Confirm::Remove(id.clone(), email.clone()));
                             }
                             if me_owner && ui.small_button("Make owner").on_hover_text("Hand the team and its billing to them; you become an admin").clicked() {
@@ -550,7 +568,7 @@ impl PlanWindow {
             match self.confirm.clone() {
                 Some(Confirm::Remove(id, email)) => confirm(
                     ui,
-                    &format!("Remove {email} from the team?"),
+                    &format!("Remove {email} from the team? The team keeps the labels they shared; their devices lose the team's at the next sync."),
                     "Remove",
                     |yes| {
                         if yes {
@@ -649,7 +667,7 @@ impl PlanWindow {
                 if self.confirm == Some(Confirm::Leave) {
                     confirm(
                         ui,
-                        "Leave this team? You go back to your own workspace.",
+                        "Leave this team? Its labels, printers and data files go from this PC at the next sync, and the team keeps what you shared. You go back to your own workspace.",
                         "Leave",
                         |yes| {
                             if yes {
@@ -668,6 +686,7 @@ impl PlanWindow {
             }
         }
         theme::section(ui, "Join a team");
+        ui.label(RichText::new("The labels, printers and data files you keep in the cloud are shared with the team you join, and you get the team's.").color(pal.muted).small());
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.join_code)

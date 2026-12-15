@@ -165,6 +165,7 @@ val Guides = listOf(
             "For each label you want on your other devices, open its ⋯ menu under Templates › My labels and choose Keep in the cloud.",
         ),
         listOf(
+            "In a team" to "Labels, saved printers and data files are shared with everyone. Owners and admins choose who can use each under Settings › Team › Shared items, and can restore what was deleted for 30 days.",
             "Which copy wins" to "If a label was changed in two places, the newer change is kept.",
             "Without an account" to "Everything works on this phone; nothing is sent anywhere.",
         ),

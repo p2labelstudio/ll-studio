@@ -21,6 +21,10 @@ export default defineSchema({
     relayActive: v.optional(v.number()),
     /** The organization the account works in now (its personal one unless it joined a team). */
     orgId: v.optional(v.id("orgs")),
+    /** Its labels, printers and data files are in the organization's workspace (workspace.ts). */
+    pooled: v.optional(v.boolean()),
+    /** While they are being moved there: up to this revision so far. */
+    poolRev: v.optional(v.number()),
     /**
      * Secret shared by the account's signed-in devices, sealing jobs sent directly over the
      * local network (only a device of this account can open or send them).
@@ -43,6 +47,8 @@ export default defineSchema({
     /** owner, admin, editor or print (print-only). */
     role: v.string(),
     joined: v.number(),
+    /** Items still to copy from the organization the person came from (workspace.ts). */
+    bring: v.optional(v.object({ from: v.id("orgs"), rev: v.number() })),
   })
     .index("by_org", ["orgId"])
     .index("by_user", ["userId"])
@@ -60,13 +66,27 @@ export default defineSchema({
     .index("by_org", ["orgId"])
     .index("by_code", ["codeHash"])
     .index("by_email", ["email"]),
-  /** The organization's shared label library, synced like `docs`. */
+  /**
+   * The organization's workspace: labels, saved printers and data files everyone in it shares
+   * (workspace.ts). Kind "device" rows only say who may use a printer another device offers.
+   */
   orgdocs: defineTable({
     orgId: v.id("orgs"),
+    /** template, printer, data or device; missing on labels from before the workspace. */
+    kind: v.optional(v.string()),
     docId: v.string(),
+    name: v.optional(v.string()),
+    /** A label's data fields ({{…}}), for labels stored as files. */
+    fields: v.optional(v.array(v.string())),
     rev: v.number(),
     updated: v.number(),
     deleted: v.boolean(),
+    /** In the trash since (ms): body and file stay for 30 days. */
+    deletedAt: v.optional(v.number()),
+    /** Deleted by taking it out of the cloud: whoever did keeps it on their devices. */
+    keep: v.optional(v.boolean()),
+    /** Restricted to these people, besides owners and admins; missing = everyone. */
+    access: v.optional(v.array(v.string())),
     body: v.optional(v.string()),
     storageId: v.optional(v.id("_storage")),
     size: v.number(),
@@ -74,7 +94,10 @@ export default defineSchema({
     by: v.optional(v.string()),
   })
     .index("by_org_rev", ["orgId", "rev"])
-    .index("by_org_doc", ["orgId", "docId"]),
+    .index("by_org_doc", ["orgId", "docId"])
+    .index("by_org_kind", ["orgId", "kind", "deleted"])
+    .index("by_deleted", ["deleted", "deletedAt"])
+    .index("by_storage", ["storageId"]),
   /**
    * Printers that printed for an organization, one per physical printer (`key` is its
    * identity: Bluetooth address, network address, USB id or Windows printer name).
@@ -136,7 +159,9 @@ export default defineSchema({
     size: v.number(),
   })
     .index("by_user_rev", ["userId", "rev"])
-    .index("by_user_doc", ["userId", "kind", "docId"]),
+    .index("by_user_doc", ["userId", "kind", "docId"])
+    .index("by_kind_doc", ["kind", "docId"])
+    .index("by_storage", ["storageId"]),
 
   /**
    * Printing through another device (see relay.ts): each signed-in device lists the

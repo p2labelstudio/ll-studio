@@ -5,8 +5,9 @@ import type { Doc } from "./_generated/dataModel";
 import { session } from "./lib";
 import { recordBy } from "./ext";
 import { entitled } from "./orgs";
+import { printerFilter, teamHosts } from "./workspace";
 
-// Printing through another device on the same account.
+// Printing through another device of the same account, or of anyone in the team.
 //
 // A device with printers (the host) checks in with `publish` while LL Studio is open:
 // it lists the printers it reaches and receives the jobs waiting for it. Another device
@@ -84,25 +85,27 @@ export const withdraw = mutation({
   },
 });
 
-/** The account's other devices and their printers. */
+/** The team's other devices, with the printers on them this member may use. */
 export const printers = mutation({
   args: { token: v.string() },
   handler: async (ctx, { token }) => {
     const { user, session: me } = await session(ctx, token);
     const now = Date.now();
     // Printing through other devices is a Team feature; older apps just see no devices.
-    if (!(await entitled(ctx, user)).ent.features.remotePrinting) return [];
-    // Hosts check in often while someone is choosing or using a remote printer.
-    await ctx.db.patch(user._id, { relayActive: now });
+    const { org, role, ent } = await entitled(ctx, user);
+    if (!ent.features.remotePrinting) return [];
+    const usable = await printerFilter(ctx, org._id, role, user._id);
+    const woken = new Set<string>();
     const devices = [];
-    for (const h of await ctx.db.query("hosts").withIndex("by_user", (q) => q.eq("userId", user._id)).collect()) {
+    for (const { host: h, user: owner } of await teamHosts(ctx, org._id)) {
       if (h.sessionId === me._id) continue;
-      if (!(await ctx.db.get(h.sessionId))) {
-        await ctx.db.delete(h._id);
-        continue;
-      }
-      if (h.printers.length === 0) continue;
-      devices.push({ host: h.sessionId, device: h.device, platform: h.platform, online: now - h.seen < ONLINE_MS, seen: h.seen, printers: h.printers });
+      const list = h.printers.filter((p) => usable(owner._id, h.device, p));
+      if (list.length === 0) continue;
+      // Hosts check in often while someone is choosing or using a remote printer.
+      if (!woken.has(owner._id) && now - (owner.relayActive ?? 0) > 60_000) await ctx.db.patch(owner._id, { relayActive: now });
+      woken.add(owner._id);
+      const device = owner._id === user._id ? h.device : `${h.device} (${owner.email.split("@")[0]})`;
+      devices.push({ host: h.sessionId, device, platform: h.platform, online: now - h.seen < ONLINE_MS, seen: h.seen, printers: list });
     }
     devices.sort((a, b) => a.device.localeCompare(b.device));
     return devices;
@@ -123,14 +126,19 @@ export const send = mutation({
   handler: async (ctx, args) => {
     const { user, session: me } = await session(ctx, args.token);
     const now = Date.now();
-    if (!(await entitled(ctx, user)).ent.features.remotePrinting) {
+    const { org, role, ent } = await entitled(ctx, user);
+    if (!ent.features.remotePrinting) {
       await ctx.storage.delete(args.storageId);
       throw new ConvexError("plan:remotePrinting");
     }
     const hostId = ctx.db.normalizeId("sessions", args.host);
     const host = hostId ? await ctx.db.query("hosts").withIndex("by_session", (q) => q.eq("sessionId", hostId)).first() : null;
-    const target = host && host.userId === user._id ? host.printers.find((p) => p.id === args.printer) : undefined;
-    if (!host || !target) {
+    // A device of someone working in the same team, and a printer this member may use.
+    const owner = host && (await ctx.db.get(host.userId));
+    const inTeam = !!owner && !owner.disabled && owner.orgId === org._id && !!(await ctx.db.query("members").withIndex("by_org_user", (q) => q.eq("orgId", org._id).eq("userId", owner._id)).first());
+    const usable = await printerFilter(ctx, org._id, role, user._id);
+    const target = host && inTeam ? host.printers.find((p) => p.id === args.printer && usable(host.userId, host.device, p)) : undefined;
+    if (!host || !owner || !target) {
       await ctx.storage.delete(args.storageId);
       throw new ConvexError("That printer is no longer offered by the other device.");
     }
@@ -142,7 +150,7 @@ export const send = mutation({
       await ctx.storage.delete(args.storageId);
       throw new ConvexError(`${host.device} already has ${queued.length} prints waiting.`);
     }
-    await ctx.db.patch(user._id, { relayActive: now });
+    await ctx.db.patch(owner._id, { relayActive: now });
     const id = await ctx.db.insert("jobs", {
       userId: user._id,
       hostSession: host.sessionId,

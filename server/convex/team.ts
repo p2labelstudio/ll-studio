@@ -7,6 +7,7 @@ import type { MutationCtx } from "./_generated/server";
 import { session, sha256 } from "./lib";
 import { recordBy } from "./ext";
 import { createPersonalOrg, entitled, entitledRead, entitlement, members, type Entitlement } from "./orgs";
+import { bringing } from "./workspace";
 import { CAN, EDITOR_ROLES, ROLES, type Role } from "./plans";
 
 const INVITE_DAYS = 14;
@@ -153,7 +154,7 @@ export const join = mutation({
     if (!existing) {
       const ent = entitlement(org);
       if (EDITOR_ROLES.includes(i.role as Role) && (await editorSeatsLeft(ctx, org, ent, false)) <= 0) throw new ConvexError("limit:editors");
-      await ctx.db.insert("members", { orgId: org._id, userId: user._id, role: i.role, joined: Date.now() });
+      await ctx.db.insert("members", { orgId: org._id, userId: user._id, role: i.role, joined: Date.now(), bring: await bringing(ctx, user) });
     }
     await ctx.db.delete(i._id);
     await ctx.db.patch(user._id, { orgId: org._id });

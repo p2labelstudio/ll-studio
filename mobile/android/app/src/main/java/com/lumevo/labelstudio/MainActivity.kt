@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
                             Screen.Widgets -> com.lumevo.labelstudio.ui.WidgetsScreen(s)
                             Screen.Plan -> com.lumevo.labelstudio.ui.PlanScreen(s)
                             Screen.Team -> com.lumevo.labelstudio.ui.TeamScreen(s)
+                            Screen.Shared -> com.lumevo.labelstudio.ui.SharedScreen(s)
                             Screen.EditionPage -> com.lumevo.labelstudio.edition.current.Screen(s.editionScreen, s)
                             else -> MainTabs(s, snackbar)
                         }

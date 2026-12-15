@@ -30,7 +30,7 @@ export default function Privacy() {
               when they were last seen, and sign-in attempts.
             </li>
             <li>
-              <b>What you sync:</b> labels, templates, pictures, data files, fonts you add, printer settings, and your team&rsquo;s shared library.
+              <b>What you sync:</b> labels, templates, pictures, data files, fonts you add, and printer settings. In a team, your team shares them: every member can use them unless an owner or admin restricts an item.
             </li>
             <li>
               <b>Printing and teams:</b> a print log (what was printed, how many, on which printer, by whom, when) and, on plans that have it, an
@@ -135,7 +135,7 @@ export default function Privacy() {
           <h2>How long we keep it</h2>
           <p>
             Until you delete it or your account. Deleting your account (in the app or on your account page) removes your synced labels, files,
-            sessions and devices straight away; a team owner&rsquo;s shared library and print log go with the team. Your team&rsquo;s activity
+            sessions and devices straight away; what you shared with a team stays with that team, and a team owner&rsquo;s shared items and print log go with the team. Items deleted in the apps can be restored by the team&rsquo;s owner and admins for 30 days, then they are gone. Your team&rsquo;s activity
             log keeps a line saying the account was deleted. Billing records are kept for as long as tax law requires (in India, up to eight
             years). Server logs are kept for at most 30 days. Website analytics are kept for up to two years.
           </p>

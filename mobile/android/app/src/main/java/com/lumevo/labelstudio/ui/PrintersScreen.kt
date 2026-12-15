@@ -567,7 +567,7 @@ fun PrintersScreen(s: AppState, snackbar: SnackbarHostState) {
             }
             item {
                 Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SectionTitle("On your other devices", Modifier.weight(1f))
+                    SectionTitle(if (s.plan.inTeam) "On your team's devices" else "On your other devices", Modifier.weight(1f))
                     if (s.signedIn) IconAction(R.drawable.ic_refresh, "Look again") { s.refreshRemote() }
                 }
             }
@@ -586,7 +586,7 @@ fun PrintersScreen(s: AppState, snackbar: SnackbarHostState) {
             } else if (s.remoteDevices.isEmpty()) {
                 item {
                     Text(
-                        "None yet. Printers connected to your PC or another phone appear here while LL Studio is open on it and signed in to this account.",
+                        if (s.plan.inTeam) "None yet. Printers connected to your own and your team’s PCs and phones appear here while LL Studio is open on them." else "None yet. Printers connected to your PC or another phone appear here while LL Studio is open on it and signed in to this account.",
                         color = pal.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp),
                     )
                 }
@@ -598,7 +598,7 @@ fun PrintersScreen(s: AppState, snackbar: SnackbarHostState) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("Share this phone's printers")
-                                Text("With your other devices, while LL Studio is open here", color = pal.muted, style = MaterialTheme.typography.bodySmall)
+                                Text(if (s.plan.inTeam) "With your team, while LL Studio is open here" else "With your other devices, while LL Studio is open here", color = pal.muted, style = MaterialTheme.typography.bodySmall)
                             }
                             androidx.compose.material3.Switch(s.sharePrinters, { s.shareMyPrinters(it) })
                         }

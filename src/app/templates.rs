@@ -15,6 +15,8 @@ pub enum TemplateEvent {
     Message(String, bool),
     /// Open the plan window (a plan limit was reached).
     Plans,
+    /// Choose who in the team may use the label with this name.
+    Access(String),
 }
 
 #[derive(PartialEq, Clone, Copy)]
@@ -404,6 +406,7 @@ impl TemplatesPanel {
                         current == Some(meta.id.as_str()),
                         font,
                         cloud.signed_in(),
+                        &plan,
                         locked.contains(&meta.id),
                         events,
                     );
@@ -445,6 +448,7 @@ impl TemplatesPanel {
         is_current: bool,
         font: &ab_glyph::FontArc,
         signed_in: bool,
+        plan: &crate::sync::account::Plan,
         locked: bool,
         events: &mut Vec<TemplateEvent>,
     ) {
@@ -586,7 +590,7 @@ impl TemplatesPanel {
             }
             if self.confirm_delete.as_deref() == Some(meta.id.as_str()) {
                 ui.horizontal(|ui| {
-                    ui.colored_label(pal.danger, "Delete this template?");
+                    ui.colored_label(pal.danger, if meta.cloud && plan.in_team() { "Delete it for the whole team?" } else { "Delete this template?" });
                     if ui
                         .button("Delete")
                         .on_hover_text("Remove it from the library (the original file stays)")
@@ -610,6 +614,8 @@ impl TemplatesPanel {
             }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.;
+                // Print-only members use the team's labels as they are.
+                let (design, team) = (plan.can_design || !signed_in, signed_in && plan.in_team());
                 if theme::icon_toggle(
                     ui,
                     "star",
@@ -626,12 +632,16 @@ impl TemplatesPanel {
                 }
                 let tip = if !signed_in {
                     "Keep in the cloud (sign in under Account first)"
+                } else if meta.cloud && team {
+                    "Shared with your team. Click to stop: it stays on your own devices, and the team loses it."
+                } else if !meta.cloud && team {
+                    "Only on this PC. Click to share it with your team."
                 } else if meta.cloud {
                     "In the cloud and on your other devices. Click to take it out."
                 } else {
                     "Keep in the cloud, so it is on your phone too"
                 };
-                if theme::icon_toggle(
+                if design && theme::icon_toggle(
                     ui,
                     if meta.cloud { "cloud" } else { "cloud-upload" },
                     tip,
@@ -649,10 +659,13 @@ impl TemplatesPanel {
                         ));
                     }
                 }
-                if theme::icon_button(ui, "type", "Rename or tag").clicked() {
+                if team && meta.cloud && matches!(plan.role.as_str(), "owner" | "admin") && theme::icon_button(ui, "lock", "Who can use this label").clicked() {
+                    events.push(TemplateEvent::Access(meta.name.clone()));
+                }
+                if design && theme::icon_button(ui, "type", "Rename or tag").clicked() {
                     self.editing = Some((meta.id.clone(), meta.name.clone(), meta.tag.clone()));
                 }
-                if theme::icon_button(ui, "copy", "Duplicate this template").clicked() {
+                if design && theme::icon_button(ui, "copy", "Duplicate this template").clicked() {
                     match library.duplicate(&meta.id, font) {
                         Ok(_) => events.push(TemplateEvent::Message(
                             format!("Duplicated {}", meta.name),
@@ -677,7 +690,7 @@ impl TemplatesPanel {
                 });
                 menu.response.on_hover_text("Export as a project file, an image or a PDF");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::icon_button(ui, "trash", "Delete from Templates").clicked() {
+                    if design && theme::icon_button(ui, "trash", "Delete from Templates").clicked() {
                         self.confirm_delete = Some(meta.id.clone());
                     }
                 });

@@ -14,6 +14,7 @@ mod plan_ui;
 mod print_dialog;
 mod record_search;
 mod relay;
+mod shared_ui;
 mod sidebar;
 mod start;
 mod templates;
@@ -1771,6 +1772,7 @@ impl eframe::App for App {
                                 TemplateEvent::Changed => self.cloud.dirty = true,
                                 TemplateEvent::AddCurrent => self.save_to_library(),
                                 TemplateEvent::Message(text, error) => self.say(text, error),
+                                TemplateEvent::Access(name) => self.plans.show_shared(&name),
                                 TemplateEvent::Plans => {
                                     self.plans.show_tab(plan_ui::Tab::Plan);
                                     self.cloud.recheck_plan();
@@ -1892,6 +1894,11 @@ impl eframe::App for App {
             self.plans.window(ctx, &handle, &plan, details.as_ref(), &mut *self.ext);
             if std::mem::take(&mut self.plans.plan_changed) {
                 self.cloud.reload_plan();
+                // Another team's labels, perhaps.
+                self.cloud.dirty = true;
+            }
+            if std::mem::take(&mut self.plans.shared.changed) {
+                self.cloud.dirty = true;
             }
         }
         {

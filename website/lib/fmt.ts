@@ -27,6 +27,8 @@ const names: Record<string, string> = {
   print: 'Printed "{target}" ({detail})',
   "remote.send": 'Sent "{target}" to another device ({detail})',
   "doc.save": 'Saved {detail} "{target}"',
+  "doc.access": 'Changed who can use "{target}" ({detail})',
+  "doc.restore": 'Restored {detail} "{target}"',
   "doc.delete": 'Deleted {detail} "{target}"',
 };
 

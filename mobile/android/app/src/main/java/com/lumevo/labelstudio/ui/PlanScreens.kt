@@ -66,7 +66,7 @@ private fun roleTip(r: String) = when (r) {
 }
 private fun day(ms: Long) = if (ms <= 0) "" else DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(ms))
 private fun whenText(ms: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(ms))
-private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
+internal fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
 
 /** Colour of the plan's badge. */
 @Composable
@@ -274,6 +274,9 @@ fun TeamScreen(s: AppState) {
                     val ed = t.optJSONObject("editors")
                     Text("Editors " + PlanInfo.of(ed?.optInt("used") ?: 0, ed?.takeIf { !it.isNull("limit") }?.optInt("limit")), color = pal.muted)
                 }
+                if (p.inTeam && (t.optString("role") == "owner" || t.optString("role") == "admin")) Panel(Modifier.fillMaxWidth()) {
+                    ChoiceRow(R.drawable.ic_share_2, "Shared items", "Who can use each label, printer and data file", trailing = { Ic(R.drawable.ic_chevron_right, null, tint = pal.muted) }) { s.screen = Screen.Shared }
+                }
                 SectionTitle("People")
                 Panel(Modifier.fillMaxWidth()) {
                     Column {
@@ -301,7 +304,7 @@ fun TeamScreen(s: AppState) {
                                             })
                                             DropdownMenuItem({ Text("Remove from team", color = pal.danger) }, {
                                                 menu = false
-                                                confirm = "Remove ${m.optString("email")} from the team? Their own labels stay theirs." to { change("remove", JSONObject().put("userId", m.optString("id"))) }
+                                                confirm = "Remove ${m.optString("email")} from the team? The team keeps the labels they shared; their devices lose the team's at the next sync." to { change("remove", JSONObject().put("userId", m.optString("id"))) }
                                             })
                                         }
                                     }
@@ -347,9 +350,10 @@ fun TeamScreen(s: AppState) {
                         }
                     }
                 }
-                if (!meOwner) TextButton({ confirm = "Leave this team? You go back to your own workspace." to { change("leave") { s.say("You left the team.") } } }) { Text("Leave this team", color = pal.danger) }
+                if (!meOwner) TextButton({ confirm = "Leave this team? Its labels, printers and data files go from this phone at the next sync, and the team keeps what you shared. You go back to your own workspace." to { change("leave") { s.say("You left the team.") } } }) { Text("Leave this team", color = pal.danger) }
             }
             SectionTitle("Join a team")
+            Text("The labels, printers and data files you keep in the cloud are shared with the team you join, and you get the team's.", color = pal.muted, style = MaterialTheme.typography.bodySmall)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(code, { code = it.trim().uppercase().take(12) }, label = { Text("Invitation code") }, singleLine = true, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))

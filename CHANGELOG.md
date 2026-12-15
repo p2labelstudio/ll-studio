@@ -6,6 +6,21 @@ Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` tur
 section into the release.
 
 ## Unreleased
+Teams share their labels, printers and data files by default, and owners and admins choose who can use what.
+
+- **A team's labels, saved printers and data files are shared with everyone in it.** New labels
+  are shared from the start. What members already had in the cloud moves into the team by itself.
+  Theme, settings and the print history in the app stay with each person.
+- **Print on a teammate's printer:** printers connected to anyone's PC or phone in the team
+  appear in the printer list, while LL Studio is open there.
+- **Restrict an item:** owners and admins choose who can use a label, printer or data file:
+  everyone, chosen people, or only the owner and admins. It is under Shared items in both apps
+  and on the website. A restricted item leaves everyone else's devices at their next sync.
+- **Restore what was deleted** for 30 days (owners and admins, in the same place).
+- **Joining and leaving:** you bring what you keep in the cloud to the team you join. When someone
+  leaves, the team keeps its items and they go from that person's devices.
+- Scheduled printing, the Print API and Shopify orders print the team's labels straight from the apps.
+- Running your own server? Update it to share with a team; older servers keep syncing as before.
 
 ## 0.9.2 (2026-12-09)
 A new sign-in page with Google's own account picker, GS1 DataBar, MicroPDF417 and MaxiCode, and the LL logo as the app icon.

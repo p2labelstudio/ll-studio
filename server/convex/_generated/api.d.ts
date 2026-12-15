@@ -26,6 +26,7 @@ import type * as relay from "../relay.js";
 import type * as releases from "../releases.js";
 import type * as sync from "../sync.js";
 import type * as team from "../team.js";
+import type * as workspace from "../workspace.js";
 
 import type {
   ApiFromModules,
@@ -52,6 +53,7 @@ declare const fullApi: ApiFromModules<{
   releases: typeof releases;
   sync: typeof sync;
   team: typeof team;
+  workspace: typeof workspace;
 }>;
 
 /**
