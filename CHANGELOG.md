@@ -6,6 +6,8 @@ Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` tur
 section into the release.
 
 ## Unreleased
+
+## 0.9.3 (2026-12-15)
 Teams share their labels, printers and data files by default, and owners and admins choose who can use what.
 
 - **A team's labels, saved printers and data files are shared with everyone in it.** New labels
