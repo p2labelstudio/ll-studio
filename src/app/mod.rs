@@ -354,6 +354,8 @@ impl App {
     }
 
     fn replace_document(&mut self, doc: Document) {
+        self.print.new_document();
+        self.print_now = false;
         self.doc = doc;
         self.selection.clear();
         self.record = 0;
@@ -1187,6 +1189,31 @@ impl App {
                     if theme::icon_toggle(ui, "grid", "Rulers", self.canvas.rulers).clicked() {
                         self.canvas.rulers = !self.canvas.rulers;
                     }
+                    ui.separator();
+                    let signed_in = self.cloud.signed_in();
+                    let busy = self.cloud.busy();
+                    let tip = if !signed_in {
+                        "Sign in to sync labels and printers"
+                    } else if busy {
+                        "An account operation is in progress"
+                    } else {
+                        "Sync saved changes with your other devices now"
+                    };
+                    let sync = ui.add_enabled_ui(!busy, |ui| {
+                        if ctx.screen_rect().width() >= 1100. {
+                            theme::secondary_button(ui, Some("refresh"), if self.cloud.syncing() { "Syncing…" } else { "Sync" })
+                        } else {
+                            theme::icon_button(ui, "refresh", tip)
+                        }
+                    }).inner.on_hover_text(tip).on_disabled_hover_text(tip);
+                    if sync.clicked() {
+                        if signed_in {
+                            self.cloud.sync_now(ctx, &self.library);
+                        } else {
+                            self.tab = RightTab::Templates;
+                            self.templates.open_account();
+                        }
+                    }
                     ui.add_space(8.);
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
@@ -1423,7 +1450,7 @@ impl App {
                             )
                             .frame(false),
                         );
-                        if r.clicked() {
+                        if r.clicked() && self.tab != RightTab::Print {
                             actions.push(Action::Print);
                         }
                         if let Some(mm) = self.canvas.hover_mm {
@@ -1550,6 +1577,10 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
             self.maximized = true;
         }
+        // Keep servicing sync and print completions while the editor is hidden.
+        // Laying out panels, thumbnails or animated spinners would request more frames.
+        let hidden = self.tray.as_ref().is_some_and(|t| t.window.hidden())
+            && !self.quitting && !ctx.input(|i| i.viewport().close_requested());
 
         // An edition's own screen first (a licence page), then its sign-in requirement.
         if self.ext.gate(ctx) {
@@ -1561,13 +1592,15 @@ impl eframe::App for App {
             if let Some((text, error)) = self.cloud.poll(ctx, &mut self.library, &self.font) {
                 self.gate_message = Some((text, error));
             }
-            self.sign_in_gate(ctx);
+            if !hidden {
+                self.sign_in_gate(ctx);
+            }
             return;
         }
 
         // Background work.
         self.print.share_profiles();
-        {
+        if !hidden {
             let handle = self.cloud.handle();
             self.cloud.usage.windows(ctx, &handle);
         }
@@ -1624,14 +1657,19 @@ impl eframe::App for App {
         if std::mem::take(&mut self.inspector.open_fonts) {
             self.fonts.open = true;
         }
-        if let Some((text, error)) = self.fonts.show(ctx) {
-            self.say(text, error);
+        if !hidden {
+            if let Some((text, error)) = self.fonts.show(ctx) {
+                self.say(text, error);
+            }
         }
         if let Some((text, error)) = self.cloud.poll(ctx, &mut self.library, &self.font) {
             self.say(text, error);
         }
         if self.print.take_advance() && self.record + 1 < self.page_count() {
             self.set_record(self.record + 1);
+        }
+        if hidden {
+            return;
         }
         // Files dropped on the window.
         let dropped: Vec<PathBuf> = ctx.input(|i| {
@@ -2000,12 +2038,10 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.last_title = title;
         }
-        if self
-            .message
-            .as_ref()
-            .is_some_and(|m| m.at.elapsed().as_secs() < 7)
-        {
-            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        if let Some(message) = &self.message {
+            if let Some(remaining) = std::time::Duration::from_secs(7).checked_sub(message.at.elapsed()) {
+                ctx.request_repaint_after(remaining);
+            }
         }
         if self
             .doc
@@ -2030,11 +2066,16 @@ impl App {
                     tray.window.set(h.hwnd.get());
                     self.tray_window_known = true;
                     if self.start_hidden {
-                        tray.window.hide();
+                        // eframe shows the native window after its first frame.
+                        // Hide it on the following frame so startup stays in the tray.
+                        ctx.request_repaint();
                     }
                 }
             }
+        } else if std::mem::take(&mut self.start_hidden) {
+            tray.window.hide();
         }
+        let events = tray.events();
         let sharing = self.print.share.load(std::sync::atomic::Ordering::Relaxed);
         tray.set_sharing(sharing);
         tray.set_ask_on_close(self.close_to_tray.is_none());
@@ -2043,7 +2084,6 @@ impl App {
         } else {
             "LL Studio"
         });
-        let events = tray.events();
         for event in events {
             match event {
                 tray::TrayEvent::Open => {}
@@ -2051,22 +2091,15 @@ impl App {
                     .print
                     .share
                     .store(on, std::sync::atomic::Ordering::Relaxed),
-                tray::TrayEvent::Startup(on) => match tray::set_startup(on) {
-                    Ok(()) => self.say(
-                        if on {
-                            "LL Studio starts with Windows, in the tray"
-                        } else {
-                            "LL Studio no longer starts with Windows"
-                        },
-                        false,
-                    ),
-                    Err(e) => {
-                        if let Some(t) = &self.tray {
-                            t.set_startup(!on);
-                        }
-                        self.say(format!("Could not change starting with Windows: {e}"), true);
+                tray::TrayEvent::Startup(mode) => {
+                    let result = tray::set_startup(mode);
+                    if let Some(t) = &self.tray {
+                        t.set_startup(if result.is_ok() { mode } else { tray::startup_mode() });
                     }
-                },
+                    if let Err(e) = result {
+                        self.say(format!("Could not change Windows startup: {e}"), true);
+                    }
+                }
                 tray::TrayEvent::AskOnClose(on) => {
                     self.close_to_tray = if on { None } else { self.close_to_tray.or(Some(true)) };
                 }

@@ -55,7 +55,7 @@ export async function ensureOrg(ctx: MutationCtx, user: Doc<"users">): Promise<{
   const now = Date.now();
   for (const i of await ctx.db.query("invites").withIndex("by_email", (q) => q.eq("email", user.email)).collect()) {
     const org = i.expires > now ? await ctx.db.get(i.orgId) : null;
-    if (!org) continue;
+    if (!org || org.deleting) continue;
     await ctx.db.insert("members", { orgId: org._id, userId: user._id, role: i.role, joined: now });
     await ctx.db.delete(i._id);
     await ctx.db.patch(user._id, { orgId: org._id });

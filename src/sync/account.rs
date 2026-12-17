@@ -234,6 +234,7 @@ pub fn friendly(code: &str) -> Option<&'static str> {
         "not_member" => "They are not in this team.",
         "owner_cannot_leave" => "Hand the team to someone else before leaving it.",
         "transfer_first" => "You own a team with other people in it. Hand it over first (Team > Make owner), then delete the account.",
+        "cancel_subscription_first" => "Cancel your subscription and any add-ons in Manage billing. Wait for cancellation to finish before deleting your account.",
         _ => return None,
     })
 }

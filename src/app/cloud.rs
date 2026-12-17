@@ -47,6 +47,7 @@ pub struct CloudPanel {
     working: Option<mpsc::Receiver<Done>>,
     /// What the worker is doing, shown beside the spinner.
     stage: &'static str,
+    manual_sync: bool,
     summary: Option<Value>,
     /// Whether this PC's printers are offered to the account's other devices.
     pub share: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -173,6 +174,7 @@ impl CloudPanel {
             creating: false,
             working: None,
             stage: "",
+            manual_sync: false,
             summary: None,
             share: None,
             last_attempt: Instant::now() - Duration::from_secs(3600),
@@ -425,6 +427,17 @@ impl CloudPanel {
         self.working.is_some()
     }
 
+    pub fn syncing(&self) -> bool {
+        self.busy() && self.stage == "Syncing…"
+    }
+
+    pub fn sync_now(&mut self, ctx: &egui::Context, library: &Library) {
+        if self.signed_in() && !self.busy() {
+            self.manual_sync = true;
+            self.sync(ctx, library);
+        }
+    }
+
     fn spawn(
         &mut self,
         stage: &'static str,
@@ -570,6 +583,10 @@ impl CloudPanel {
         {
             self.sync(ctx, library);
         }
+        if self.signed_in() && !self.busy() {
+            let remaining = Duration::from_secs(wait).saturating_sub(self.last_attempt.elapsed());
+            ctx.request_repaint_after(remaining.max(Duration::from_millis(100)));
+        }
         self.usage.tick(ctx, &self.cloud);
         if let Some(note) = self.note.take() {
             return Some(note);
@@ -613,12 +630,16 @@ impl CloudPanel {
                 self.password.clear();
                 Some((e, false))
             }
-            Done::Account(Err(e)) | Done::Exchanged(Err(e)) => Some((e, true)),
+            Done::Account(Err(e)) | Done::Exchanged(Err(e)) => {
+                self.manual_sync = false;
+                Some((e, true))
+            }
             Done::Summary(v) => {
                 self.summary = v;
                 None
             }
             Done::Exchanged(Ok(exchange)) => {
+                let manual = std::mem::take(&mut self.manual_sync);
                 let report: Report = self.cloud().apply(library, font, exchange);
                 if report.changed.iter().any(|k| k == SETTINGS) {
                     let theme = self
@@ -657,6 +678,7 @@ impl CloudPanel {
                 });
                 match (report.problems.first(), report.sent + report.received) {
                     (Some(problem), _) => Some((problem.clone(), true)),
+                    (None, 0) if manual => Some(("Already up to date".into(), false)),
                     (None, 0) => None,
                     (None, _) => Some((
                         format!("Synced: {} sent, {} received", report.sent, report.received),
@@ -861,7 +883,7 @@ impl CloudPanel {
                 .inner
                 .clicked()
             {
-                self.sync(&ctx, library);
+                self.sync_now(&ctx, library);
             }
             if theme::secondary_button(ui, Some("log-out"), "Sign out")
                 .on_hover_text("Stop syncing on this PC; your labels stay here")

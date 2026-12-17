@@ -37,6 +37,8 @@ export default defineSchema({
   orgs: defineTable({
     name: v.string(),
     ownerId: v.id("users"),
+    /** Set by a committed owner-deletion batch. No new members until removal completes. */
+    deleting: v.optional(v.boolean()),
     created: v.number(),
     /** Revision of the newest shared-library document. */
     rev: v.number(),

@@ -136,10 +136,17 @@ struct State {
     /// Revision of the newest change already fetched.
     #[serde(default)]
     cursor: u64,
-    /// Signed in to an account (or a server) that may not have this device's labels yet:
-    /// the next sync sends every label kept in the cloud, whatever went to the last one.
+    /// Initial sync of a previously unbound device.
     #[serde(default)]
     resend_labels: bool,
+    /// Survives sign-out, without retaining the signed-out email in plain text.
+    #[serde(default)]
+    owner: String,
+    #[serde(default)]
+    account_id: String,
+    /// Remain pull-only until the library has durably detached the old account.
+    #[serde(default)]
+    detach: bool,
     #[serde(default)]
     last_sync: u64,
     /// Keyed "kind/id".
@@ -177,11 +184,21 @@ pub struct Cloud {
     dir: PathBuf,
     url: String,
     state: State,
+    session: u64,
+}
+
+// Work prepared under a different login or Cloud instance must never be
+// delivered using the current token. This generation stays in process only.
+fn next_session() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// One change to send.
 #[derive(Debug)]
 pub struct Outgoing {
+    session: u64,
     kind: String,
     id: String,
     updated: u64,
@@ -208,6 +225,7 @@ pub struct Incoming {
 /// What [`Cloud::exchange`] learned, for [`Cloud::apply`].
 #[derive(Default, Debug)]
 pub struct Exchange {
+    session: u64,
     incoming: Vec<Incoming>,
     /// Templates the cloud accepted: (id, revision; 0 = no longer held).
     accepted: Vec<(String, u64)>,
@@ -223,6 +241,7 @@ pub struct Exchange {
 /// The team's workspace as one sync saw it.
 #[derive(Default, Debug)]
 struct Workspace {
+    account_id: String,
     scope: String,
     cursor: u64,
     team: bool,
@@ -304,10 +323,19 @@ impl Cloud {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        let mut cloud = Self { dir, url: service_url(), state };
+        let mut cloud = Self { dir, url: service_url(), state, session: next_session() };
         cloud.come_back_from(option_env!("LL_SYNC_PREVIOUS_URL").unwrap_or(""));
         if !cloud.state.server.is_empty() && std::env::var("LABEL_STUDIO_SYNC_URL").is_err() {
             cloud.url = cloud.state.server.clone();
+        }
+        if cloud.signed_in() {
+            let owner = cloud.owner_key();
+            if !cloud.state.owner.is_empty() && cloud.state.owner != owner {
+                // An override of the server must not carry a live session to another service.
+                let _ = cloud.forget();
+            } else {
+                cloud.state.owner = owner;
+            }
         }
         cloud
     }
@@ -321,6 +349,10 @@ impl Cloud {
             return;
         }
         self.state.server.clear();
+        // The publisher explicitly migrated these sessions to the default service.
+        if self.signed_in() {
+            self.state.owner = self.owner_key();
+        }
         let _ = self.save();
     }
 
@@ -356,22 +388,41 @@ impl Cloud {
         self.save()
     }
 
-    /// Signed in: this device's data goes to the account on the next sync. Not what it got
-    /// from a team on the same server: the account gets that from the team if it is in it.
-    fn start_over(&mut self) {
+    fn owner_key(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let key = format!("{}\n{}", self.url.trim_end_matches('/'), self.state.email.trim().to_lowercase());
+        format!("{:x}", Sha256::digest(key.as_bytes()))
+    }
+
+    fn change_owner(&mut self) {
+        self.state.detach = true;
+        self.state.resend_labels = false;
+        self.state.account_id.clear();
+        self.state.last_sync = 0;
         self.state.cursor = 0;
         self.state.team_cursor = 0;
-        let from_team = self.state.team && self.state.scope_server == self.url;
-        if !from_team {
+        self.state.revs.clear();
+        for entry in self.state.entries.values_mut() {
+            entry.dirty = false;
+        }
+        if !self.state.team {
             self.state.scope.clear();
-            self.state.team = false;
         }
-        for (key, e) in self.state.entries.iter_mut() {
-            // Only what is here: an item gone from this device (deleted on another, restricted)
-            // is not this account's to delete. A deletion made here and never sent still goes.
-            e.dirty |= !e.deleted && (!from_team || !in_workspace(key.split('/').next().unwrap_or("")));
+    }
+
+    fn start_over(&mut self) {
+        self.session = next_session();
+        let owner = self.owner_key();
+        // Older signed-out clients did not retain an owner. Never infer consent
+        // from an existing workspace or a previous successful sync.
+        let first = self.state.owner.is_empty() && self.state.scope.is_empty() && self.state.last_sync == 0;
+        if !first && self.state.owner != owner {
+            self.change_owner();
         }
-        self.state.resend_labels = !from_team;
+        self.state.owner = owner;
+        self.state.cursor = 0;
+        self.state.team_cursor = 0;
+        self.state.resend_labels = first && !self.state.detach;
     }
 
     /// Changes the password; the account's other devices are signed out.
@@ -524,6 +575,7 @@ impl Cloud {
     }
 
     fn forget(&mut self) -> Result<(), String> {
+        self.session = next_session();
         // The plan and the account's LAN key go with the account.
         let _ = std::fs::remove_file(self.dir.join("plan.json"));
         self.state.token.clear();
@@ -628,11 +680,14 @@ impl Cloud {
     /// Step 1: everything that changed on this device since the cloud last had it.
     pub fn outgoing(&self, library: &Library) -> Vec<Outgoing> {
         let mut out = Vec::new();
-        // After a sign-in, what went to the previous account says nothing about this one.
+        if !self.signed_in() || self.state.detach {
+            return out;
+        }
         let fresh = self.state.resend_labels;
         for m in library.entries() {
             let updated = Library::stamp_of(m);
             let change = |deleted: bool, keep: bool, payload: Option<Vec<u8>>| Outgoing {
+                session: self.session,
                 kind: TEMPLATE.into(),
                 id: m.id.clone(),
                 updated,
@@ -666,6 +721,7 @@ impl Cloud {
                 continue;
             }
             out.push(Outgoing {
+                session: self.session,
                 kind: kind.into(),
                 id: id.into(),
                 updated: e.updated,
@@ -706,6 +762,7 @@ impl Cloud {
             };
             if !reply["more"].as_bool().unwrap_or(false) {
                 return Ok(Some(Workspace {
+                    account_id: reply["accountId"].as_str().unwrap_or_default().to_string(),
                     scope: reply["scope"].as_str().unwrap_or("").to_string(),
                     team: reply["team"].as_bool().unwrap_or(false),
                     ..Default::default()
@@ -725,11 +782,26 @@ impl Cloud {
         if !self.signed_in() {
             return Err("Sign in to sync".into());
         }
+        if outgoing.iter().any(|o| o.session != self.session) {
+            return Err("The signed-in account changed. Sync again.".into());
+        }
+        let workspace = self.open_workspace(http)?;
+        if let Some(w) = &workspace {
+            // Also distinguish a deleted and recreated account with the same email.
+            if !w.account_id.is_empty() {
+                if !self.state.account_id.is_empty() && self.state.account_id != w.account_id {
+                    self.change_owner();
+                }
+                self.state.account_id = w.account_id.clone();
+            }
+        }
+        let outgoing = if self.state.detach { Vec::new() } else { outgoing };
         let mut result = Exchange {
+            session: self.session,
             cursor: self.state.cursor,
             ..Default::default()
         };
-        let Some(mut workspace) = self.open_workspace(http)? else {
+        let Some(mut workspace) = workspace else {
             let mine = self.push(http, &outgoing, None, &mut result)?;
             result.cursor = self.pull(http, None, json!({}), result.cursor, &mine, &mut result)?;
             self.save()?;
@@ -900,8 +972,16 @@ impl Cloud {
 
     /// Step 3: stores what arrived and records what the cloud accepted.
     pub fn apply(&mut self, library: &mut Library, font: &FontArc, exchange: Exchange) -> Report {
-        // The new account has this device's labels now (failed ones are reported and
-        // stay unsynced, so they go again on the next sync).
+        if !self.signed_in() || exchange.session != self.session {
+            return Report { problems: vec!["The signed-in account changed. Sync again.".into()], ..Default::default() };
+        }
+        if self.state.detach {
+            let check_team = self.state.team && exchange.workspace.is_some();
+            if let Err(error) = library.detach_personal(check_team) {
+                return Report { problems: vec![error], ..Default::default() };
+            }
+            self.state.detach = false;
+        }
         self.state.resend_labels = false;
         let mut report = Report {
             sent: exchange.sent,
@@ -1305,6 +1385,35 @@ mod tests {
     }
 
     #[test]
+    fn switching_accounts_keeps_old_uploads_off_the_new_account() {
+        let font = crate::render::load_font().unwrap();
+        let net = Fake::default();
+        let mut d = device("switch");
+        d.cloud.sign_in(&net, "a@example.com", "password1", "A", true).unwrap();
+        let id = d.library.store(&Project::default(), None, None, &font).unwrap();
+        d.library.set_cloud(&id, true).unwrap();
+        d.cloud.put(PRINTER, "counter", &json!({"name":"Counter"})).unwrap();
+        assert_eq!(d.cloud.sync(&net, &mut d.library, &font).unwrap().sent, 2);
+        d.cloud.put(HISTORY, "personal", &json!({"name":"Order"})).unwrap();
+        let stale = d.cloud.outgoing(&d.library);
+        d.cloud.sign_out(&net).unwrap();
+        let mut reopened = Cloud::open(d.cloud.dir.clone());
+        reopened.url = "fake:".into();
+        reopened.adopt_session(&"b".repeat(64), "b@example.com").unwrap();
+        let other = Fake::default();
+        assert!(reopened.outgoing(&d.library).is_empty());
+        assert!(reopened.exchange(&other, stale).is_err());
+        assert_eq!(reopened.sync(&other, &mut d.library, &font).unwrap().sent, 0);
+        assert!(!d.library.get(&id).unwrap().cloud);
+        reopened.sign_out(&other).unwrap();
+        reopened.sign_in(&other, "B@example.com", "password1", "B", false).unwrap();
+        assert_eq!(reopened.sync(&other, &mut d.library, &font).unwrap().sent, 0);
+        assert!(other.docs.borrow().is_empty());
+        d.library.set_cloud(&id, true).unwrap();
+        assert_eq!(reopened.sync(&other, &mut d.library, &font).unwrap().sent, 1);
+    }
+
+    #[test]
     fn two_devices_share_labels_documents_and_deletions() {
         let font = crate::render::load_font().unwrap();
         let net = Fake::default();
@@ -1659,7 +1768,7 @@ mod tests {
     #[cfg(feature = "desktop")]
     #[test]
     #[ignore]
-    fn moving_between_servers_takes_this_devices_data() {
+    fn moving_between_servers_requires_explicit_sharing() {
         let (from, to) = (std::env::var("LL_MOVE_FROM").unwrap(), std::env::var("LL_MOVE_TO").unwrap());
         for u in [&from, &to] {
             assert!(u.starts_with("http://127.0.0.1"), "local throwaway servers only, not {u}");
@@ -1681,14 +1790,16 @@ mod tests {
         d.cloud.set_server(&to).unwrap();
         d.cloud.sign_in(&UreqHttp, &email, "correct horse battery", "PC", true).unwrap();
         let report = d.cloud.sync(&UreqHttp, &mut d.library, &font).unwrap();
-        assert!(report.sent >= 2, "{report:?}");
+        assert_eq!(report.sent, 0, "{report:?}");
+        d.library.set_cloud(&id, true).unwrap();
+        assert_eq!(d.cloud.sync(&UreqHttp, &mut d.library, &font).unwrap().sent, 1);
 
-        // A second device on the new server receives both.
+        // A second device receives only the item intentionally shared.
         let mut other = device("move-phone");
         other.cloud.set_server(&to).unwrap();
         other.cloud.sign_in(&UreqHttp, &email, "correct horse battery", "Phone", false).unwrap();
         other.cloud.sync(&UreqHttp, &mut other.library, &font).unwrap();
-        assert_eq!(other.cloud.get(PRINTER, "p1").unwrap()["name"], "Shelf printer");
+        assert!(other.cloud.get(PRINTER, "p1").is_none());
         assert!(other.library.list().iter().any(|m| m.name == "Moving label"));
     }
 

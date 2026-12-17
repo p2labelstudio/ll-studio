@@ -240,7 +240,7 @@ export const open = mutation({
       if (more) break;
       more = await moveIn(ctx, org._id, m);
     }
-    return { org: org._id, name: org.name, scope: scopeOf(org, role), team: people.length > 1, role, more };
+    return { accountId: user._id, org: org._id, name: org.name, scope: scopeOf(org, role), team: people.length > 1, role, more };
   },
 });
 

@@ -133,80 +133,180 @@ mod desktop {
         Ok((newer(VERSION, &release.version) && !release.files_for(platform()).is_empty()).then_some(release))
     }
 
-    /// Downloads and checks every file, then puts them in place next to the running app.
-    /// The files they replace are kept as `<name>.old` until the next start.
+    use std::fs;
+    use std::io::{self, Write};
+
+    const STAGING: &str = ".ll-studio-update";
+    const RECEIPT: &str = "installed.json";
+    static LAUNCH_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+    #[derive(Serialize, Deserialize)]
+    struct Receipt {
+        version: String,
+        names: Vec<String>,
+        // Only these numbered backups in STAGING belong to this completed install.
+        backups: Vec<Option<String>>,
+    }
+
+    fn digest(path: &Path) -> io::Result<String> {
+        let mut hash = Sha256::new();
+        io::copy(&mut fs::File::open(path)?, &mut hash)?;
+        Ok(format!("{:x}", hash.finalize()))
+    }
+
+    fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+        let mut file = fs::File::create_new(path)?;
+        file.write_all(bytes)?;
+        file.sync_all()
+    }
+
     pub fn install(release: &Release) -> Result<(), String> {
-        let dir = std::env::current_exe()
-            .map_err(|e| e.to_string())?
-            .parent()
-            .map(Path::to_path_buf)
-            .ok_or("Cannot find the app's folder")?;
-        let mut staged: Vec<(PathBuf, PathBuf)> = Vec::new();
-        for f in release.files_for(platform()) {
-            let bytes = get(&f.url, 512 * 1024 * 1024)?;
-            if !matches(&bytes, &f.sha256) {
-                return Err(format!("{} did not download correctly. Try again later.", f.name));
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        // On Linux current_exe() follows the old binary when it is renamed.
+        let _ = LAUNCH_PATH.set(exe.clone());
+        install_in(&exe, release, |f| get(&f.url, 512 * 1024 * 1024))
+    }
+
+    pub(super) fn install_in(
+        exe: &Path, release: &Release, download: impl Fn(&File) -> Result<Vec<u8>, String>,
+    ) -> Result<(), String> {
+        let dir = exe.parent().ok_or("Cannot find the app's folder")?;
+        let files = release.files_for(platform());
+        let mut names = std::collections::HashSet::new();
+        for f in files {
+            if f.name.is_empty() || f.name.starts_with('.') || f.name.contains(['/', '\\', ':'])
+                || !names.insert(f.name.to_ascii_lowercase())
+            {
+                return Err("The update information is damaged".into());
             }
-            let part = dir.join(format!("{}.new", f.name));
-            std::fs::write(&part, &bytes).map_err(|e| no_write(&dir, e))?;
-            staged.push((part, dir.join(&f.name)));
         }
-        swap(&staged)
-    }
-
-    fn no_write(dir: &Path, e: std::io::Error) -> String {
-        format!("Cannot write to {} ({e}). Download the new version from p2label.com instead.", dir.display())
-    }
-
-    /// Moves each `.new` file over its target; the old one is renamed (Windows lets a running
-    /// program and its loaded libraries be renamed, not overwritten). All or nothing.
-    pub(super) fn swap(staged: &[(PathBuf, PathBuf)]) -> Result<(), String> {
-        let mut done: Vec<(PathBuf, PathBuf)> = Vec::new();
-        for (new, target) in staged {
-            let old = target.with_file_name(format!("{}.old", target.file_name().unwrap_or_default().to_string_lossy()));
-            let _ = std::fs::remove_file(&old);
-            let had = target.exists();
-            let result = (|| {
-                if had {
-                    std::fs::rename(target, &old)?;
+        if !files.iter().any(|f| dir.join(&f.name) == exe) {
+            return Err("The update does not match this app's file name. Download it separately.".into());
+        }
+        let stage = dir.join(STAGING);
+        // Exclusive creation also prevents two updaters sharing a transaction. Never
+        // reclaim a directory left by an interrupted swap: it may hold the only copy.
+        fs::create_dir(&stage).map_err(|e| {
+            format!("Cannot create {} ({e}). Keep any recovery files and install in a separate folder.", stage.display())
+        })?;
+        let mut installed = 0;
+        let mut receipt = Receipt { version: release.version.clone(), names: files.iter().map(|f| f.name.clone()).collect(), backups: Vec::new() };
+        let mut apply = || -> Result<(), String> {
+            for (i, f) in files.iter().enumerate() {
+                let bytes = download(f)?;
+                if !matches(&bytes, &f.sha256) {
+                    return Err(format!("{} did not download correctly. Try again later.", f.name));
                 }
-                std::fs::rename(new, target)
-            })();
-            if let Err(e) = result {
-                if had && !target.exists() {
-                    let _ = std::fs::rename(&old, target);
-                }
-                for (target, old) in done.iter().rev() {
-                    let _ = std::fs::remove_file(target);
-                    let _ = std::fs::rename(old, target);
-                }
-                for (new, _) in staged {
-                    let _ = std::fs::remove_file(new);
-                }
-                return Err(format!("The update could not be put in place ({e}). Nothing was changed."));
+                let part = stage.join(format!("new-{i}"));
+                write_new(&part, &bytes).map_err(|e| e.to_string())?;
+                let target = dir.join(&f.name);
+                let backup = match target.symlink_metadata() {
+                    Ok(meta) if meta.is_file() => {
+                        #[cfg(unix)]
+                        if target == exe {
+                            use std::os::unix::fs::PermissionsExt;
+                            let mode = meta.permissions().mode() & 0o777;
+                            fs::set_permissions(&part, fs::Permissions::from_mode(mode)).map_err(|e| e.to_string())?;
+                        }
+                        Some(digest(&target).map_err(|e| e.to_string())?)
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::NotFound && target != exe => None,
+                    _ => return Err(format!("Cannot safely replace {}", target.display())),
+                };
+                receipt.backups.push(backup);
             }
-            done.push((target.clone(), old));
+            let bytes = serde_json::to_vec(&receipt).map_err(|e| e.to_string())?;
+            write_new(&stage.join("pending.json"), &bytes).map_err(|e| e.to_string())?;
+            for (i, f) in files.iter().enumerate() {
+                let target = dir.join(&f.name);
+                if receipt.backups[i].is_some() {
+                    // Windows permits renaming the running executable but not replacing it.
+                    #[cfg(windows)]
+                    fs::rename(&target, stage.join(format!("old-{i}"))).map_err(|e| e.to_string())?;
+                    #[cfg(not(windows))]
+                    fs::hard_link(&target, stage.join(format!("old-{i}"))).map_err(|e| e.to_string())?;
+                } else if target.try_exists().map_err(|e| e.to_string())? {
+                    return Err(format!("{} appeared during the update", target.display()));
+                }
+                #[cfg(windows)]
+                if receipt.backups[i].is_some() {
+                    installed = i + 1;
+                }
+                if let Err(e) = fs::rename(stage.join(format!("new-{i}")), target) {
+                    #[cfg(not(windows))]
+                    let _ = fs::remove_file(stage.join(format!("old-{i}")));
+                    return Err(e.to_string());
+                }
+                installed = i + 1;
+            }
+            fs::rename(stage.join("pending.json"), stage.join(RECEIPT)).map_err(|e| e.to_string())
+        };
+        if let Err(error) = apply() {
+            let mut failures = Vec::new();
+            for i in (0..installed).rev() {
+                let target = dir.join(&files[i].name);
+                let old = stage.join(format!("old-{i}"));
+                let restored = if receipt.backups[i].is_some() {
+                    fs::rename(&old, &target)
+                } else {
+                    fs::remove_file(&target)
+                };
+                if let Err(e) = restored {
+                    if receipt.backups[i].is_some() || e.kind() != io::ErrorKind::NotFound {
+                        failures.push(format!("{} ({e})", target.display()));
+                    }
+                }
+            }
+            if !failures.is_empty() {
+                return Err(format!("Update failed ({error}). Could not restore {}. Recovery files: {}",
+                    failures.join(", "), stage.display()));
+            }
+            for i in 0..files.len() {
+                let _ = fs::remove_file(stage.join(format!("new-{i}")));
+            }
+            let _ = fs::remove_file(stage.join("pending.json"));
+            let _ = fs::remove_dir(&stage);
+            return Err(format!("Update failed ({error}). The previous installation is unchanged."));
         }
         Ok(())
     }
 
-    /// Removes what the last update replaced (the app was restarted since).
+    /// Never scan the app's neighbours for .old or .new files. They may be user backups.
     pub fn clean_up() {
-        let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) else { return };
-        let Ok(entries) = std::fs::read_dir(&dir) else { return };
-        for e in entries.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            // Only "<file>.old" / "<file>.new" beside that file (the app may share a folder).
-            let stem = name.strip_suffix(".old").or_else(|| name.strip_suffix(".new"));
-            if stem.is_some_and(|s| dir.join(s).is_file()) {
-                let _ = std::fs::remove_file(e.path());
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let _ = clean_up_in(dir);
             }
         }
     }
 
+    pub(super) fn clean_up_in(dir: &Path) -> io::Result<()> {
+        let stage = dir.join(STAGING);
+        if !stage.symlink_metadata()?.is_dir() {
+            return Ok(());
+        }
+        let path = stage.join(RECEIPT);
+        let receipt: Receipt = serde_json::from_slice(&fs::read(&path)?)?;
+        if receipt.version != VERSION || receipt.names.len() != receipt.backups.len() {
+            return Ok(());
+        }
+        for (i, hash) in receipt.backups.iter().enumerate() {
+            let Some(hash) = hash else { continue };
+            let backup = stage.join(format!("old-{i}"));
+            if backup.try_exists()? {
+                if !backup.symlink_metadata()?.is_file() || digest(&backup)? != *hash {
+                    return Ok(());
+                }
+                fs::remove_file(backup)?;
+            }
+        }
+        fs::remove_file(path)?;
+        fs::remove_dir(stage)
+    }
+
     /// Starts the (new) app again; the caller then quits.
     pub fn restart() -> Result<(), String> {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let exe = LAUNCH_PATH.get().ok_or("No installed update to restart")?;
         std::process::Command::new(exe)
             .arg("--after-update")
             .spawn()
@@ -295,25 +395,90 @@ mod tests {
     }
 
     #[cfg(feature = "desktop")]
-    #[test]
-    fn swapping_files_is_all_or_nothing() {
-        let dir = std::env::temp_dir().join(format!("ll-update-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("app.exe"), "old app").unwrap();
-        std::fs::write(dir.join("app.exe.new"), "new app").unwrap();
-        std::fs::write(dir.join("lib.dll.new"), "new lib").unwrap();
-        desktop::swap(&[(dir.join("app.exe.new"), dir.join("app.exe")), (dir.join("lib.dll.new"), dir.join("lib.dll"))]).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("app.exe")).unwrap(), "new app");
-        assert_eq!(std::fs::read_to_string(dir.join("app.exe.old")).unwrap(), "old app");
-        assert_eq!(std::fs::read_to_string(dir.join("lib.dll")).unwrap(), "new lib");
+    mod installation {
+        use super::*;
+        use std::fs;
 
-        // A file that cannot be put in place undoes the ones before it.
-        std::fs::write(dir.join("app.exe.new"), "newer app").unwrap();
-        let missing = dir.join("missing.new");
-        let err = desktop::swap(&[(dir.join("app.exe.new"), dir.join("app.exe")), (missing, dir.join("other.dll"))]).unwrap_err();
-        assert!(err.contains("Nothing was changed"));
-        assert_eq!(std::fs::read_to_string(dir.join("app.exe")).unwrap(), "new app");
-        let _ = std::fs::remove_dir_all(&dir);
+        fn fixture(case: &str) -> (std::path::PathBuf, Release) {
+            let dir = std::env::temp_dir().join(format!("ll-update-{case}-{}", std::process::id()));
+            fs::create_dir(&dir).unwrap();
+            for name in ["app.exe", "app.exe.old", "app.exe.new", "inventory.csv", "inventory.csv.old", "inventory.csv.new"] {
+                fs::write(dir.join(name), name).unwrap();
+            }
+            let files = ["app.exe", "lib.dll", "extra.dll"].into_iter().map(|name| File {
+                name: name.into(), url: String::new(), size: 5,
+                sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824".into(),
+            }).collect();
+            (dir, Release { files: BTreeMap::from([(platform().to_owned(), files)]),
+                version: VERSION.into(), notes: String::new(), published: String::new() })
+        }
+
+        fn check_neighbours(dir: &std::path::Path) {
+            for name in ["app.exe.old", "app.exe.new", "inventory.csv", "inventory.csv.old", "inventory.csv.new"] {
+                assert_eq!(fs::read_to_string(dir.join(name)).unwrap(), name);
+            }
+        }
+
+        #[test]
+        fn startup_and_install_preserve_unrelated_files() {
+            let (dir, release) = fixture("complete");
+            let exe = dir.join("app.exe");
+            let _ = desktop::clean_up_in(&dir);
+            check_neighbours(&dir);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&exe, fs::Permissions::from_mode(0o751)).unwrap();
+            }
+            desktop::install_in(&exe, &release, |_| Ok(b"hello".to_vec())).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(exe.metadata().unwrap().permissions().mode() & 0o777, 0o751);
+            }
+            let stage = dir.join(".ll-studio-update");
+            assert_eq!(fs::read_to_string(stage.join("old-0")).unwrap(), "app.exe");
+            assert_eq!(fs::read_to_string(&exe).unwrap(), "hello");
+            assert_eq!(fs::read_to_string(dir.join("lib.dll")).unwrap(), "hello");
+            desktop::clean_up_in(&dir).unwrap();
+            assert!(!stage.exists());
+            check_neighbours(&dir);
+            fs::remove_dir_all(dir).unwrap();
+        }
+
+        #[test]
+        fn failed_swap_restores_old_and_removes_new_targets() {
+            let (dir, release) = fixture("rollback");
+            let stage = dir.join(".ll-studio-update");
+            fs::write(dir.join("extra.dll"), "original").unwrap();
+            let err = desktop::install_in(&dir.join("app.exe"), &release, |f| {
+                if f.name == "extra.dll" {
+                    fs::remove_file(stage.join("new-1")).unwrap();
+                }
+                Ok(b"hello".to_vec())
+            }).unwrap_err();
+            assert!(err.contains("unchanged"), "{err}");
+            assert_eq!(fs::read_to_string(dir.join("app.exe")).unwrap(), "app.exe");
+            assert!(!dir.join("lib.dll").exists());
+            assert!(!stage.exists());
+            check_neighbours(&dir);
+            fs::remove_dir_all(dir).unwrap();
+        }
+
+        #[test]
+        fn bad_download_and_unfinished_install_are_safe() {
+            let (dir, release) = fixture("interrupted");
+            let exe = dir.join("app.exe");
+            let stage = dir.join(".ll-studio-update");
+            assert!(desktop::install_in(&exe, &release, |_| Ok(vec![0])).is_err());
+            assert!(!stage.exists());
+            fs::create_dir(&stage).unwrap();
+            fs::write(stage.join("old-0"), "recovery").unwrap();
+            assert!(desktop::install_in(&exe, &release, |_| Ok(b"hello".to_vec())).is_err());
+            let _ = desktop::clean_up_in(&dir);
+            assert_eq!(fs::read_to_string(stage.join("old-0")).unwrap(), "recovery");
+            check_neighbours(&dir);
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
 }

@@ -97,6 +97,21 @@ export const deleteAccount = mutation({
   args: { token: v.string() },
   handler: async (ctx, { token }) => {
     const user = await account(ctx, token);
+    // A full batch commits before the next call. Check every organization before
+    // touching even the first personal document, including on resumed deletions.
+    const memberships = await ctx.db.query("members").withIndex("by_user", (q) => q.eq("userId", user._id)).collect();
+    for (const m of memberships) {
+      const org = await ctx.db.get(m.orgId);
+      if (!org || org.ownerId !== user._id) continue;
+      const members = await ctx.db.query("members").withIndex("by_org", (q) => q.eq("orgId", m.orgId)).take(2);
+      if (members.some((other) => other.userId !== user._id)) throw new ConvexError("transfer_first");
+    }
+    // Close the gap between batches. The membership checks above and this
+    // marker commit atomically with the first batch, or all roll back.
+    for (const m of memberships) {
+      const org = await ctx.db.get(m.orgId);
+      if (org?.ownerId === user._id && !org.deleting) await ctx.db.patch(org._id, { deleting: true });
+    }
     const docs = await ctx.db
       .query("docs")
       .withIndex("by_user_rev", (q) => q.eq("userId", user._id))
@@ -108,10 +123,8 @@ export const deleteAccount = mutation({
     if (docs.length === 200) return { done: false };
     // Organizations: an owner with other members must hand over first; one with nobody else
     // goes with the account, with its shared library and print log.
-    for (const m of await ctx.db.query("members").withIndex("by_user", (q) => q.eq("userId", user._id)).collect()) {
+    for (const m of memberships) {
       const org = await ctx.db.get(m.orgId);
-      const others = (await ctx.db.query("members").withIndex("by_org", (q) => q.eq("orgId", m.orgId)).collect()).filter((x) => x.userId !== user._id);
-      if (org && org.ownerId === user._id && others.length) throw new ConvexError("transfer_first");
       if (org && org.ownerId === user._id) {
         const shared = await ctx.db.query("orgdocs").withIndex("by_org_rev", (q) => q.eq("orgId", org._id)).take(200);
         for (const d of shared) {

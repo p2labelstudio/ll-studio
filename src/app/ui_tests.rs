@@ -1257,6 +1257,26 @@ fn demo_files() {
     .unwrap();
 }
 
+#[test]
+fn toolbar_sync_opens_account_and_document_changes_clear_print_inputs() {
+    let _gpu = gpu();
+    let mut h = harness(None);
+    h.state_mut().start.open = false;
+    h.run_steps(4);
+    h.get_by_label("Sync").simulate_click();
+    h.run_steps(4);
+    assert!(h.state().tab == RightTab::Templates);
+    h.get_by_label("One account keeps your labels, printers and print history the same on this PC and in LL Studio on your phone.");
+    let app = h.state_mut();
+    app.print.copies = 3;
+    app.print.repeat = 10;
+    app.print.to = 8;
+    app.print_now = true;
+    app.replace_document(Document::new(Project::default()));
+    assert!(!app.print_now);
+    assert_eq!((app.print.copies, app.print.repeat, app.print.to), (1, 1, 0));
+}
+
 /// The top bar at narrow window widths, on a trial (its chip is the widest right-hand
 /// item): saved to `TOOLBAR_SHOTS` for a look. `cargo test --release toolbar_widths -- --ignored`
 #[test]
