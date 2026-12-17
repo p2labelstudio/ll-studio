@@ -170,7 +170,10 @@ impl PlanWindow {
                 self.org_name = v["org"]["name"].as_str().unwrap_or("").to_string();
                 self.team = Some(v);
             }
-            Reply::Team(Err(e)) => self.message = Some((e, true)),
+            Reply::Team(Err(e)) => {
+                self.team = Some(Value::Null);
+                self.message = Some((e, true));
+            }
             Reply::Changed(Ok(v), what) => {
                 self.plan_changed = true;
                 self.team = None;
@@ -269,6 +272,9 @@ impl PlanWindow {
                         {
                             self.tab = tab;
                             self.message = None;
+                            if tab == Tab::Team {
+                                self.team = None;
+                            }
                             if tab == Tab::Shared {
                                 self.shared.reset("");
                             }
@@ -456,6 +462,10 @@ impl PlanWindow {
     ) {
         let pal = theme::palette(ui.ctx());
         let ctx = ui.ctx().clone();
+        if self.team.is_some() && ui.add_enabled(!self.busy(), egui::Button::new("Refresh team")).clicked() {
+            self.team = None;
+            self.message = None;
+        }
         if self.team.is_none() && !self.busy() {
             self.run(&ctx, cloud, "Loading…", |c| {
                 Reply::Team(c.team(&UreqHttp))

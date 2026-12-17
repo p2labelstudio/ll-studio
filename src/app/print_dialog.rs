@@ -233,7 +233,7 @@ impl PrintDialog {
             copies: 1,
             range: Range::Current,
             from: 1,
-            to: 1,
+            to: 0,
             repeat: 1,
             history,
             job: None,
@@ -254,6 +254,19 @@ impl PrintDialog {
             can_bill: true,
             answers: BTreeMap::new(),
         }
+    }
+
+    /// Printer settings are persistent, customer values and record choices are not.
+    pub fn new_document(&mut self) {
+        self.answers.clear();
+        self.validated = None;
+        self.copies = 1;
+        self.repeat = 1;
+        self.range = Range::Current;
+        self.from = 1;
+        self.to = 0;
+        self.advance_on_success = false;
+        self.advance_ready = false;
     }
 
     /// Keeps the host side's copy of the printer settings current (call every frame).
@@ -469,9 +482,9 @@ impl PrintDialog {
             .as_ref()
             .map_or(1, |d| d.count().div_ceil(per_page).max(1));
         if has_data {
-            if self.to == 1 && self.from == 1 {
-                self.to = total;
-            }
+            // Only zero is unset. 1–1 is a deliberate one-record selection.
+            self.from = self.from.clamp(1, total);
+            self.to = if self.to == 0 { total } else { self.to.clamp(self.from, total) };
             if picked.is_empty() && self.range == Range::Picked {
                 self.range = Range::Current;
             }

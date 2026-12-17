@@ -465,6 +465,25 @@ impl Library {
         self.write_index()
     }
 
+    /// The next account has no claim on local uploads or tombstones. Previously
+    /// downloaded team labels still go through the workspace access check.
+    pub(crate) fn detach_personal(&mut self, from_team: bool) -> Result<(), String> {
+        let mut next = self.index.templates.clone();
+        for m in &mut next {
+            if from_team && m.cloud && !m.deleted && m.synced != 0 && m.synced == m.revision {
+                continue;
+            }
+            m.cloud = false;
+            m.synced = 0;
+        }
+        let old = std::mem::replace(&mut self.index.templates, next);
+        if let Err(e) = self.write_index() {
+            self.index.templates = old;
+            return Err(e);
+        }
+        Ok(())
+    }
+
     /// Records that the cloud now holds `revision` of a template (0: it holds none).
     pub fn mark_synced(&mut self, id: &str, revision: u64) -> Result<(), String> {
         if let Some(m) = self.index.templates.iter_mut().find(|m| m.id == id) {

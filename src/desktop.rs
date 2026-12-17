@@ -272,7 +272,6 @@ pub fn run(ext: Box<dyn crate::app::ext::Extension>) -> eframe::Result {
     if args.iter().any(|a| a == "--after-update") {
         std::thread::sleep(std::time::Duration::from_secs(2));
     }
-    crate::update::clean_up();
     let open = args.get(1).map(PathBuf::from).filter(|p| p.exists());
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/app-icon.png")).ok();
     let mut viewport = eframe::egui::ViewportBuilder::default()
@@ -290,7 +289,11 @@ pub fn run(ext: Box<dyn crate::app::ext::Extension>) -> eframe::Result {
             viewport,
             ..Default::default()
         },
-        Box::new(move |cc| Ok(Box::new(crate::app::App::new(cc, open, ext)))),
+        Box::new(move |cc| {
+            let app = crate::app::App::new(cc, open, ext);
+            crate::update::clean_up();
+            Ok(Box::new(app))
+        }),
     )
 }
 

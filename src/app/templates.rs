@@ -39,6 +39,10 @@ pub struct TemplatesPanel {
 }
 
 impl TemplatesPanel {
+    pub fn open_account(&mut self) {
+        self.source = Source::Cloud;
+    }
+
     pub fn new() -> Self {
         Self {
             query: String::new(),

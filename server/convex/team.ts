@@ -149,7 +149,7 @@ export const join = mutation({
     // The code works only for the address it was sent to, so a forwarded link is useless.
     if (i.email !== user.email) throw new ConvexError("wrong_account");
     const org = await ctx.db.get(i.orgId);
-    if (!org) throw new ConvexError("bad_code");
+    if (!org || org.deleting) throw new ConvexError("bad_code");
     const existing = await ctx.db.query("members").withIndex("by_org_user", (q) => q.eq("orgId", org._id).eq("userId", user._id)).first();
     if (!existing) {
       const ent = entitlement(org);

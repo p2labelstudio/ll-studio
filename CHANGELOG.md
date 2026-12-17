@@ -7,6 +7,16 @@ section into the release.
 
 ## Unreleased
 
+## 0.9.4 (2026-12-17)
+Sync from the toolbar and choose how LL Studio starts with Windows.
+
+- **Sync** beside the grid controls sends saved changes and fetches updates. When signed out, it opens the account panel.
+- **Start with Windows** in the tray menu now offers Off, Open window, or Minimized to tray. Existing background startup settings stay selected.
+- **Quieter background operation.** Hidden windows skip editor rendering. Failed Team and Automation requests wait for a retry, and the Team tab has a refresh button.
+- **Safer updates.** The desktop updater now keeps its own staging and recovery files. It leaves unrelated .old and .new files alone and keeps Linux executable permissions.
+- **Account changes.** Switching accounts or servers no longer automatically uploads the previous account's saved labels. Choose which local labels to share from Templates.
+- **Printing.** Clicking the printer status while reviewing a print job no longer submits it.
+
 ## 0.9.3 (2026-12-15)
 Teams share their labels, printers and data files by default, and owners and admins choose who can use what.
 

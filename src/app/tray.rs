@@ -5,13 +5,45 @@
 //!
 //! Windows only for now; on other systems `Tray::new` returns None and closing quits.
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Startup {
+    Off,
+    Window,
+    Tray,
+}
+
+impl Startup {
+    #[cfg_attr(not(windows), allow(dead_code))]
+    const MODES: [Self; 3] = [Self::Off, Self::Window, Self::Tray];
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn from_command(command: &str) -> Self {
+        if command.split_whitespace().any(|s| s == "--background") {
+            Self::Tray
+        } else if command.trim().is_empty() {
+            Self::Off
+        } else {
+            Self::Window
+        }
+    }
+
+    fn command(self, exe: &std::path::Path) -> Option<String> {
+        let arg = match self {
+            Self::Off => return None,
+            Self::Window => "",
+            Self::Tray => " --background",
+        };
+        Some(format!("\"{}\"{arg}", exe.display()))
+    }
+}
+
 /// What the tray menu asked for.
 #[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayEvent {
     Open,
     Share(bool),
-    Startup(bool),
+    Startup(Startup),
     /// Ask "keep running or quit?" each time the window closes.
     AskOnClose(bool),
     Quit,
@@ -19,37 +51,63 @@ pub enum TrayEvent {
 
 #[cfg(windows)]
 mod imp {
-    use super::TrayEvent;
+    use super::{Startup, TrayEvent};
     use std::sync::{
         atomic::{AtomicIsize, Ordering},
         mpsc, Arc,
     };
     use tray_icon::{
-        menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
+        menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
         Icon, MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent,
     };
 
     #[allow(non_snake_case)]
     unsafe extern "system" {
         fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
+        fn IsWindowVisible(hwnd: isize) -> i32;
+        fn IsIconic(hwnd: isize) -> i32;
+        fn GetWindowLongW(hwnd: isize, index: i32) -> i32;
+        fn SetWindowLongW(hwnd: isize, index: i32, value: i32) -> i32;
         fn SetForegroundWindow(hwnd: isize) -> i32;
     }
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(hwnd: isize, attribute: u32, value: &i32, size: u32) -> i32;
+    }
+    const DWMWA_CLOAK: u32 = 13;
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_TOOLWINDOW: i32 = 0x80;
+    const WS_EX_APPWINDOW: i32 = 0x40000;
     const SW_HIDE: i32 = 0;
-    const SW_SHOW: i32 = 5;
+    const SW_SHOWMINNOACTIVE: i32 = 7;
     const SW_RESTORE: i32 = 9;
 
-    /// The main window, shown and hidden with Win32 directly: egui stops drawing a hidden
-    /// window, so the tray must be able to bring it back without it.
+    /// The main window can be restored directly from the tray's Win32 callbacks.
     pub struct Window(Arc<AtomicIsize>);
 
     impl Window {
         pub fn set(&self, hwnd: isize) {
             self.0.store(hwnd, Ordering::Relaxed);
         }
+        pub fn hidden(&self) -> bool {
+            let h = self.0.load(Ordering::Relaxed);
+            h != 0 && unsafe { IsWindowVisible(h) == 0 || IsIconic(h) != 0 }
+        }
         pub fn hide(&self) {
             let h = self.0.load(Ordering::Relaxed);
-            if h != 0 {
-                unsafe { ShowWindow(h, SW_HIDE) };
+            if h == 0 {
+                return;
+            }
+            // A permanently SW_HIDE'd HWND cannot receive the WM_PAINT that
+            // lets eframe leave ControlFlow::Poll. Keep an iconic, no-taskbar
+            // window so the loop sleeps between actual events. Cloak the small
+            // minimized tool window too on Windows versions that support it.
+            unsafe {
+                let style = GetWindowLongW(h, GWL_EXSTYLE);
+                ShowWindow(h, SW_HIDE);
+                SetWindowLongW(h, GWL_EXSTYLE, (style | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW);
+                DwmSetWindowAttribute(h, DWMWA_CLOAK, &1, 4);
+                ShowWindow(h, SW_SHOWMINNOACTIVE);
             }
         }
     }
@@ -57,7 +115,12 @@ mod imp {
     fn show(hwnd: isize) {
         if hwnd != 0 {
             unsafe {
-                ShowWindow(hwnd, SW_SHOW);
+                let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+                if style & WS_EX_TOOLWINDOW != 0 {
+                    ShowWindow(hwnd, SW_HIDE);
+                    SetWindowLongW(hwnd, GWL_EXSTYLE, (style & !WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW);
+                }
+                DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &0, 4);
                 ShowWindow(hwnd, SW_RESTORE);
                 SetForegroundWindow(hwnd);
             }
@@ -67,7 +130,8 @@ mod imp {
     pub struct Tray {
         _icon: TrayIcon,
         share: CheckMenuItem,
-        startup: CheckMenuItem,
+        startup: [CheckMenuItem; 3],
+        tooltip: std::cell::Cell<&'static str>,
         ask: CheckMenuItem,
         rx: mpsc::Receiver<TrayEvent>,
         pub window: Window,
@@ -83,8 +147,19 @@ mod imp {
             let icon = Icon::from_rgba(image.into_raw(), 32, 32).ok()?;
             let open = MenuItem::new("Open LL Studio", true, None);
             let share = CheckMenuItem::new("Print for my other devices", true, sharing, None);
-            let startup =
-                CheckMenuItem::new("Start with Windows", true, super::startup_enabled(), None);
+            let start_menu = Submenu::new("Start with Windows", true);
+            let selected = super::startup_mode();
+            let startup = Startup::MODES.map(|mode| {
+                let label = match mode {
+                    Startup::Off => "Off",
+                    Startup::Window => "Open window",
+                    Startup::Tray => "Minimized to tray",
+                };
+                CheckMenuItem::new(label, true, selected == mode, None)
+            });
+            for item in &startup {
+                start_menu.append(item).ok()?;
+            }
             let ask = CheckMenuItem::new("Ask when closing the window", true, true, None);
             let quit = MenuItem::new("Quit LL Studio", true, None);
             let menu = Menu::new();
@@ -92,7 +167,7 @@ mod imp {
                 &open,
                 &PredefinedMenuItem::separator(),
                 &share,
-                &startup,
+                &start_menu,
                 &ask,
                 &PredefinedMenuItem::separator(),
                 &quit,
@@ -113,7 +188,7 @@ mod imp {
                 (
                     open.id().clone(),
                     share.id().clone(),
-                    startup.id().clone(),
+                    startup.each_ref().map(|item| item.id().clone()),
                     quit.id().clone(),
                     ask.id().clone(),
                 ),
@@ -128,8 +203,8 @@ mod imp {
                     TrayEvent::Open
                 } else if e.id == ids.1 {
                     TrayEvent::Share(true)
-                } else if e.id == ids.2 {
-                    TrayEvent::Startup(true)
+                } else if let Some(i) = ids.2.iter().position(|id| e.id == *id) {
+                    TrayEvent::Startup(Startup::MODES[i])
                 } else if e.id == ids.4 {
                     TrayEvent::AskOnClose(true)
                 } else if e.id == ids.3 {
@@ -161,6 +236,7 @@ mod imp {
                 _icon: tray,
                 share,
                 startup,
+                tooltip: std::cell::Cell::new("LL Studio"),
                 ask,
                 rx,
                 window: Window(hwnd),
@@ -172,7 +248,6 @@ mod imp {
                 .try_iter()
                 .map(|e| match e {
                     TrayEvent::Share(_) => TrayEvent::Share(self.share.is_checked()),
-                    TrayEvent::Startup(_) => TrayEvent::Startup(self.startup.is_checked()),
                     TrayEvent::AskOnClose(_) => TrayEvent::AskOnClose(self.ask.is_checked()),
                     other => other,
                 })
@@ -185,8 +260,10 @@ mod imp {
             }
         }
 
-        pub fn set_startup(&self, on: bool) {
-            self.startup.set_checked(on);
+        pub fn set_startup(&self, selected: Startup) {
+            for (item, mode) in self.startup.iter().zip(Startup::MODES) {
+                item.set_checked(mode == selected);
+            }
         }
 
         pub fn set_ask_on_close(&self, on: bool) {
@@ -195,8 +272,11 @@ mod imp {
             }
         }
 
-        pub fn set_tooltip(&self, text: &str) {
-            let _ = self._icon.set_tooltip(Some(text));
+        pub fn set_tooltip(&self, text: &'static str) {
+            // Avoid a synchronous Shell_NotifyIcon round-trip on every frame.
+            if self.tooltip.get() != text && self._icon.set_tooltip(Some(text)).is_ok() {
+                self.tooltip.set(text);
+            }
         }
     }
 }
@@ -213,6 +293,7 @@ pub struct Tray {
 pub struct NoWindow;
 #[cfg(not(windows))]
 impl NoWindow {
+    pub fn hidden(&self) -> bool { false }
     pub fn set(&self, _: isize) {}
     pub fn hide(&self) {}
 }
@@ -225,7 +306,7 @@ impl Tray {
         Vec::new()
     }
     pub fn set_sharing(&self, _: bool) {}
-    pub fn set_startup(&self, _: bool) {}
+    pub fn set_startup(&self, _: Startup) {}
     pub fn set_ask_on_close(&self, _: bool) {}
     pub fn set_tooltip(&self, _: &str) {}
 }
@@ -233,38 +314,46 @@ impl Tray {
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_NAME: &str = "LL Studio";
 
-/// Whether LL Studio starts (in the tray) when the user signs in to Windows.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub fn startup_enabled() -> bool {
-    if !cfg!(windows) {
-        return false;
+pub fn startup_mode() -> Startup {
+    if cfg!(windows) {
+        if let Ok(out) = hidden_command("reg", &["query", RUN_KEY, "/v", RUN_NAME]) {
+            if out.status.success() {
+                return Startup::from_command(&String::from_utf8_lossy(&out.stdout));
+            }
+        }
     }
-    hidden_command("reg", &["query", RUN_KEY, "/v", RUN_NAME]).is_ok_and(|o| o.status.success())
+    Startup::Off
 }
 
-/// Starts LL Studio with Windows, hidden in the tray (`--background`), or stops that.
-pub fn set_startup(on: bool) -> Result<(), String> {
+pub fn set_startup(mode: Startup) -> Result<(), String> {
     if !cfg!(windows) {
         return Err("Starting with the system is not available here yet".into());
     }
-    let out = if on {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let value = format!("\"{}\" --background", exe.display());
-        hidden_command(
-            "reg",
-            &[
-                "add", RUN_KEY, "/v", RUN_NAME, "/t", "REG_SZ", "/d", &value, "/f",
-            ],
-        )
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let out = if let Some(value) = mode.command(&exe) {
+        hidden_command("reg", &["add", RUN_KEY, "/v", RUN_NAME, "/t", "REG_SZ", "/d", &value, "/f"])
     } else {
+        if startup_mode() == Startup::Off {
+            return Ok(());
+        }
         hidden_command("reg", &["delete", RUN_KEY, "/v", RUN_NAME, "/f"])
-    }
-    .map_err(|e| e.to_string())?;
-    if out.status.success() || !on {
+    }.map_err(|e| e.to_string())?;
+    if out.status.success() {
         Ok(())
     } else {
         Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
     }
+}
+
+#[test]
+fn windows_startup_modes_round_trip_without_changing_the_registry() {
+    let exe = std::path::Path::new(r"C:\Program Files\LL Studio.exe");
+    assert_eq!(Startup::Tray.command(exe).unwrap(), r#""C:\Program Files\LL Studio.exe" --background"#);
+    for mode in Startup::MODES {
+        let value = mode.command(exe).unwrap_or_default();
+        assert_eq!(Startup::from_command(&value), mode);
+    }
+    assert_eq!(Startup::from_command("LL Studio    REG_SZ    \"LL Studio.exe\" --background\r\n"), Startup::Tray);
 }
 
 /// Runs a console tool without flashing a console window.
