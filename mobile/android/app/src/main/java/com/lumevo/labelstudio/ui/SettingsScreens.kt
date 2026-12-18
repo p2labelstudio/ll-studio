@@ -158,6 +158,9 @@ fun SettingsTab(s: AppState) {
                 context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         }
+        Group("Privacy") {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) { UsageSetting(s) }
+        }
         Group("Help and feedback") {
             ChoiceRow(R.drawable.ic_wand_sparkles, "Restart the guide", "Printer setup, first label, printing and sync") { s.toured = false; s.screen = Screen.Home }
             ChoiceRow(R.drawable.ic_message_square_text, "Suggestions and problems", "Tell us what to add or fix") { feedback = true }
@@ -379,8 +382,6 @@ fun AboutScreen(s: AppState) {
             Text("Version ${BuildConfig.VERSION_NAME}", color = pal.muted)
             Text("Design and print labels on thermal label printers over Bluetooth, USB and Wi-Fi: text, barcodes, QR codes, pictures, tables and numbered series, from a blank label, a ready-made template, a spreadsheet or a PDF.")
             Text("The same label engine runs in LL Studio for Windows, so a label looks and prints the same on both, and an account keeps them in step.")
-            SectionTitle("Privacy")
-            UsageSetting(s)
             SectionTitle("Credits")
             Text("Icons and clipart: Lucide (ISC licence). Barcodes: rxing. Font library: Google Fonts, including Noto Emoji for Line Emoji (SIL Open Font License, Apache License). Label engine written in Rust.", color = pal.muted, style = MaterialTheme.typography.bodySmall)
             Text("Support: ${BuildConfig.SUPPORT_EMAIL}", color = pal.muted, style = MaterialTheme.typography.bodySmall)

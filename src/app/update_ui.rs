@@ -72,7 +72,8 @@ impl Updates {
     }
 
     pub fn link(&mut self, ui: &mut egui::Ui) {
-        if ui.link("Check for updates").on_hover_text(format!("LL Studio {}", update::VERSION)).clicked() {
+        let label = egui::RichText::new("Check for updates").color(theme::palette(ui.ctx()).accent).underline();
+        if ui.link(label).on_hover_text(format!("LL Studio {}", update::VERSION)).clicked() {
             self.check_now(ui.ctx());
         }
     }

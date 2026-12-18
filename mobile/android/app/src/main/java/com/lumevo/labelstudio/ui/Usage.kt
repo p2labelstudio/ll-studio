@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -17,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.lumevo.labelstudio.BuildConfig
 import com.lumevo.labelstudio.core.Engine
@@ -194,9 +197,13 @@ fun UsagePrompts(s: AppState) {
 fun UsageSetting(s: AppState) {
     val u = s.usage
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(value = u.sharing, role = Role.Switch, onValueChange = { u.setSharing(it) }),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text("Share app usage with Lumevo", Modifier.weight(1f))
-            Switch(u.sharing, { u.setSharing(it) })
+            Switch(checked = u.sharing, onCheckedChange = null)
         }
         Text(
             "Includes feature use, printer types, counts and error categories. Your email connects activity across devices and our website when signed in. No label contents, files or printer addresses.",
