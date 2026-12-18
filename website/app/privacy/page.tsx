@@ -112,7 +112,8 @@ export default function Privacy() {
               <b>Fontshare</b> serves this website&rsquo;s fonts, so your browser asks their servers for them.
             </li>
             <li>
-              <b>PostYourStartup</b> serves the badge at the foot of each page, so your browser asks their server for that picture.
+              <b>PostYourStartup</b> and <b>NxGn Tools</b> serve the badges at the foot of each page, so your browser asks their servers for
+              those pictures.
             </li>
             <li>
               <b>YouTube</b> (Google) plays the tour video on the home page, only after you press play, from its privacy-enhanced

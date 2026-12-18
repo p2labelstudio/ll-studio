@@ -2547,11 +2547,13 @@ table.compare {
 .footer-grid .footer-inline li + li {
   margin-top: 0;
 }
-.footer-badge {
-  display: inline-block;
+.footer-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
   margin-top: 20px;
 }
-.footer-badge img {
+.footer-badges img {
   display: block;
   max-width: 100%;
   height: auto;
