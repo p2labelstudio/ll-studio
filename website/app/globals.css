@@ -2547,6 +2547,15 @@ table.compare {
 .footer-grid .footer-inline li + li {
   margin-top: 0;
 }
+.footer-badge {
+  display: inline-block;
+  margin-top: 20px;
+}
+.footer-badge img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
 
 /* ---------- home: the tour video ---------- */
 .tour {

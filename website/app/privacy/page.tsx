@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 export default function Privacy() {
   return (
     <>
-      <PageHead title="Privacy." lead="Effective 8 December 2026. Plain words." color="var(--field-5)" />
+      <PageHead title="Privacy." lead="Effective 18 December 2026. Plain words." color="var(--field-5)" />
       <section className="band">
         <div className="prose">
           <h2>Who we are</h2>
@@ -110,6 +110,9 @@ export default function Privacy() {
             </li>
             <li>
               <b>Fontshare</b> serves this website&rsquo;s fonts, so your browser asks their servers for them.
+            </li>
+            <li>
+              <b>PostYourStartup</b> serves the badge at the foot of each page, so your browser asks their server for that picture.
             </li>
             <li>
               <b>YouTube</b> (Google) plays the tour video on the home page, only after you press play, from its privacy-enhanced

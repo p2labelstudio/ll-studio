@@ -11,8 +11,10 @@ Where LL Studio is listed. Use these links when the site, README, emails or laun
 | GetApp | https://www.getapp.com/all-software/a/ll-studio/ | Published |
 | Software Advice | https://www.softwareadvice.com/product/814863-LL-Studio/ | Published |
 | AlternativeTo | https://alternativeto.net/software/ll-studio/ | Pending review |
-| Product Hunt | https://www.producthunt.com/posts/ll-studio (launch id 1347335) | Scheduled for 17 December 2026, 00:01 Pacific |
+| Product Hunt | https://www.producthunt.com/posts/ll-studio (launch id 1347335) | Launched 17 December 2026 |
 | YouTube | https://www.youtube.com/watch?v=-O-mYKZFXUQ (channel https://www.youtube.com/@P2Label-ll-studio) | Published |
+| LinkedIn | https://www.linkedin.com/company/p2label/ | Published |
+| PostYourStartup | https://postyourstartup.com/startup/ll-studio | Published (badge in the site footer and README) |
 
 - Capterra, GetApp and Software Advice are one Gartner vendor portal; each needs its own description.
 - The listing copy and checked facts are in `private/marketing/listings.md`; the YouTube upload sheet is
