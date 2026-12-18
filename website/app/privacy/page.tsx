@@ -59,25 +59,30 @@ export default function Privacy() {
 
           <h2>Usage data from the apps</h2>
           <p>
-            To learn which features matter and what to fix, the apps can send a short report once a day. It holds counts only: how often features are
-            used (printing, printing from data, barcodes, imports), the kinds of printers used (for example TSPL, ZPL or a Windows driver), the
-            platform, app version and edition, and how many days the app has been in use. It carries a random number made on the device, not your
-            name or email. Our server adds the country and city it works out from your connection&rsquo;s IP address and does not store the IP
-            address itself.
+            Starting with LL Studio 0.9.5 on Windows, Linux and Android, our analytics service Lumevo records how the app is used.
+            When you are signed in, we use your account email to connect activity across the apps, website and account pages.
+            When signed out, the app uses a separate random identifier. We also use session identifiers, the app version, edition
+            and platform to understand problems on different devices.
+          </p>
+          <p>
+            We record app opens, account actions, guide steps, label creation and saves, import formats, printer types and label
+            counts, sync failures, crashes and update results. We exclude label contents, file names and values, printer addresses,
+            passwords and error text. These events replace the daily counts sent by older app versions.
           </p>
           <ul>
             <li>
-              <b>The apps from p2label.com and Google Play</b> send it unless you turn it off: Settings › Privacy on Android, or Account › Privacy
-              and usage data on Windows and Linux. When you are signed in, the device&rsquo;s approximate location (country and city) is also kept
-              with that device in your account, next to the device and printer counts the service already holds.
+              <b>Official apps</b> share usage by default. Turn it off in Settings › Privacy on Android or Templates › Account ›
+              Privacy and usage data on Windows and Linux.
             </li>
             <li>
-              <b>The community edition</b> asks first and sends nothing unless you say yes. You can change your answer any time in the same place.
+              <b>Community edition</b> sends no usage data unless you agree, including after upgrading from an older version.
+              You can change your choice in the same place.
             </li>
           </ul>
           <p>
-            It never includes your labels, data files, what you type, or account details. After a week of use the apps may also ask how
-            LL Studio is working for you; answering is optional, and an email address is only sent if you add one for a reply.
+            Older versions may still send daily feature counts with a random installation number. Our server adds approximate
+            country and city from your connection and may associate this location with your signed-in device.
+            The separate feedback form is optional. Include a contact email there if you want a reply.
           </p>
 
           <h2>What we use it for</h2>
@@ -109,7 +114,7 @@ export default function Privacy() {
               <b>Cloudflare Turnstile</b> checks that the contact form is sent by a person, not a bot.
             </li>
             <li>
-              <b>Lumevo</b> (api.lumevo.in), our own analytics service, records visits to this website and the account pages.
+              <b>Lumevo</b> (api.lumevo.in), our own analytics service, records visits to this website and the account pages and receives app usage events as described above.
             </li>
             <li>
               <b>Fontshare</b> serves this website&rsquo;s fonts, so your browser asks their servers for them.

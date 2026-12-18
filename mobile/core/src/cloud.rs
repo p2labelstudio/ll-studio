@@ -251,49 +251,38 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
                 PrintCheck::Removed { until } => json!({ "ok": false, "removed": true, "until": until }),
             });
         }
-        // Anonymous usage data and the feedback card (label_studio::telemetry). `official`: the
-        // app's edition shares by default; the community edition asks first.
-        "usage" | "usage_count" | "usage_consent" | "usage_send" | "feedback_send" | "feedback_later" | "feedback_done" => {
+        // The Android caller delivers requests away from both engine locks.
+        "usage" | "usage_event" | "usage_consent" | "feedback_send" | "feedback_later" | "feedback_done" => {
             let dir = DIR.lock().unwrap_or_else(|e| e.into_inner()).clone().ok_or("Engine not started")?;
             let mut t = label_studio::telemetry::Telemetry::load_in(&dir);
-            let official = args.get("official").and_then(Value::as_bool).unwrap_or(false);
-            let arg = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+            let official = args["official"].as_bool().unwrap_or(false);
+            let arg = |key: &str| args[key].as_str().unwrap_or("");
             match method {
-                "usage_count" => {
-                    if !arg("what").is_empty() {
-                        t.count(&arg("what"));
+                "usage_event" => {
+                    if arg("name") == "printed" {
+                        t.prints += 1;
+                        t.save();
                     }
-                    if !arg("printer").is_empty() {
-                        t.printer(&arg("printer"));
-                    }
+                    let client = label_studio::analytics::Client { official, platform: "android", email: arg("account") };
+                    let event = client.event(&t, arg("name"), arg("detail"), args["count"].as_u64().unwrap_or(0));
+                    return Ok(event.and_then(label_studio::analytics::requests).unwrap_or(Value::Null));
                 }
-                "usage_consent" => t.consent = Some(args.get("on").and_then(Value::as_bool).unwrap_or(false)),
+                "usage_consent" => t.set_sharing(official, args["on"].as_bool().unwrap_or(false)),
                 "feedback_later" => t.feedback_later(),
                 "feedback_done" => t.feedback_finished(),
-                "usage_send" | "feedback_send" => {
-                    let (site, token) = {
+                "feedback_send" => {
+                    let site = {
                         let guard = CLOUD.lock().unwrap_or_else(|e| e.into_inner());
-                        let c = guard.as_ref().ok_or("Engine not started")?;
-                        (label_studio::sync::site_url(c.service()), c.session_token().map(str::to_string))
+                        label_studio::sync::site_url(guard.as_ref().ok_or("Engine not started")?.service())
                     };
-                    if method == "feedback_send" {
-                        label_studio::telemetry::send_feedback(http, &site, &t.install_id, &arg("edition"), &arg("better"), &arg("wanted"), &arg("email"))?;
-                        t.feedback_finished();
-                    } else if let Some(mut report) = t.due(official, &arg("edition"), "android", &arg("version")) {
-                        if official {
-                            if let Some(token) = token {
-                                report["token"] = token.into();
-                            }
-                        }
-                        label_studio::telemetry::send(http, &site, &report)?;
-                        t.sent();
-                    }
+                    label_studio::telemetry::send_feedback(http, &site, &t.install_id, arg("edition"), arg("better"), arg("wanted"), arg("email"))?;
+                    t.feedback_finished();
                 }
                 _ => {}
             }
             t.save();
             return Ok(json!({
-                "consent": t.consent,
+                "consent": if official { t.consent } else { t.community_analytics },
                 "sharing": t.sharing(official),
                 "feedbackDue": t.feedback_due(),
             }));
@@ -451,15 +440,32 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
                 None => Value::Null,
             })
         }
-        "sync" => {
+        "sync" | "sync_label" | "receive_changes" => {
             let engine = |f: &mut dyn FnMut(&mut crate::engine::Engine)| -> Result<(), String> {
                 let mut guard = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
                 f(guard.as_mut().ok_or("Engine not started")?);
                 Ok(())
             };
-            let mut outgoing = Vec::new();
-            engine(&mut |e| outgoing = cloud.outgoing(&e.library))?;
-            let exchange = cloud.exchange(http, outgoing)?;
+            let unchanged = json!({ "sent": 0, "received": 0, "last_sync": cloud.last_sync() });
+            let exchange = if method == "receive_changes" {
+                let Some(delta) = cloud.receive_changes(http)? else {
+                    return Ok(unchanged);
+                };
+                delta
+            } else {
+                let mut outgoing = Vec::new();
+                engine(&mut |e| {
+                    outgoing = if method == "sync_label" {
+                        cloud.saved_label(&e.library, text("id"))
+                    } else {
+                        cloud.outgoing(&e.library)
+                    };
+                })?;
+                if method == "sync_label" && outgoing.is_empty() {
+                    return Ok(unchanged);
+                }
+                cloud.exchange(http, outgoing)?
+            };
             let mut report = None;
             let mut exchange = Some(exchange);
             engine(&mut |e| {
@@ -469,7 +475,7 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
                 }
             })?;
             let report = report.ok_or("Sync did not finish")?;
-            Ok(json!({ "sent": report.sent, "received": report.received, "changed": report.changed, "problems": report.problems, "teamChanged": report.team_changed, "last_sync": cloud.last_sync() }))
+            Ok(json!({ "sent": report.sent, "received": report.received, "changed": report.changed, "updatedLabels": report.updated_labels, "problems": report.problems, "teamChanged": report.team_changed, "last_sync": cloud.last_sync() }))
         }
         "put" => cloud.put(text("kind"), text("id"), &args["body"]).map(|changed| json!(changed)),
         "remove" => cloud.remove(text("kind"), text("id")).map(|_| Value::Null),

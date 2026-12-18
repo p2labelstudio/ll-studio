@@ -6,6 +6,7 @@ import SwiftUI
 @main
 struct LLStudioApp: App {
     @StateObject private var model = Model()
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
@@ -17,6 +18,9 @@ struct LLStudioApp: App {
             .environmentObject(model)
             .environmentObject(model.printer)
             .task { model.start() }
+            .task(id: phase == .active && model.signedIn) {
+                if phase == .active && model.signedIn { await model.receiveChanges() }
+            }
             .alert(model.message ?? "", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
                 Button("OK", role: .cancel) {}
             }
@@ -98,6 +102,16 @@ struct EditorView: View {
     @EnvironmentObject var model: Model
     @EnvironmentObject var printer: BlePrinter
     @State private var copies = 1
+    @State private var edits: [Int: String] = [:]
+
+    private func commitText() async -> Bool {
+        for element in model.elements {
+            if let text = edits[element.id], text != element.content {
+                guard await model.setText(element, text) else { return false }
+            }
+        }
+        return true
+    }
 
     var body: some View {
         Form {
@@ -111,13 +125,18 @@ struct EditorView: View {
             }
             Section("Text") {
                 ForEach(model.elements.filter { ["Text", "ArcText", "Barcode", "Qr"].contains($0.kind) }) { element in
-                    ElementField(element: element)
+                    TextField(element.kind, text: Binding(
+                        get: { edits[element.id] ?? element.content },
+                        set: { edits[element.id] = $0 }
+                    ), axis: .vertical)
+                    .onSubmit { Task { _ = await commitText() } }
+                    .submitLabel(.done)
                 }
             }
             Section("Print") {
                 Stepper("Copies: \(copies)", value: $copies, in: 1...999)
                 Button {
-                    Task { await model.print(copies: copies) }
+                    Task { if await commitText() { await model.print(copies: copies) } }
                 } label: {
                     Label(printer.connected ? "Print on \(printer.name)" : "Print (connect a printer first)", systemImage: "printer")
                 }
@@ -126,20 +145,10 @@ struct EditorView: View {
             }
         }
         .navigationTitle(model.openName)
-        .toolbar { Button("Save") { Task { await model.save() } } }
-    }
-}
-
-struct ElementField: View {
-    @EnvironmentObject var model: Model
-    let element: Element
-    @State private var text = ""
-
-    var body: some View {
-        TextField(element.kind, text: $text, axis: .vertical)
-            .onAppear { text = element.content }
-            .onSubmit { Task { await model.setText(element, text) } }
-            .submitLabel(.done)
+        .toolbar {
+            Button("Save") { Task { if await commitText() { await model.save() } } }
+                .disabled(model.busy)
+        }
     }
 }
 

@@ -336,7 +336,7 @@ private fun HomeTab(s: AppState) {
         }
     }
     if (starting) StartSheet(s) { starting = false }
-    if (!s.toured && !s.loading && s.shortcut == null) Walkthrough(s)
+    if (!s.toured && !s.loading && !s.usage.asking && !s.usage.feedbackDue && s.shortcut == null) Walkthrough(s)
 }
 
 /** The four tabs. */

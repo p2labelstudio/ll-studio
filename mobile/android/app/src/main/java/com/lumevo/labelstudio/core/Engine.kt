@@ -292,6 +292,16 @@ object Engine {
         return file
     }
 
+    suspend fun importKind(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
+        when (runCatching { displayName(context, uri) }.getOrNull()?.substringAfterLast('.')?.lowercase()) {
+            "btw" -> "bartender"
+            "wdfx" -> "weprint"
+            "csv" -> "csv"
+            "xls", "xlsx" -> "excel"
+            else -> "other"
+        }
+    }
+
     private fun displayName(context: Context, uri: Uri): String? {
         if (uri.scheme == "file") return uri.lastPathSegment
         return context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->

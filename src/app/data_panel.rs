@@ -23,6 +23,7 @@ pub struct DataPanel {
 pub type MoreSources<'a> = &'a mut dyn FnMut(&mut egui::Ui) -> Option<Result<data::DataSource, String>>;
 
 pub enum DataEvent {
+    Imported(&'static str),
     GoTo(usize),
     Message(String, bool),
     /// Forget a kept data file (its id).
@@ -51,6 +52,8 @@ impl DataPanel {
     pub fn import_path(&mut self, doc: &mut Document, path: PathBuf, events: &mut Vec<DataEvent>) {
         match data::sheets(&path).and_then(|sheets| data::load(&path, 0).map(|t| (sheets, t))) {
             Ok((sheets, table)) => {
+                let csv = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+                events.push(DataEvent::Imported(if csv { "csv" } else { "excel" }));
                 events.push(DataEvent::Message(
                     format!(
                         "Loaded {} records with {} columns",

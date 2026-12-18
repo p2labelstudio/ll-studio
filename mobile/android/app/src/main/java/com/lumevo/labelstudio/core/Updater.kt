@@ -30,7 +30,7 @@ data class AppUpdate(val version: String, val notes: String, val name: String, v
  * downloads the APK, checks its SHA-256 and hands it to Android's installer, which also
  * refuses an APK not signed with the same key as the installed app.
  */
-class Updater(private val context: Context, private val scope: CoroutineScope, private val say: (String, Boolean) -> Unit) {
+class Updater(private val context: Context, private val scope: CoroutineScope, private val outcome: (String) -> Unit, private val say: (String, Boolean) -> Unit) {
     private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
     var available by mutableStateOf<AppUpdate?>(null)
         private set
@@ -54,8 +54,9 @@ class Updater(private val context: Context, private val scope: CoroutineScope, p
         Engine.cloud("update_check", args).onSuccess { reply ->
             prefs.edit().putLong("checked", now).putString("found", reply).apply()
             available = parse(reply)
+            outcome(if (available == null) "current" else "available")
             if (force && available == null) say("LL Studio is up to date.", false)
-        }.onFailure { if (force) say(it.message ?: "Could not check for updates", true) }
+        }.onFailure { outcome("failed"); if (force) say(it.message ?: "Could not check for updates", true) }
     }
 
     private fun restore(): AppUpdate? = parse(prefs.getString("found", null))?.takeIf { newer(currentVersion, it.version) }
@@ -84,6 +85,7 @@ class Updater(private val context: Context, private val scope: CoroutineScope, p
         progress = 0f
         val file = runCatching { withContext(Dispatchers.IO) { download(u) } }
         downloading = false
+        outcome(if (file.isSuccess) "downloaded" else "failed")
         file.onFailure { say(it.message ?: "The update did not download. Try again later.", true) }.onSuccess { apk ->
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", apk)
             context.startActivity(

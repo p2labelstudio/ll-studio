@@ -26,4 +26,5 @@ pub mod records;
 pub mod render;
 pub mod sync;
 pub mod telemetry;
+pub mod analytics;
 pub mod update;

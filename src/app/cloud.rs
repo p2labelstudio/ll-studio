@@ -23,6 +23,8 @@ const REVIEW_URL: &str = "https://www.g2.com/products/ll-studio/take_survey";
 enum Done {
     Account(Result<String, String>),
     Exchanged(Result<Exchange, String>),
+    Saved(Result<Exchange, String>),
+    Received(Result<Option<Exchange>, String>),
     Summary(Option<Value>),
     Plan(Result<Plan, String>),
 }
@@ -52,6 +54,10 @@ pub struct CloudPanel {
     /// Whether this PC's printers are offered to the account's other devices.
     pub share: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     last_attempt: Instant,
+    next_receive: Instant,
+    receive_backoff: u64,
+    saved: std::collections::VecDeque<String>,
+    pub updated_labels: Vec<String>,
     confirm_delete: bool,
     /// Account state as last read. The worker holds the cloud while it is on the
     /// network, so the screen draws from this copy and never waits for it.
@@ -178,6 +184,10 @@ impl CloudPanel {
             summary: None,
             share: None,
             last_attempt: Instant::now() - Duration::from_secs(3600),
+            next_receive: Instant::now() + Duration::from_secs(8),
+            receive_backoff: 0,
+            saved: Default::default(),
+            updated_labels: Vec::new(),
             confirm_delete: false,
             signed_in: false,
             account: String::new(),
@@ -250,6 +260,11 @@ impl CloudPanel {
             (signed_in, account, last_sync, history);
     }
 
+    pub fn start_usage(&mut self, edition: &'static str) {
+        self.usage = super::usage::Usage::new(edition != "Community", edition);
+        self.usage.start(&self.account);
+    }
+
     pub fn signed_in(&self) -> bool {
         self.signed_in
     }
@@ -257,6 +272,7 @@ impl CloudPanel {
     /// Re-reads the account after an edition signed it in another way (single sign-on).
     pub fn signed_in_elsewhere(&mut self, ctx: &egui::Context, library: &Library) {
         self.refresh();
+        self.usage.account(&self.account);
         self.plan_checked = None;
         self.dirty = true;
         self.sync(ctx, library);
@@ -454,7 +470,17 @@ impl CloudPanel {
         });
         self.working = Some(rx);
         self.stage = stage;
-        self.last_attempt = Instant::now();
+    }
+
+    /// Coalesce repeated saves, including those made while a worker is busy.
+    pub fn has_pending_saves(&self) -> bool {
+        !self.busy() && !self.saved.is_empty()
+    }
+
+    pub fn saved_label(&mut self, id: &str) {
+        if self.signed_in && !self.saved.iter().any(|item| item == id) {
+            self.saved.push_back(id.to_owned());
+        }
     }
 
     /// Starts a sync: what changed here is collected now, the network part runs aside.
@@ -472,6 +498,8 @@ impl CloudPanel {
         }
         let outgoing = self.cloud().outgoing(library);
         self.dirty = false;
+        self.saved.clear();
+        self.last_attempt = Instant::now();
         self.spawn("Syncing…", ctx, move |cloud| {
             Done::Exchanged(cloud.exchange(&UreqHttp, outgoing))
         });
@@ -560,6 +588,7 @@ impl CloudPanel {
         ctx: &egui::Context,
         library: &mut Library,
         font: &FontArc,
+        hidden: bool,
     ) -> Option<(String, bool)> {
         library.share_new = self.share_new;
         if std::mem::take(&mut self.share_all) {
@@ -571,31 +600,68 @@ impl CloudPanel {
             }
             self.sync(ctx, library);
         }
-        // Sync by itself: soon after a change, and every few minutes otherwise.
-        let wait = if self.dirty { 5 } else { 300 };
-        let plan_due = self.plan_checked.is_none_or(|t| t.elapsed() > PLAN_EVERY);
-        if !self.busy() && self.signed_in() && plan_due {
-            self.plan_checked = Some(Instant::now());
-            self.spawn("", ctx, |cloud| Done::Plan(cloud.refresh_plan(&UreqHttp)));
-        } else if !self.busy()
-            && self.signed_in()
-            && self.last_attempt.elapsed() > Duration::from_secs(wait)
-        {
-            self.sync(ctx, library);
+        // Drain saves ahead of routine work. A receive check must never move
+        // the periodic full-sync deadline or trigger another summary request.
+        let wait = Duration::from_secs(if self.dirty { 5 } else { 300 });
+        if !self.signed_in {
+            self.saved.clear();
+        } else if !self.busy() {
+            while let Some(id) = self.saved.pop_front() {
+                let outgoing = self.cloud().saved_label(library, &id);
+                if !outgoing.is_empty() {
+                    self.spawn("Syncing…", ctx, move |cloud| Done::Saved(cloud.exchange(&UreqHttp, outgoing)));
+                    break;
+                }
+            }
+            if !self.busy() {
+                if self.plan_checked.is_none_or(|t| t.elapsed() > PLAN_EVERY) {
+                    self.plan_checked = Some(Instant::now());
+                    self.spawn("", ctx, |cloud| Done::Plan(cloud.refresh_plan(&UreqHttp)));
+                } else if self.last_attempt.elapsed() >= wait {
+                    self.sync(ctx, library);
+                } else if Instant::now() >= self.next_receive {
+                    self.spawn("", ctx, |cloud| Done::Received(cloud.receive_changes(&UreqHttp)));
+                } else {
+                    let remaining = wait.saturating_sub(self.last_attempt.elapsed());
+                    ctx.request_repaint_after(remaining.min(self.next_receive.saturating_duration_since(Instant::now())));
+                }
+            }
         }
-        if self.signed_in() && !self.busy() {
-            let remaining = Duration::from_secs(wait).saturating_sub(self.last_attempt.elapsed());
-            ctx.request_repaint_after(remaining.max(Duration::from_millis(100)));
-        }
-        self.usage.tick(ctx, &self.cloud);
+
         if let Some(note) = self.note.take() {
             return Some(note);
         }
         let done = self.working.as_ref()?.try_recv().ok()?;
         self.working = None;
-        let message = self.finish(ctx, library, font, done);
+        ctx.request_repaint();
+        let full = matches!(done, Done::Exchanged(_));
+        if full || matches!(done, Done::Saved(_) | Done::Received(_)) {
+            let failed = matches!(done, Done::Received(Err(_)) | Done::Saved(Err(_)) | Done::Exchanged(Err(_)));
+            if failed && self.receive_backoff == 0 { self.usage.event("sync_failed", "", 0); }
+            self.receive_backoff = if failed { (self.receive_backoff * 2).clamp(16, 120) } else { 0 };
+            let interval = if hidden || ctx.input(|i| i.viewport().minimized == Some(true)) { 30 } else { 8 };
+            self.next_receive = Instant::now() + Duration::from_secs(interval.max(self.receive_backoff));
+        }
+        let done = match done {
+            Done::Received(Ok(None) | Err(_)) if self.waiting.is_empty() => return None,
+            Done::Received(Ok(None) | Err(_)) => { self.refresh(); return None; }
+            Done::Received(Ok(Some(exchange))) => Done::Exchanged(Ok(exchange)),
+            Done::Saved(result) => {
+                if result.is_err() {
+                    self.dirty = true;
+                    self.last_attempt = Instant::now();
+                }
+                Done::Exchanged(result)
+            }
+            other => other,
+        };
+        let account_change = matches!(done, Done::Account(_));
+        let created = self.creating && self.stage == "Signing in…" && matches!(done, Done::Account(Ok(_)));
+        let message = self.finish(ctx, library, font, done, full);
         if !self.busy() {
             self.refresh();
+            if account_change { self.usage.account(&self.account); }
+            if created { self.usage.event("signed_up", "", 0); }
         }
         message
     }
@@ -606,8 +672,10 @@ impl CloudPanel {
         library: &mut Library,
         font: &FontArc,
         done: Done,
+        full: bool,
     ) -> Option<(String, bool)> {
         match done {
+            Done::Received(_) | Done::Saved(_) => unreachable!("handled in poll"),
             Done::Plan(result) => {
                 if let Err(e) = result {
                     // Offline: the cached plan carries on; try again in a while.
@@ -626,6 +694,7 @@ impl CloudPanel {
             }
             // A new account waits for its emailed link: the form turns to "Sign in" for after.
             Done::Account(Err(e)) if e == crate::sync::VERIFY_EMAIL => {
+                self.usage.event("signed_up", "", 0);
                 self.creating = false;
                 self.password.clear();
                 Some((e, false))
@@ -641,6 +710,8 @@ impl CloudPanel {
             Done::Exchanged(Ok(exchange)) => {
                 let manual = std::mem::take(&mut self.manual_sync);
                 let report: Report = self.cloud().apply(library, font, exchange);
+                if !report.problems.is_empty() { self.usage.event("sync_failed", "", 0); }
+                self.updated_labels = report.updated_labels;
                 if report.changed.iter().any(|k| k == SETTINGS) {
                     let theme = self
                         .cloud()
@@ -672,10 +743,12 @@ impl CloudPanel {
                         }
                     }
                 }
-                self.refresh();
-                self.spawn("", ctx, |cloud| {
-                    Done::Summary(cloud.summary(&UreqHttp).ok())
-                });
+                if full && self.saved.is_empty() {
+                    self.refresh();
+                    self.spawn("", ctx, |cloud| {
+                        Done::Summary(cloud.summary(&UreqHttp).ok())
+                    });
+                }
                 match (report.problems.first(), report.sent + report.received) {
                     (Some(problem), _) => Some((problem.clone(), true)),
                     (None, 0) if manual => Some(("Already up to date".into(), false)),
@@ -832,6 +905,10 @@ impl CloudPanel {
             self.sign_in_form(ui, library, more);
             return;
         }
+        ui.horizontal(|ui| {
+            ui.strong("Settings");
+            if ui.button("Restart the guide").clicked() { self.usage.restart_guide(); }
+        });
         egui::CollapsingHeader::new("Privacy and usage data").id_salt("usage").show(ui, |ui| self.usage.settings_ui(ui));
         ui.horizontal(|ui| {
             ui.label(RichText::new("Suggestions or problems?").color(pal.muted));

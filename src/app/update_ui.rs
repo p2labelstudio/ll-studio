@@ -12,6 +12,8 @@ const EVERY: Duration = Duration::from_secs(24 * 3600);
 
 enum State {
     Idle,
+    Checking,
+    Current,
     Available(Release),
     Installing(String),
     Ready(String),
@@ -24,6 +26,7 @@ enum Done {
 }
 
 pub struct Updates {
+    pub outcome: Option<&'static str>,
     state: State,
     rx: Option<Receiver<Done>>,
     next_check: Instant,
@@ -38,7 +41,7 @@ pub enum UpdateAction {
 
 impl Updates {
     pub fn new() -> Self {
-        Self { state: State::Idle, rx: None, next_check: Instant::now() + FIRST_CHECK, hidden: None }
+        Self { outcome: None, state: State::Idle, rx: None, next_check: Instant::now() + FIRST_CHECK, hidden: None }
     }
 
     fn background(&mut self, ctx: &egui::Context, work: impl FnOnce() -> Done + Send + 'static) {
@@ -51,24 +54,56 @@ impl Updates {
         self.rx = Some(rx);
     }
 
+    pub fn check_now(&mut self, ctx: &egui::Context) {
+        self.hidden = None;
+        if matches!(self.state, State::Installing(_) | State::Ready(_)) {
+            return;
+        }
+        if update::configured().is_none() {
+            self.state = State::Failed("Updates are unavailable in this build. Install a published build to enable updates.".into());
+        } else {
+            self.state = State::Checking;
+            self.next_check = Instant::now() + EVERY;
+            if self.rx.is_none() {
+                self.background(ctx, || Done::Checked(update::check()));
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    pub fn link(&mut self, ui: &mut egui::Ui) {
+        let label = egui::RichText::new("Check for updates").color(theme::palette(ui.ctx()).accent).underline();
+        if ui.link(label).on_hover_text(format!("LL Studio {}", update::VERSION)).clicked() {
+            self.check_now(ui.ctx());
+        }
+    }
+
     fn poll(&mut self, ctx: &egui::Context) {
         if let Some(done) = self.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.rx = None;
+            self.outcome = Some(match &done {
+                Done::Checked(Ok(Some(_))) => "available",
+                Done::Checked(Ok(None)) => "current",
+                Done::Installed(Ok(_)) => "installed",
+                _ => "failed",
+            });
             self.state = match done {
                 // A failed daily check stays quiet (offline, server down): it tries again tomorrow.
                 Done::Checked(Ok(Some(r))) => State::Available(r),
+                Done::Checked(Ok(None)) if matches!(self.state, State::Checking) => State::Current,
+                Done::Checked(Err(e)) if matches!(self.state, State::Checking) => State::Failed(e),
                 Done::Checked(_) => State::Idle,
                 Done::Installed(Ok(v)) => State::Ready(v),
                 Done::Installed(Err(e)) => State::Failed(e),
             };
         }
-        let idle = matches!(self.state, State::Idle | State::Available(_));
+        let idle = matches!(self.state, State::Idle | State::Current | State::Available(_));
         if cfg!(not(test)) && idle && self.rx.is_none() && Instant::now() >= self.next_check && update::configured().is_some() {
             self.next_check = Instant::now() + EVERY;
             self.background(ctx, || Done::Checked(update::check()));
         }
-        if self.rx.is_none() {
-            ctx.request_repaint_after(self.next_check.saturating_duration_since(Instant::now()).max(Duration::from_secs(60)));
+        if idle && self.rx.is_none() && update::configured().is_some() {
+            ctx.request_repaint_after(self.next_check.saturating_duration_since(Instant::now()));
         }
     }
 
@@ -90,11 +125,20 @@ impl Updates {
             .frame(egui::Frame::new().fill(pal.raised).stroke(egui::Stroke::new(1.0_f32, pal.border)).inner_margin(egui::Margin::symmetric(12, 6)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| match &self.state {
+                    State::Checking => {
+                        ui.spinner();
+                        ui.label("Checking for updates…");
+                    }
+                    State::Current => {
+                        ui.label(format!("LL Studio {} is up to date.", update::VERSION));
+                        if theme::secondary_button(ui, None, "Close").clicked() {
+                            self.state = State::Idle;
+                        }
+                    }
                     State::Available(r) => {
                         let text = ui.label(egui::RichText::new(format!("LL Studio {} is available", r.version)).strong());
                         if !r.notes.trim().is_empty() {
                             text.on_hover_text(r.notes.trim());
-                            ui.label(egui::RichText::new(first_line(&r.notes)).color(pal.muted));
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if theme::secondary_button(ui, None, "Later").clicked() {
@@ -103,6 +147,7 @@ impl Updates {
                             if theme::primary_button(ui, Some("download"), "Update").clicked() {
                                 install = Some(r.clone());
                             }
+                            ui.add(egui::Label::new(egui::RichText::new(first_line(&r.notes)).color(pal.muted)).truncate());
                         });
                     }
                     State::Installing(v) => {
@@ -119,11 +164,13 @@ impl Updates {
                         });
                     }
                     State::Failed(e) => {
-                        ui.label(egui::RichText::new(e.as_str()).color(pal.danger));
+                        let message = e.clone();
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if theme::secondary_button(ui, None, "Close").clicked() {
                                 self.state = State::Idle;
                             }
+                            ui.add(egui::Label::new(egui::RichText::new(message.as_str()).color(pal.danger)).truncate())
+                                .on_hover_text(message);
                         });
                     }
                     State::Idle => {}
@@ -149,6 +196,25 @@ fn first_line(notes: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_checks_show_the_result_and_background_errors_stay_quiet() {
+        let mut updates = Updates::new();
+        let ctx = egui::Context::default();
+        for (manual, failed) in [(true, false), (true, true), (false, true)] {
+            let (tx, rx) = channel();
+            updates.rx = Some(rx);
+            updates.state = if manual { State::Checking } else { State::Idle };
+            let result = if failed { Err("offline".into()) } else { Ok(None) };
+            tx.send(Done::Checked(result)).unwrap();
+            updates.poll(&ctx);
+            match (manual, failed) {
+                (true, false) => assert!(matches!(updates.state, State::Current)),
+                (true, true) => assert!(matches!(&updates.state, State::Failed(e) if e == "offline")),
+                _ => assert!(matches!(updates.state, State::Idle)),
+            }
+        }
+    }
 
     #[test]
     fn long_notes_are_shortened_on_the_bar() {
