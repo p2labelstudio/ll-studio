@@ -22,8 +22,9 @@
 </p>
 
 <p align="center">
-  <a href="https://www.producthunt.com/posts/ll-studio"><img src="https://api.producthunt.com/widgets/embed-image/v1/follow.svg?post_id=1347335&theme=dark" width="255" height="55" alt="Follow LL Studio on Product Hunt"></a>&nbsp;&nbsp;
-  <a href="https://postyourstartup.com/startup/ll-studio?ref=badge"><img src="https://postyourstartup.com/api/badge/ll-studio?theme=dark" width="212" height="55" alt="Featured on PostYourStartup"></a>
+  <a href="https://www.producthunt.com/posts/ll-studio"><img src="https://api.producthunt.com/widgets/embed-image/v1/follow.svg?post_id=1347335&theme=dark" width="222" height="48" alt="Follow LL Studio on Product Hunt"></a>&nbsp;&nbsp;
+  <a href="https://postyourstartup.com/startup/ll-studio?ref=badge"><img src="https://postyourstartup.com/api/badge/ll-studio?theme=dark" width="185" height="48" alt="Featured on PostYourStartup"></a>&nbsp;&nbsp;
+  <a href="https://www.nxgntools.com/tools/ll-studio?utm_source=ll-studio"><img src="https://www.nxgntools.com/api/embed/ll-studio?type=FIND_US_ON" width="260" height="48" alt="Find us on NxGn Tools"></a>
 </p>
 
 A label designer and printing tool for thermal label printers, on Windows, Linux and

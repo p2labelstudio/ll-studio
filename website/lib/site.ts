@@ -29,6 +29,9 @@ export const LISTINGS: [name: string, url: string][] = [
   ["LinkedIn", "https://www.linkedin.com/company/p2label/"],
 ];
 
+/** Our NxGn Tools listing and its launch day there (queue #7442); move the date if theirs moves. */
+export const NXGN = { url: "https://www.nxgntools.com/tools/ll-studio?utm_source=ll-studio", launch: "2029-01-01T00:00:00Z" };
+
 /** Where people who use LL Studio can review it. */
 export const REVIEW = {
   g2: "https://www.g2.com/products/ll-studio/take_survey",

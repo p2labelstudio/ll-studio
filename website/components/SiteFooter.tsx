@@ -1,4 +1,5 @@
 import Link from "next/link";
+import NxgnBadge from "@/components/NxgnBadge";
 import { LISTINGS, REPO, REVIEW } from "@/lib/site";
 
 const cols = [
@@ -97,16 +98,19 @@ export default function SiteFooter() {
               </li>
             ))}
           </ul>
-          <a className="footer-badge" href="https://postyourstartup.com/startup/ll-studio?ref=badge" target="_blank" rel="noopener">
-            <img
-              src="https://postyourstartup.com/api/badge/ll-studio?theme=dark"
-              alt="Featured on PostYourStartup"
-              width={212}
-              height={55}
-              loading="lazy"
-              decoding="async"
-            />
-          </a>
+          <div className="footer-badges">
+            <a href="https://postyourstartup.com/startup/ll-studio?ref=badge" target="_blank" rel="noopener">
+              <img
+                src="https://postyourstartup.com/api/badge/ll-studio?theme=dark"
+                alt="Featured on PostYourStartup"
+                width={185}
+                height={48}
+                loading="lazy"
+                decoding="async"
+              />
+            </a>
+            <NxgnBadge />
+          </div>
         </div>
       </div>
       <div className="footer-last">

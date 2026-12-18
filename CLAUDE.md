@@ -15,6 +15,7 @@ Where LL Studio is listed. Use these links when the site, README, emails or laun
 | YouTube | https://www.youtube.com/watch?v=-O-mYKZFXUQ (channel https://www.youtube.com/@P2Label-ll-studio) | Published |
 | LinkedIn | https://www.linkedin.com/company/p2label/ | Published |
 | PostYourStartup | https://postyourstartup.com/startup/ll-studio | Published (badge in the site footer and README) |
+| NxGn Tools | https://www.nxgntools.com/tools/ll-studio | Queued, launches 1 January 2029 (#7442); the footer badge turns "Featured on" that day (`NXGN` in website/lib/site.ts) |
 
 - Capterra, GetApp and Software Advice are one Gartner vendor portal; each needs its own description.
 - The listing copy and checked facts are in `private/marketing/listings.md`; the YouTube upload sheet is
