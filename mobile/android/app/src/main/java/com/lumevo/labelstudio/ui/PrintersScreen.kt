@@ -526,7 +526,9 @@ private fun DeviceCard(s: AppState, d: RemoteDevice) {
 fun PrintersScreen(s: AppState, snackbar: SnackbarHostState) {
     var tab by remember { mutableStateOf(0) }
     var editing by remember { mutableStateOf<Pair<Printer, Boolean>?>(null) }
-    var saved by remember { mutableStateOf(s.printers.all()) }
+    var showOffline by remember(s.signedIn) { mutableStateOf(false) }
+    val saved = s.printerList.sortedByDescending { s.linked.equals(it.address, ignoreCase = true) }
+    val (online, offline) = s.remoteDevices.partition { it.online }
     val back = { s.back() }
     BackHandler { back() }
     // The other devices' printers, kept fresh while this screen is open.
@@ -591,7 +593,20 @@ fun PrintersScreen(s: AppState, snackbar: SnackbarHostState) {
                     )
                 }
             }
-            items(s.remoteDevices, key = { it.host }) { d -> DeviceCard(s, d) }
+            if (s.signedIn && s.plan.remotePrinting) {
+                items(online, key = { "device:${it.host}" }) { d -> DeviceCard(s, d) }
+                if (offline.isNotEmpty()) {
+                    item {
+                        TextButton(onClick = { showOffline = !showOffline }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            val count = offline.sumOf { it.printers.size }
+                            Text(if (showOffline) "Show less" else "Show more ($count offline)")
+                        }
+                    }
+                    if (showOffline) {
+                        items(offline, key = { "device:${it.host}" }) { d -> DeviceCard(s, d) }
+                    }
+                }
+            }
             if (s.signedIn) {
                 item {
                     Tip("While LL Studio is open here, your PC and other phones on this account can print on this phone's printers") {
@@ -636,19 +651,16 @@ fun PrintersScreen(s: AppState, snackbar: SnackbarHostState) {
             onSave = {
                 s.savePrinter(it)
                 if (isNew) s.selectPrinter(s.printers.all().first { x -> x.address == it.address && x.link == it.link })
-                saved = s.printers.all()
                 editing = null
                 s.say(if (isNew) "${it.name} added" else "Saved")
             },
             onRemove = {
                 s.removePrinter(p)
-                saved = s.printers.all()
                 editing = null
             },
             onTest = if (s.label != null) { t ->
                 s.savePrinter(t)
                 s.selectPrinter(s.printers.all().first { x -> x.address == t.address && x.link == t.link })
-                saved = s.printers.all()
                 editing = null
                 s.print(alignment = true)
             } else null,

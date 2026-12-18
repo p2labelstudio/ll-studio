@@ -23,6 +23,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -558,9 +560,9 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     }
 
     fun rename(t: Template, name: String, tag: String) = scope.launch {
-        Engine.rename(t.id, name, tag).orSay()
+        Engine.rename(t.id, name, tag).orSay() ?: return@launch
         refreshTemplates()
-        autoSync()
+        sync(quiet = true, labelId = t.id)
     }
 
     fun duplicate(t: Template) = scope.launch {
@@ -734,19 +736,19 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
 
     fun save() = scope.launch {
         if (!maySave(label?.id)) return@launch
-        Engine.save().orSay()?.let {
-            say("Saved")
-            reload()
-            refreshTemplates()
-            autoSync()
-        }
+        val id = Engine.save().orSay() ?: return@launch
+        say("Saved")
+        sync(quiet = true, labelId = id)
+        reload()
+        refreshTemplates()
     }
 
     fun saveAndClose() = scope.launch {
         if (!maySave(label?.id)) return@launch
-        Engine.save().orSay()?.let { say("Saved") }
+        val id = Engine.save().orSay() ?: return@launch
+        say("Saved")
         closeLabel()
-        autoSync()
+        sync(quiet = true, labelId = id)
     }
 
     fun attachData(uri: Uri) = scope.launch {
@@ -1166,18 +1168,66 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
 
     suspend fun accountSummary(): JSONObject? = Engine.cloud("summary").getOrNull()?.let { JSONObject(it) }
 
-    /** Sends what changed here and fetches what changed on the account's other devices. */
-    fun sync(quiet: Boolean = false) = scope.launch {
-        if (!signedIn || syncing) return@launch
-        syncing = true
-        val result = Engine.cloud("sync")
-        syncing = false
+    // Serialize rather than dropping a save while a previous request is in flight.
+    private val syncLock = Mutex()
+    private var retryAfter = 0L
+    private var lastFullSync = 0L
+
+    fun sync(quiet: Boolean = false, labelId: String? = null) = scope.launch {
+        syncLock.withLock {
+            if (!signedIn) return@withLock
+            syncing = true
+            try {
+                val result = if (labelId == null) Engine.cloud("sync")
+                    else Engine.cloud("sync_label", JSONObject().put("id", labelId))
+                if (labelId == null && result.isSuccess) lastFullSync = android.os.SystemClock.elapsedRealtime()
+                applySync(result, quiet)
+            } finally {
+                syncing = false
+            }
+        }
+    }
+
+    /** Runs only while the activity is visible. A periodic full sync retries unsent edits. */
+    suspend fun receiveLoop() {
+        while (signedIn) {
+            if (!syncLock.isLocked && !syncing) {
+                val full = lastFullSync == 0L || android.os.SystemClock.elapsedRealtime() - lastFullSync >= 300_000L
+                syncLock.withLock {
+                    if (!signedIn) return
+                    val result = Engine.cloud(if (full) "sync" else "receive_changes")
+                    if (full && result.isSuccess) lastFullSync = android.os.SystemClock.elapsedRealtime()
+                    applySync(result, true)
+                    retryAfter = if (result.isSuccess) 0L else (retryAfter * 2).coerceIn(16_000L, 120_000L)
+                }
+            }
+            delay(maxOf(8_000L, retryAfter))
+        }
+    }
+
+    private suspend fun applySync(result: Result<String>, quiet: Boolean) {
         result.onSuccess { text ->
             val o = JSONObject(text)
             lastSync = o.optLong("last_sync")
             val changed = o.optJSONArray("changed")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
             if (o.optBoolean("teamChanged")) loadPlan(true)
-            if ("template" in changed) refreshTemplates()
+            if ("template" in changed) {
+                refreshTemplates()
+                val updated = o.optJSONArray("updatedLabels")
+                val current = label
+                val id = current?.id
+                if (updated != null && id != null && (0 until updated.length()).any { updated.optString(it) == id }) {
+                    if (editing || printing || current.dirty || screen != Screen.Label) {
+                        say("This label changed on another device. Reopen it from Templates for the new version.")
+                    } else {
+                        val info = Engine.call("refresh_open", JSONObject().put("id", id)).getOrNull()
+                        if (info != null && info != "null" && label?.id == id && screen == Screen.Label) {
+                            opened(Engine.parseInfo(info), editing)
+                            say("Label updated from another device")
+                        }
+                    }
+                }
+            }
             if ("printer" in changed) adoptPrinters()
             if ("history" in changed) refreshHistory()
             if ("data" in changed) refreshDataFiles()

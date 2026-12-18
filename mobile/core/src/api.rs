@@ -27,6 +27,16 @@ fn fresh(project: Project) -> Doc {
 impl Engine {
     pub fn call(&mut self, method: &str, args: &Value) -> Result<Value, String> {
         match method {
+            // A remote change may arrive after the person started editing or
+            // opened a different label. Recheck both under the engine lock.
+            "refresh_open" => {
+                let id = text(args, "id");
+                if self.doc.as_ref().is_some_and(|doc| !doc.dirty && doc.id.as_deref() == Some(id)) {
+                    self.open(id)
+                } else {
+                    Ok(Value::Null)
+                }
+            }
             // ---------------- ready-made templates ----------------
             "catalog" => Ok(self.catalog(text(args, "query"), text(args, "category"))),
             "catalog_thumb" => self.catalog_thumb(text(args, "id")).map(|p| json!({ "path": p.to_string_lossy() })),

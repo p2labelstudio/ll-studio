@@ -1,5 +1,7 @@
 package com.lumevo.labelstudio
 
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -68,6 +70,11 @@ class MainActivity : ComponentActivity() {
                     s.start().join()
                     if (pending.isNotEmpty()) s.receive(pending).also { pending = emptyList() }
                     firstShortcut?.let { s.shortcut = it }
+                }
+                LaunchedEffect(s.accountKnown, s.signedIn) {
+                    if (s.accountKnown && s.signedIn) {
+                        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { s.receiveLoop() }
+                    }
                 }
                 LaunchedEffect(s.message) {
                     s.message?.let { (text, error) ->

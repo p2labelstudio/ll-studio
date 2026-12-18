@@ -451,15 +451,32 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
                 None => Value::Null,
             })
         }
-        "sync" => {
+        "sync" | "sync_label" | "receive_changes" => {
             let engine = |f: &mut dyn FnMut(&mut crate::engine::Engine)| -> Result<(), String> {
                 let mut guard = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
                 f(guard.as_mut().ok_or("Engine not started")?);
                 Ok(())
             };
-            let mut outgoing = Vec::new();
-            engine(&mut |e| outgoing = cloud.outgoing(&e.library))?;
-            let exchange = cloud.exchange(http, outgoing)?;
+            let unchanged = json!({ "sent": 0, "received": 0, "last_sync": cloud.last_sync() });
+            let exchange = if method == "receive_changes" {
+                let Some(delta) = cloud.receive_changes(http)? else {
+                    return Ok(unchanged);
+                };
+                delta
+            } else {
+                let mut outgoing = Vec::new();
+                engine(&mut |e| {
+                    outgoing = if method == "sync_label" {
+                        cloud.saved_label(&e.library, text("id"))
+                    } else {
+                        cloud.outgoing(&e.library)
+                    };
+                })?;
+                if method == "sync_label" && outgoing.is_empty() {
+                    return Ok(unchanged);
+                }
+                cloud.exchange(http, outgoing)?
+            };
             let mut report = None;
             let mut exchange = Some(exchange);
             engine(&mut |e| {
@@ -469,7 +486,7 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
                 }
             })?;
             let report = report.ok_or("Sync did not finish")?;
-            Ok(json!({ "sent": report.sent, "received": report.received, "changed": report.changed, "problems": report.problems, "teamChanged": report.team_changed, "last_sync": cloud.last_sync() }))
+            Ok(json!({ "sent": report.sent, "received": report.received, "changed": report.changed, "updatedLabels": report.updated_labels, "problems": report.problems, "teamChanged": report.team_changed, "last_sync": cloud.last_sync() }))
         }
         "put" => cloud.put(text("kind"), text("id"), &args["body"]).map(|changed| json!(changed)),
         "remove" => cloud.remove(text("kind"), text("id")).map(|_| Value::Null),

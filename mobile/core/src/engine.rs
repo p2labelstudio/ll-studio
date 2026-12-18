@@ -700,6 +700,19 @@ mod tests {
     }
 
     #[test]
+    fn remote_refresh_only_replaces_a_clean_matching_preview() {
+        let (mut e, _) = engine("refresh");
+        e.create(50., 25., "Original").unwrap();
+        let id = e.save().unwrap();
+        e.library.rename(&id, "New name", "").unwrap();
+        assert!(e.call("refresh_open", &json!({"id": "different"})).unwrap().is_null());
+        assert_eq!(e.call("refresh_open", &json!({"id": id})).unwrap()["name"], "New name");
+        e.add("text").unwrap();
+        assert!(e.call("refresh_open", &json!({"id": id})).unwrap().is_null());
+        assert_eq!(e.info().unwrap()["dirty"], true);
+    }
+
+    #[test]
     fn new_label_with_data_has_one_page_per_record() {
         let (mut e, dir) = engine("data");
         e.create(50., 25., "Stock").unwrap();

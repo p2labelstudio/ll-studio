@@ -109,6 +109,7 @@ pub struct PrintDialog {
     /// A printer on another device of the account, chosen instead of one on this PC.
     pub remote: Option<super::relay::RemoteChoice>,
     remotes: super::relay::RemoteList,
+    show_offline: bool,
     /// The printer settings, as the host side (printing for other devices) sees them.
     pub shared_profiles: Arc<std::sync::Mutex<BTreeMap<String, Profile>>>,
     /// Whether this PC's printers are offered to the account's other devices.
@@ -173,6 +174,22 @@ fn pages_for(
 /// For a printer added by address, whether it answers (checked in the background).
 fn reach_of(p: &PrinterInfo) -> Option<print::direct::Reach> {
     print::direct::is_direct(&p.port).then(|| print::direct::reach(&p.port))
+}
+
+fn offline(p: &PrinterInfo) -> bool {
+    match reach_of(p) {
+        Some(reach) => reach == print::direct::Reach::No,
+        // PRINTER_STATUS_OFFLINE or PRINTER_STATUS_NOT_AVAILABLE. A paper
+        // jam or a paused queue can coexist with either flag.
+        None => p.status & (0x0080 | 0x1000) != 0,
+    }
+}
+
+#[test]
+fn offline_queues_are_distinct_from_busy_or_paused_queues() {
+    for (status, hidden) in [(0, false), (1, false), (0x200, false), (0x80, true), (0x1010, true)] {
+        assert_eq!(offline(&PrinterInfo { status, ..Default::default() }), hidden);
+    }
 }
 
 /// The printer's state in words, and whether it is ready to print.
@@ -246,6 +263,7 @@ impl PrintDialog {
             adder: super::add_printer::AddPrinter::new(),
             remote: None,
             remotes: Default::default(),
+            show_offline: false,
             shared_profiles: Default::default(),
             share: Arc::new(AtomicBool::new(true)),
             limit: None,
@@ -253,6 +271,30 @@ impl PrintDialog {
             remote_allowed: true,
             can_bill: true,
             answers: BTreeMap::new(),
+        }
+    }
+
+    fn device_choices(&mut self, ui: &mut egui::Ui, d: &crate::sync::relay::RemoteDevice) {
+        let pal = theme::palette(ui.ctx());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(&d.device).strong().color(if d.online { pal.text } else { pal.muted }));
+            if d.online {
+                theme::chip(ui, "Online", pal.success);
+            } else {
+                theme::chip(ui, "Offline", pal.muted).on_hover_text("Open LL Studio on it to print there; a print sent now waits up to 30 minutes");
+            }
+        });
+        for p in &d.printers {
+            let on = self.remote.as_ref().is_some_and(|r| r.host == d.host && r.printer == p.id);
+            let text = format!("     {}  ·  {}", p.name, p.kind);
+            if ui.selectable_label(on, RichText::new(text).color(if d.online { pal.text } else { pal.muted }))
+                .on_hover_text(format!("Prints through {} with its own printer settings", d.device))
+                .clicked()
+            {
+                self.remote = Some(super::relay::RemoteChoice { host: d.host.clone(), device: d.device.clone(), printer: p.id.clone(), name: p.name.clone() });
+                self.paper_check = None;
+                ui.memory_mut(|m| m.close_popup());
+            }
         }
     }
 
@@ -627,7 +669,8 @@ impl PrintDialog {
                 card_title(ui, "printer", "Printer");
                 let refresh = ui
                     .horizontal(|ui| {
-                        let devices = self.remotes.devices(ui.ctx());
+                        let mut devices = self.remotes.devices(ui.ctx());
+                        if !self.remote_allowed { devices.clear(); }
                         let shown = match &self.remote {
                             Some(r) => format!("{}  ·  on {}", r.name, r.device),
                             None if self.printer.is_empty() => "No printer".to_string(),
@@ -637,16 +680,18 @@ impl PrintDialog {
                         let width = ui.available_width() - 92.;
                         ui.allocate_ui(Vec2::new(width, 30.), |ui| {
                         egui::ComboBox::from_id_salt("printer")
+                            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                             .width(width)
                             .truncate()
                             .selected_text(shown)
                             .show_ui(ui, |ui| {
                                 // Printers added by address (Bluetooth, network…) count as on
                                 // this PC only while they answer.
-                                let (here, away): (Vec<&PrinterInfo>, Vec<&PrinterInfo>) = self
+                                let (here, away): (Vec<PrinterInfo>, Vec<PrinterInfo>) = self
                                     .printers
-                                    .iter()
-                                    .partition(|p| reach_of(p) != Some(print::direct::Reach::No));
+                                    .iter().cloned()
+                                    .partition(|p| !offline(p));
+                                let offline = away.len() + devices.iter().filter(|d| !d.online).map(|d| d.printers.len()).sum::<usize>();
                                 ui.label(RichText::new("ON THIS PC").small().color(pal.muted));
                                 for p in &here {
                                     let status = status_of(p);
@@ -655,21 +700,7 @@ impl PrintDialog {
                                         self.printer = p.name.clone();
                                         self.remote = None;
                                         self.paper_check = None;
-                                    }
-                                }
-                                if !away.is_empty() {
-                                    ui.add_space(4.);
-                                    ui.label(RichText::new("ADDED, NOT IN REACH").small().color(pal.muted));
-                                    for p in &away {
-                                        let text = format!("{}  ·  Not found", p.name);
-                                        if ui.selectable_label(self.remote.is_none() && p.name == self.printer, RichText::new(text).color(pal.muted))
-                                            .on_hover_text(format!("{} printer {} did not answer. Turn it on, or bring it closer for Bluetooth.", print::direct::kind(&p.port), p.name))
-                                            .clicked()
-                                        {
-                                            self.printer = p.name.clone();
-                                            self.remote = None;
-                                            self.paper_check = None;
-                                        }
+                                        ui.memory_mut(|m| m.close_popup());
                                     }
                                 }
                                 ui.add_space(4.);
@@ -678,28 +709,38 @@ impl PrintDialog {
                                     ui.label(RichText::new("Print on the printer of your phone or another PC: part of the Team plan and up.").small().color(pal.muted));
                                     if ui.small_button(if self.can_bill { "Upgrade to Team" } else { "See plans" }).clicked() {
                                         self.plan_request = Some(PlanRequest::Upgrade);
+                                        ui.memory_mut(|m| m.close_popup());
                                     }
                                 } else if devices.is_empty() {
                                     ui.label(RichText::new("None yet. Printers on your phone or other PCs show here while LL Studio is open on them.").small().color(pal.muted));
                                 }
-                                for d in &devices {
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new(&d.device).strong().color(if d.online { pal.text } else { pal.muted }));
-                                        if d.online {
-                                            theme::chip(ui, "Online", pal.success);
-                                        } else {
-                                            theme::chip(ui, "Offline", pal.muted).on_hover_text("Open LL Studio on it to print there; a print sent now waits up to 30 minutes");
+                                for d in devices.iter().filter(|d| d.online) {
+                                    self.device_choices(ui, d);
+                                }
+                                if offline > 0 {
+                                    ui.separator();
+                                    let label = if self.show_offline { "Show less".to_owned() }
+                                        else { format!("Show more ({offline} offline)") };
+                                    if ui.button(label).clicked() {
+                                        self.show_offline = !self.show_offline;
+                                    }
+                                    if self.show_offline {
+                                        if !away.is_empty() {
+                                            ui.label(RichText::new("ON THIS PC").small().color(pal.muted));
                                         }
-                                    });
-                                    for p in &d.printers {
-                                        let on = self.remote.as_ref().is_some_and(|r| r.host == d.host && r.printer == p.id);
-                                        let text = format!("     {}  ·  {}", p.name, p.kind);
-                                        if ui.selectable_label(on, RichText::new(text).color(if d.online { pal.text } else { pal.muted }))
-                                            .on_hover_text(format!("Prints through {} with its own printer settings", d.device))
-                                            .clicked()
-                                        {
-                                            self.remote = Some(super::relay::RemoteChoice { host: d.host.clone(), device: d.device.clone(), printer: p.id.clone(), name: p.name.clone() });
-                                            self.paper_check = None;
+                                        for p in away {
+                                            let text = format!("{}  ·  {}", p.name, status_of(&p).0);
+                                            if ui.selectable_label(self.remote.is_none() && p.name == self.printer, RichText::new(text).color(pal.muted))
+                                                .on_hover_text(format!("Driver: {}\nPort: {}", p.driver, p.port)).clicked()
+                                            {
+                                                self.printer = p.name.clone();
+                                                self.remote = None;
+                                                self.paper_check = None;
+                                                ui.memory_mut(|m| m.close_popup());
+                                            }
+                                        }
+                                        for d in devices.iter().filter(|d| !d.online) {
+                                            self.device_choices(ui, d);
                                         }
                                     }
                                 }

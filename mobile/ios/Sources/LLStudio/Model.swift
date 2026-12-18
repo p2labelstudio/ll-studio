@@ -32,6 +32,7 @@ final class Model: ObservableObject {
 
     // Library and the open label
     @Published var labels: [LabelItem] = []
+    private var libraryQuery = ""
     @Published var openName = ""
     @Published var elements: [Element] = []
     @Published var preview: CGImage?
@@ -113,9 +114,44 @@ final class Model: ObservableObject {
         }
     }
 
+    // Read just the changes since our last cursor while the app is active.
+    // The Rust cloud lock serializes this with save, sign-out and manual sync.
+    func receiveChanges() async {
+        var nextFull = Date.distantPast
+        var delay: UInt64 = 8
+        while signedIn && !Task.isCancelled {
+            let full = Date() >= nextFull
+            do {
+                let response = try await Task.detached {
+                    try Core.cloud(full ? "sync" : "receive_changes")
+                }.value
+                guard !Task.isCancelled, signedIn else { return }
+                if full { nextFull = Date().addingTimeInterval(300) }
+                await applySync(response)
+                delay = 8
+            } catch {
+                delay = min(120, delay * 2)
+            }
+            do { try await Task.sleep(nanoseconds: delay * 1_000_000_000) }
+            catch { return }
+        }
+    }
+
+    private func applySync(_ response: Any) async {
+        guard let result = response as? [String: Any] else { return }
+        if let ms = result["last_sync"] as? Double, ms > 0 {
+            lastSync = Date(timeIntervalSince1970: ms / 1000)
+        }
+        if let problem = (result["problems"] as? [String])?.first { message = problem }
+        if (result["changed"] as? [String])?.contains("template") == true {
+            await refreshLabels(query: libraryQuery)
+        }
+    }
+
     // MARK: labels
 
     func refreshLabels(query: String = "") async {
+        libraryQuery = query
         guard let list = await work({ try Core.engine("list", ["query": query]) }) as? [[String: Any]] else { return }
         labels = list.map { item in
             let w = item["width"] as? Double ?? 0
@@ -144,16 +180,28 @@ final class Model: ObservableObject {
         }
     }
 
-    func setText(_ element: Element, _ text: String) async {
-        _ = await work { try Core.engine("update", ["index": element.id, "patch": ["content": text]]) }
+    func setText(_ element: Element, _ text: String) async -> Bool {
+        guard await work({ try Core.engine("update", ["index": element.id, "patch": ["content": text]]) }) as? Bool == true else {
+            message = "The text could not be applied. Check the label and try again."
+            return false
+        }
         if let i = elements.firstIndex(where: { $0.id == element.id }) { elements[i].content = text }
         await render()
+        return true
     }
 
     func save() async {
-        if await work({ try Core.engine("save") }) != nil {
-            message = "Saved"
-            await refreshLabels()
+        guard let id = await work({ try Core.engine("save") }) as? String else { return }
+        message = "Saved"
+        await refreshLabels(query: libraryQuery)
+        guard signedIn else { return }
+        do {
+            let response = try await Task.detached {
+                try Core.cloud("sync_label", ["id": id])
+            }.value
+            await applySync(response)
+        } catch {
+            message = "Saved on this device. Sync will retry."
         }
     }
 

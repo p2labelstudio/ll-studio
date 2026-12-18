@@ -256,6 +256,8 @@ pub struct Report {
     pub received: usize,
     /// Kinds whose local documents changed ("template", "printer", …).
     pub changed: Vec<String>,
+    /// Templates actually replaced on disk by this exchange.
+    pub updated_labels: Vec<String>,
     /// Saved printers that were deleted or restricted elsewhere, as they were.
     pub removed_printers: Vec<Value>,
     /// The account's team or role changed: the plan should be asked for again.
@@ -679,12 +681,30 @@ impl Cloud {
 
     /// Step 1: everything that changed on this device since the cloud last had it.
     pub fn outgoing(&self, library: &Library) -> Vec<Outgoing> {
+        self.collect_outgoing(library, None)
+    }
+
+    /// A save should never publish another pending label, printer or settings change.
+    /// Use the same session, sharing, revision and conflict checks as a regular sync.
+    pub fn saved_label(&self, library: &Library, id: &str) -> Vec<Outgoing> {
+        // The first complete exchange must account for every previously shared
+        // label before apply() clears the migration flag.
+        if self.state.resend_labels {
+            return Vec::new();
+        }
+        self.collect_outgoing(library, Some(id))
+    }
+
+    fn collect_outgoing(&self, library: &Library, only: Option<&str>) -> Vec<Outgoing> {
         let mut out = Vec::new();
         if !self.signed_in() || self.state.detach {
             return out;
         }
         let fresh = self.state.resend_labels;
         for m in library.entries() {
+            if only.is_some_and(|id| id != m.id || m.deleted || !m.cloud) {
+                continue;
+            }
             let updated = Library::stamp_of(m);
             let change = |deleted: bool, keep: bool, payload: Option<Vec<u8>>| Outgoing {
                 session: self.session,
@@ -709,6 +729,9 @@ impl Cloud {
                     out.push(change(false, false, Some(bytes)));
                 }
             }
+        }
+        if only.is_some() {
+            return out;
         }
         for (key, e) in self.state.entries.iter().filter(|(_, e)| e.dirty) {
             let Some((kind, id)) = key.split_once('/') else {
@@ -770,6 +793,37 @@ impl Cloud {
             }
         }
         Err("Moving your labels to the team did not finish. Sync again.".into())
+    }
+
+    /// A single incremental read for active devices. Empty reads neither rewrite
+    /// sync.json nor fetch plans, summaries, printer lists or individual files.
+    pub fn receive_changes(&mut self, http: &dyn Http) -> Result<Option<Exchange>, String> {
+        if !self.signed_in() {
+            return Ok(None);
+        }
+        // Complete initial migration and account checks through the normal sync.
+        if self.state.detach || self.state.resend_labels || self.state.last_sync == 0 {
+            return Ok(None);
+        }
+        let mut result = Exchange {
+            session: self.session,
+            cursor: self.state.cursor,
+            ..Default::default()
+        };
+        let mine = HashSet::new();
+        if self.state.scope.is_empty() {
+            result.cursor = self.pull(http, None, json!({}), self.state.cursor, &mine, &mut result)?;
+            if result.cursor == self.state.cursor { return Ok(None); }
+        } else {
+            let scope = self.state.scope.clone();
+            let cursor = match self.pull(http, Some(&scope), json!({}), self.state.team_cursor, &mine, &mut result) {
+                Err(e) if e == friendly("scope") => return self.exchange(http, Vec::new()).map(Some),
+                other => other?,
+            };
+            if cursor == self.state.team_cursor { return Ok(None); }
+            result.workspace = Some(Workspace { scope, cursor, team: self.state.team, ..Default::default() });
+        }
+        Ok(Some(result))
     }
 
     /// Step 2: sends `outgoing`, then fetches what changed on other devices. Touches no
@@ -1004,6 +1058,7 @@ impl Cloud {
             let seen = self.state.revs.entry(id).or_insert(0);
             *seen = (*seen).max(rev);
         }
+        let mut retry_download = false;
         for d in exchange.incoming {
             if d.kind == TEMPLATE {
                 let local = library.entries().iter().find(|m| m.id == d.id).cloned();
@@ -1033,6 +1088,7 @@ impl Cloud {
                             report.problems.push(format!("“{name}” was changed on another device too. Your version is kept as “{name} (conflicted copy)”."));
                         }
                         Err(e) => {
+                            retry_download = true;
                             report.problems.push(format!("“{}” changed on two devices and could not be copied ({e}); kept this device's version.", d.id));
                             continue;
                         }
@@ -1048,9 +1104,15 @@ impl Cloud {
                 match done {
                     Ok(()) => {
                         report.received += 1;
+                        if !d.deleted {
+                            report.updated_labels.push(d.id.clone());
+                        }
                         changed.insert(TEMPLATE.to_string());
                     }
-                    Err(e) => report.problems.push(e),
+                    Err(e) => {
+                        retry_download = true;
+                        report.problems.push(e);
+                    }
                 }
                 continue;
             }
@@ -1096,7 +1158,10 @@ impl Cloud {
                     report.received += 1;
                     changed.insert(d.kind);
                 }
-                Err(e) => report.problems.push(e),
+                Err(e) => {
+                    retry_download = true;
+                    report.problems.push(e);
+                }
             }
         }
         if let Some(w) = exchange.workspace {
@@ -1107,13 +1172,19 @@ impl Cloud {
             }
             report.team_changed = self.state.scope != w.scope || self.state.team != w.team;
             self.state.scope = w.scope;
-            self.state.team_cursor = w.cursor;
+            if !retry_download {
+                self.state.team_cursor = w.cursor;
+            } else if report.team_changed {
+                self.state.team_cursor = 0;
+            }
             self.state.team = w.team;
             self.state.scope_server = self.url.clone();
         }
         // New labels in a team are the team's from the start.
         library.share_new = self.state.team && self.plan().shared_library;
-        self.state.cursor = exchange.cursor;
+        if !retry_download {
+            self.state.cursor = exchange.cursor;
+        }
         self.state.last_sync = now_ms();
         if let Err(e) = self.save() {
             report.problems.push(e);
@@ -1411,6 +1482,44 @@ mod tests {
         assert!(other.docs.borrow().is_empty());
         d.library.set_cloud(&id, true).unwrap();
         assert_eq!(reopened.sync(&other, &mut d.library, &font).unwrap().sent, 1);
+    }
+
+    #[test]
+    fn saving_one_label_sends_only_that_revision_and_receivers_pull_deltas() {
+        let font = crate::render::load_font().unwrap();
+        let net = Fake::default();
+        *net.scope.borrow_mut() = Some("team:owner".into());
+        let (mut a, mut b) = (device("save-a"), device("save-b"));
+        for device in [&mut a, &mut b] {
+            device.cloud.sign_in(&net, "x@example.com", "password1", "test", false).unwrap();
+            device.cloud.sync(&net, &mut device.library, &font).unwrap();
+        }
+        let mut label = Project::default();
+        let id = a.library.store(&label, None, None, &font).unwrap();
+        let other = a.library.store(&label, None, None, &font).unwrap();
+        a.library.set_cloud(&id, true).unwrap();
+        a.library.set_cloud(&other, true).unwrap();
+        a.cloud.put(PRINTER, "later", &json!({"name": "Later"})).unwrap();
+        let pending = a.cloud.saved_label(&a.library, &id);
+        assert_eq!(pending.len(), 1);
+        let first = a.cloud.exchange(&net, pending).unwrap();
+        label.name = "Edited while sending".into();
+        a.library.store(&label, Some(&id), None, &font).unwrap();
+        assert_eq!(a.cloud.apply(&mut a.library, &font, first).sent, 1);
+        let latest = a.cloud.saved_label(&a.library, &id);
+        assert_eq!(latest.len(), 1);
+        let next = a.cloud.exchange(&net, latest).unwrap();
+        a.cloud.apply(&mut a.library, &font, next);
+        assert_eq!(a.cloud.outgoing(&a.library).len(), 2);
+        assert_eq!(net.docs.borrow().len(), 1);
+        let delta = b.cloud.receive_changes(&net).unwrap().unwrap();
+        let r = b.cloud.apply(&mut b.library, &font, delta);
+        assert_eq!(r.updated_labels, [id.clone()]);
+        assert_eq!(b.library.load(&id).unwrap().name, "Edited while sending");
+        assert!(b.cloud.receive_changes(&net).unwrap().is_none());
+        assert!(b.library.get(&other).is_none());
+        a.library.set_cloud(&id, false).unwrap();
+        assert!(a.cloud.saved_label(&a.library, &id).is_empty());
     }
 
     #[test]

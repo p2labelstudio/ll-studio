@@ -436,11 +436,15 @@ impl App {
                         Some(&path),
                         &self.font,
                     ) {
-                        Ok(id) => self.doc.library_id = Some(id),
-                        Err(e) => self.say(
-                            format!("Saved, but the template library could not be updated: {e}"),
-                            true,
-                        ),
+                        Ok(id) => {
+                            self.cloud.saved_label(&id);
+                            self.doc.library_id = Some(id);
+                        }
+                        Err(e) => {
+                            self.doc.mark_saved(path);
+                            self.say(format!("File saved. Templates could not be updated: {e}"), true);
+                            return;
+                        }
                     }
                 }
                 self.doc.mark_saved(path);
@@ -510,9 +514,9 @@ impl App {
             &self.font,
         ) {
             Ok(id) => {
+                self.cloud.saved_label(&id);
                 self.doc.library_id = Some(id);
                 self.doc.mark_clean();
-                self.cloud.dirty = true;
                 self.say("Saved to Templates", false);
             }
             Err(e) => self.say(format!("Could not save to Templates: {e}"), true),
@@ -834,6 +838,7 @@ impl App {
                                 );
                                 ui.add_space(4.);
                                 ui.heading(egui::RichText::new("Sign in to LL Studio").strong());
+                                self.updates.link(ui);
                                 ui.label(
                                     egui::RichText::new(
                                         "Sign in to start designing and printing labels.",
@@ -1262,6 +1267,11 @@ impl App {
                                     self.tab = RightTab::Templates;
                                     ui.close_menu();
                                 }
+                                ui.separator();
+                                if ui.button("Check for updates…").clicked() {
+                                    self.updates.check_now(ctx);
+                                    ui.close_menu();
+                                }
                             },
                         );
                         ui.separator();
@@ -1342,7 +1352,7 @@ impl App {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let msg_width = ui.available_width() * 0.42;
+                    let msg_width = (ui.available_width() - 145.) * 0.36;
                     ui.allocate_ui(vec2(msg_width, 22.), |ui| {
                         if let Some(m) = &self.message {
                             let color = if m.error {
@@ -1428,6 +1438,8 @@ impl App {
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.updates.link(ui);
+                        ui.separator();
                         let printer = self.print.printer.clone();
                         let status = self
                             .print
@@ -1448,7 +1460,7 @@ impl App {
                                 theme::icon_image(ui, "printer", 14., color),
                                 RichText::new(text).color(color),
                             )
-                            .frame(false),
+                            .truncate().frame(false),
                         );
                         if r.clicked() && self.tab != RightTab::Print {
                             actions.push(Action::Print);
@@ -1587,9 +1599,14 @@ impl eframe::App for App {
             ctx.request_repaint_after(std::time::Duration::from_secs(30));
             return;
         }
+        if !hidden && matches!(self.updates.ui(ctx), Some(update_ui::UpdateAction::Restart)) {
+            self.restart_on_exit = true;
+            self.quitting = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         let gate = SIGN_IN_GATE || cfg!(test) && self.gate_forced();
         if gate && self.ext.require_sign_in() && !self.cloud.signed_in() {
-            if let Some((text, error)) = self.cloud.poll(ctx, &mut self.library, &self.font) {
+            if let Some((text, error)) = self.cloud.poll(ctx, &mut self.library, &self.font, hidden) {
                 self.gate_message = Some((text, error));
             }
             if !hidden {
@@ -1662,8 +1679,17 @@ impl eframe::App for App {
                 self.say(text, error);
             }
         }
-        if let Some((text, error)) = self.cloud.poll(ctx, &mut self.library, &self.font) {
+        if let Some((text, error)) = self.cloud.poll(ctx, &mut self.library, &self.font, hidden) {
             self.say(text, error);
+        }
+        for id in std::mem::take(&mut self.cloud.updated_labels) {
+            if self.doc.library_id.as_deref() == Some(&id) {
+                if self.doc.is_dirty() || self.tab == RightTab::Print || self.print_now {
+                    self.say("A newer version is in Templates. Your open label was kept.", false);
+                } else {
+                    self.open_template(id);
+                }
+            }
         }
         if self.print.take_advance() && self.record + 1 < self.page_count() {
             self.set_record(self.record + 1);
@@ -1705,11 +1731,6 @@ impl eframe::App for App {
             self.start.open = false;
         }
 
-        if let Some(update_ui::UpdateAction::Restart) = self.updates.ui(ctx) {
-            self.restart_on_exit = true;
-            self.quitting = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
         self.top_bar(ctx, &mut actions);
         self.status_bar(ctx, &mut actions);
 
@@ -2037,6 +2058,9 @@ impl eframe::App for App {
         if title != self.last_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.last_title = title;
+        }
+        if self.cloud.has_pending_saves() {
+            ctx.request_repaint();
         }
         if let Some(message) = &self.message {
             if let Some(remaining) = std::time::Duration::from_secs(7).checked_sub(message.at.elapsed()) {
