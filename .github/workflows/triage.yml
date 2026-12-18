@@ -25,7 +25,11 @@ jobs:
           sync-labels: true
 
   welcome:
-    if: github.actor != 'dependabot[bot]'
+    # Not for the people who run the project (they would be welcomed on every pull request).
+    if: >-
+      github.actor != 'dependabot[bot]' &&
+      !contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
+        github.event.pull_request.author_association || github.event.issue.author_association)
     permissions:
       issues: write
       pull-requests: write
