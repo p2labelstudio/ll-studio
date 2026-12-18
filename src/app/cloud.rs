@@ -260,6 +260,11 @@ impl CloudPanel {
             (signed_in, account, last_sync, history);
     }
 
+    pub fn start_usage(&mut self, edition: &'static str) {
+        self.usage = super::usage::Usage::new(edition != "Community", edition);
+        self.usage.start(&self.account);
+    }
+
     pub fn signed_in(&self) -> bool {
         self.signed_in
     }
@@ -267,6 +272,7 @@ impl CloudPanel {
     /// Re-reads the account after an edition signed it in another way (single sign-on).
     pub fn signed_in_elsewhere(&mut self, ctx: &egui::Context, library: &Library) {
         self.refresh();
+        self.usage.account(&self.account);
         self.plan_checked = None;
         self.dirty = true;
         self.sync(ctx, library);
@@ -621,7 +627,7 @@ impl CloudPanel {
                 }
             }
         }
-        self.usage.tick(ctx, &self.cloud);
+
         if let Some(note) = self.note.take() {
             return Some(note);
         }
@@ -631,6 +637,7 @@ impl CloudPanel {
         let full = matches!(done, Done::Exchanged(_));
         if full || matches!(done, Done::Saved(_) | Done::Received(_)) {
             let failed = matches!(done, Done::Received(Err(_)) | Done::Saved(Err(_)) | Done::Exchanged(Err(_)));
+            if failed && self.receive_backoff == 0 { self.usage.event("sync_failed", "", 0); }
             self.receive_backoff = if failed { (self.receive_backoff * 2).clamp(16, 120) } else { 0 };
             let interval = if hidden || ctx.input(|i| i.viewport().minimized == Some(true)) { 30 } else { 8 };
             self.next_receive = Instant::now() + Duration::from_secs(interval.max(self.receive_backoff));
@@ -648,9 +655,13 @@ impl CloudPanel {
             }
             other => other,
         };
+        let account_change = matches!(done, Done::Account(_));
+        let created = self.creating && self.stage == "Signing in…" && matches!(done, Done::Account(Ok(_)));
         let message = self.finish(ctx, library, font, done, full);
         if !self.busy() {
             self.refresh();
+            if account_change { self.usage.account(&self.account); }
+            if created { self.usage.event("signed_up", "", 0); }
         }
         message
     }
@@ -683,6 +694,7 @@ impl CloudPanel {
             }
             // A new account waits for its emailed link: the form turns to "Sign in" for after.
             Done::Account(Err(e)) if e == crate::sync::VERIFY_EMAIL => {
+                self.usage.event("signed_up", "", 0);
                 self.creating = false;
                 self.password.clear();
                 Some((e, false))
@@ -698,6 +710,7 @@ impl CloudPanel {
             Done::Exchanged(Ok(exchange)) => {
                 let manual = std::mem::take(&mut self.manual_sync);
                 let report: Report = self.cloud().apply(library, font, exchange);
+                if !report.problems.is_empty() { self.usage.event("sync_failed", "", 0); }
                 self.updated_labels = report.updated_labels;
                 if report.changed.iter().any(|k| k == SETTINGS) {
                     let theme = self
@@ -892,6 +905,10 @@ impl CloudPanel {
             self.sign_in_form(ui, library, more);
             return;
         }
+        ui.horizontal(|ui| {
+            ui.strong("Settings");
+            if ui.button("Restart the guide").clicked() { self.usage.restart_guide(); }
+        });
         egui::CollapsingHeader::new("Privacy and usage data").id_salt("usage").show(ui, |ui| self.usage.settings_ui(ui));
         ui.horizontal(|ui| {
             ui.label(RichText::new("Suggestions or problems?").color(pal.muted));

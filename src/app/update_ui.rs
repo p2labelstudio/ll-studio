@@ -26,6 +26,7 @@ enum Done {
 }
 
 pub struct Updates {
+    pub outcome: Option<&'static str>,
     state: State,
     rx: Option<Receiver<Done>>,
     next_check: Instant,
@@ -40,7 +41,7 @@ pub enum UpdateAction {
 
 impl Updates {
     pub fn new() -> Self {
-        Self { state: State::Idle, rx: None, next_check: Instant::now() + FIRST_CHECK, hidden: None }
+        Self { outcome: None, state: State::Idle, rx: None, next_check: Instant::now() + FIRST_CHECK, hidden: None }
     }
 
     fn background(&mut self, ctx: &egui::Context, work: impl FnOnce() -> Done + Send + 'static) {
@@ -79,6 +80,12 @@ impl Updates {
     fn poll(&mut self, ctx: &egui::Context) {
         if let Some(done) = self.rx.as_ref().and_then(|rx| rx.try_recv().ok()) {
             self.rx = None;
+            self.outcome = Some(match &done {
+                Done::Checked(Ok(Some(_))) => "available",
+                Done::Checked(Ok(None)) => "current",
+                Done::Installed(Ok(_)) => "installed",
+                _ => "failed",
+            });
             self.state = match done {
                 // A failed daily check stays quiet (offline, server down): it tries again tomorrow.
                 Done::Checked(Ok(Some(r))) => State::Available(r),

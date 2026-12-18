@@ -224,35 +224,38 @@ fun HelpTopicScreen(s: AppState) {
 }
 
 private val Tour = listOf(
-    "Welcome to LL Studio" to "A quick look at the Home screen. You can replay this from Settings › App walkthrough.",
-    "Connect your printer" to "The chip at the top right shows your printer: red when none is set up, green when one is ready. Tap it to add or change printers.",
-    "Create a label" to "New label starts a blank label, a ready-made template, a label from a picture, or opens a label file.",
-    "Print from a file" to "Excel prints one label per spreadsheet row. PDF prints any page. Import opens a label someone shared.",
-    "More ways to create" to "Shipping labels crops marketplace PDFs, Serial labels counts 001, 002, 003, Image prints a photo, and Scan copies a barcode.",
-    "The tabs" to "Templates has ready-made designs and your saved labels. Help has the guides. Settings has your account, printers, language and history.",
+    "Choose a printer" to "Tap the printer at the top of Home. Pick a saved printer or add one. You can design a label before connecting.",
+    "Make your first label" to "Tap New label and match the size on your roll. Add text or a barcode, then save the label to Templates.",
+    "Print one copy" to "Open the label. Check the preview and printer, set copies to 1, then tap Print. Check the test label before printing a batch.",
+    "Use another device" to "Sign in with the same account on both devices. In Templates, turn on cloud storage for the label. Save to send changes to the other device.",
 )
 
-/** First-run tour of the Home screen. */
 @Composable
 fun Walkthrough(s: AppState) {
-    var step by remember { mutableIntStateOf(0) }
+    var step by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
     val (title, text) = Tour[step]
+    androidx.compose.runtime.LaunchedEffect(step) { s.usage.event("guide_step", count = step + 1) }
+    fun finish(skipped: Boolean) {
+        s.usage.event(if (skipped) "guide_skipped" else "guide_finished", count = step + 1)
+        s.finishTour()
+    }
     AlertDialog(
-        onDismissRequest = { s.finishTour() },
+        onDismissRequest = { finish(true) },
         title = { Text(title) },
         text = {
             Column {
+                Text("Step " + (step + 1) + " of 4", color = pal.muted, modifier = Modifier.padding(bottom = 8.dp))
                 Text(text)
                 Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Tour.indices.forEach { i -> Box(Modifier.size(7.dp).clip(CircleShape).background(if (i == step) pal.accent else pal.border)) }
                 }
             }
         },
-        confirmButton = { TextButton({ if (step + 1 < Tour.size) step++ else s.finishTour() }) { Text(if (step + 1 < Tour.size) T("Next") else T("Done")) } },
+        confirmButton = { TextButton({ if (step + 1 < Tour.size) step++ else finish(false) }) { Text(if (step + 1 < Tour.size) T("Next") else T("Done")) } },
         dismissButton = {
             Row {
                 if (step > 0) TextButton({ step-- }) { Text(T("Back")) }
-                if (step + 1 < Tour.size) TextButton({ s.finishTour() }) { Text("Skip", color = Color.Unspecified) }
+                if (step + 1 < Tour.size) TextButton({ finish(true) }) { Text("Skip guide", color = Color.Unspecified) }
             }
         },
     )

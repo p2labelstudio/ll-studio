@@ -460,7 +460,7 @@ impl Cloud {
         !self.state.token.is_empty()
     }
 
-    /// This device's session, when signed in (the usage report of an official app carries it).
+    /// This device's session, when signed in.
     pub fn session_token(&self) -> Option<&str> {
         (!self.state.token.is_empty()).then_some(self.state.token.as_str())
     }
@@ -1017,10 +1017,14 @@ impl Cloud {
                     gone: d["gone"].as_bool().unwrap_or(false),
                 });
             }
-            cursor = uint(&reply["cursor"]).unwrap_or(cursor);
+            let next = uint(&reply["cursor"]).unwrap_or(cursor);
             if !reply["more"].as_bool().unwrap_or(false) {
-                return Ok(cursor);
+                return Ok(next.max(cursor));
             }
+            if next <= cursor {
+                return Err("Sync stopped because the server repeated a page. Try again later.".into());
+            }
+            cursor = next;
         }
     }
 
@@ -1054,12 +1058,15 @@ impl Cloud {
                 let _ = library.mark_synced(&id, revision);
             }
         }
-        for (id, rev) in exchange.revs {
-            let seen = self.state.revs.entry(id).or_insert(0);
-            *seen = (*seen).max(rev);
-        }
+        let mut failed_labels = HashSet::new();
         let mut retry_download = false;
         for d in exchange.incoming {
+            if !d.deleted && !d.gone && d.payload.is_none() {
+                retry_download = true;
+                if d.kind == TEMPLATE { failed_labels.insert(d.id); }
+                report.problems.push("An item was incomplete. Sync will retry.".into());
+                continue;
+            }
             if d.kind == TEMPLATE {
                 let local = library.entries().iter().find(|m| m.id == d.id).cloned();
                 let edited_here = local
@@ -1089,6 +1096,7 @@ impl Cloud {
                         }
                         Err(e) => {
                             retry_download = true;
+                            failed_labels.insert(d.id.clone());
                             report.problems.push(format!("“{}” changed on two devices and could not be copied ({e}); kept this device's version.", d.id));
                             continue;
                         }
@@ -1111,6 +1119,7 @@ impl Cloud {
                     }
                     Err(e) => {
                         retry_download = true;
+                        failed_labels.insert(d.id);
                         report.problems.push(e);
                     }
                 }
@@ -1164,6 +1173,13 @@ impl Cloud {
                 }
             }
         }
+        // Do not use a revision we could not open as the base for a later edit.
+        for (id, rev) in exchange.revs {
+            if !failed_labels.contains(&id) {
+                let seen = self.state.revs.entry(id).or_insert(0);
+                *seen = (*seen).max(rev);
+            }
+        }
         if let Some(w) = exchange.workspace {
             if let Some(all) = &w.all {
                 for kind in self.drop_missing(library, all, &mut report) {
@@ -1184,8 +1200,8 @@ impl Cloud {
         library.share_new = self.state.team && self.plan().shared_library;
         if !retry_download {
             self.state.cursor = exchange.cursor;
+            self.state.last_sync = now_ms();
         }
-        self.state.last_sync = now_ms();
         if let Err(e) = self.save() {
             report.problems.push(e);
         }
@@ -1266,7 +1282,7 @@ pub struct UreqHttp;
 #[cfg(feature = "desktop")]
 impl UreqHttp {
     /// HTTPS through the system's own TLS and certificate store.
-    fn agent(seconds: u64) -> ureq::Agent {
+    pub(crate) fn agent(seconds: u64) -> ureq::Agent {
         let tls = ureq::tls::TlsConfig::builder()
             .provider(ureq::tls::TlsProvider::NativeTls)
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
@@ -1512,6 +1528,18 @@ mod tests {
         a.cloud.apply(&mut a.library, &font, next);
         assert_eq!(a.cloud.outgoing(&a.library).len(), 2);
         assert_eq!(net.docs.borrow().len(), 1);
+        // A missing or corrupt response must leave both the cursor and base
+        // revision untouched so that a subsequent receive retries this label.
+        for payload in [None, Some(b"{".to_vec())] {
+            let mut broken = b.cloud.receive_changes(&net).unwrap().unwrap();
+            broken.incoming[0].payload = payload;
+            let previous = b.cloud.last_sync();
+            let failed = b.cloud.apply(&mut b.library, &font, broken);
+            assert_eq!(failed.problems.len(), 1);
+            assert!(failed.updated_labels.is_empty());
+            assert!(!b.cloud.state.revs.contains_key(&id));
+            assert_eq!(b.cloud.last_sync(), previous);
+        }
         let delta = b.cloud.receive_changes(&net).unwrap().unwrap();
         let r = b.cloud.apply(&mut b.library, &font, delta);
         assert_eq!(r.updated_labels, [id.clone()]);

@@ -87,6 +87,8 @@ struct Job {
 }
 
 pub struct PrintDialog {
+    pub job_labels: u64,
+    pub job_kind: String,
     pub printers: Vec<PrinterInfo>,
     pub printer: String,
     pub profiles: BTreeMap<String, Profile>,
@@ -263,6 +265,8 @@ impl PrintDialog {
             adder: super::add_printer::AddPrinter::new(),
             remote: None,
             remotes: Default::default(),
+            job_labels: 0,
+            job_kind: String::new(),
             show_offline: false,
             shared_profiles: Default::default(),
             share: Arc::new(AtomicBool::new(true)),
@@ -408,6 +412,9 @@ impl PrintDialog {
         font: FontArc,
         calibration_sheet: bool,
     ) {
+        let per_page = if calibration_sheet { 1 } else { project.grid.count().max(1) };
+        self.job_labels = pages.len() as u64 * per_page as u64 * copies as u64;
+        self.job_kind = if self.remote.is_some() { "remote".into() } else { format!("{:?}", self.language()).to_lowercase() };
         if let Some(choice) = self.remote.clone() {
             self.start_remote(choice, project, pages, copies, calibration_sheet);
             return;

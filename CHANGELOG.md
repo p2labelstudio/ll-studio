@@ -7,6 +7,15 @@ section into the release.
 
 ## Unreleased
 
+## 0.9.5 (2026-12-18)
+Save a shared label to send its changes, find online printers first and check for app updates.
+
+- Saving a cloud label sends that label straight away. Other active devices check for changes about every eight seconds. Offline devices catch up when they reconnect.
+- The printer list keeps devices grouped. Choose **Show more** to see offline printers.
+- Windows and Linux offer **Check for updates** in the status bar, the menu beside Save and on the sign-in screen.
+- Follow the four-step guide from printer setup to sync. Choose **Restart the guide** in Settings to see it again.
+- App usage events replace daily counts. When sharing is on, Lumevo uses your account email while signed in. Community asks first. Change this in Privacy on Android or Templates › Account › Privacy and usage data on desktop.
+
 ## 0.9.4 (2026-12-17)
 Sync from the toolbar and choose how LL Studio starts with Windows.
 

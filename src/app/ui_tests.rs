@@ -1332,3 +1332,30 @@ fn print_panel_asks_for_fields_before_printing() {
     assert!(h.query_by_label("Fill in before printing").is_some(), "the print panel lists the asked fields");
     shot(&mut h, "16-print-asked-fields");
 }
+
+#[test]
+fn guide_steps_and_skip_do_not_replace_a_label() {
+    let _gpu = gpu();
+    let mut h = harness(None);
+    h.state_mut().start.open = false;
+    let dir = std::env::temp_dir().join(format!("ll-guide-{}", std::process::id()));
+    let usage = &mut h.state_mut().cloud.usage;
+    usage.t = crate::telemetry::Telemetry::load_in(&dir);
+    usage.t.set_sharing(false, false);
+    usage.restart_guide();
+    h.run_steps(6);
+    h.get_by_label("Choose a printer");
+    shot(&mut h, "guide-printer");
+    h.get_by_label("Next").simulate_click();
+    h.run_steps(4);
+    h.get_by_label("Make your first label");
+    h.get_by_label("Back").simulate_click();
+    h.run_steps(4);
+    h.get_by_label("Choose a printer");
+    h.get_by_label("Skip guide").simulate_click();
+    h.run_steps(4);
+    assert!(crate::telemetry::Telemetry::load_in(&dir).guide_done);
+    h.get_by_label("Check for updates");
+    shot(&mut h, "editor-update-link");
+    let _ = std::fs::remove_file(dir.join("telemetry.json"));
+}

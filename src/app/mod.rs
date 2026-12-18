@@ -279,7 +279,7 @@ impl App {
             cloud: {
                 // Official editions share usage data unless switched off; the community edition asks.
                 let mut panel = cloud::CloudPanel::new();
-                panel.usage = usage::Usage::new(edition != "Community", edition);
+                panel.start_usage(edition);
                 panel
             },
             fonts: font_library::FontLibrary::default(),
@@ -374,23 +374,25 @@ impl App {
         }
         match formats::open(&path, &self.font) {
             Ok((project, message)) => {
+                match Format::of(&path) {
+                    Format::Btw => self.cloud.usage.event("imported", "bartender", 0),
+                    Format::Wdfx => self.cloud.usage.event("imported", "weprint", 0),
+                    _ => {}
+                }
                 // Opening always works; it joins Templates while the plan has room.
                 let known = self.library.find_by_source(&path).map(|m| m.id.clone());
                 let plan = self.cloud.plan().clone();
                 let room = plan.source == "none"
                     || known.is_some()
                     || plan.may_add_template(self.library.list().len());
-                let id = if room {
-                    self.library
-                        .store(&project, known.as_deref(), Some(&path), &self.font)
-                        .ok()
-                } else {
-                    None
-                };
+                let stored = room.then(|| self.library.store(&project, known.as_deref(), Some(&path), &self.font));
+                let id = stored.as_ref().and_then(|result| result.as_ref().ok()).cloned();
                 let mut doc = Document::opened(project, path);
                 doc.library_id = id;
                 self.replace_document(doc);
-                if room {
+                if let Some(Err(error)) = stored {
+                    self.say(format!("Opened the file. Templates could not be updated: {error}"), true);
+                } else if room {
                     self.say(format!("{message} · added to Templates"), false);
                 } else {
                     self.say(
@@ -415,6 +417,7 @@ impl App {
         };
         match formats::save(&path, &self.doc.project, native.as_deref(), &self.font) {
             Ok(message) => {
+                self.cloud.usage.event("label_saved", "", 0);
                 let id = self.doc.library_id.clone();
                 let plan = self.cloud.plan().clone();
                 let mut labels = self.library.list();
@@ -517,6 +520,7 @@ impl App {
                 self.cloud.saved_label(&id);
                 self.doc.library_id = Some(id);
                 self.doc.mark_clean();
+                self.cloud.usage.event("label_saved", "", 0);
                 self.say("Saved to Templates", false);
             }
             Err(e) => self.say(format!("Could not save to Templates: {e}"), true),
@@ -564,6 +568,7 @@ impl App {
     fn handle_data_events(&mut self, events: Vec<DataEvent>) {
         for event in events {
             match event {
+                DataEvent::Imported(format) => self.cloud.usage.event("imported", format, 0),
                 DataEvent::GoTo(page) => self.set_record(page),
                 DataEvent::Message(text, error) => self.say(text, error),
                 DataEvent::Forget(id) => self.cloud.forget_data(&id),
@@ -1604,6 +1609,9 @@ impl eframe::App for App {
             self.quitting = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+        if let Some(result) = self.updates.outcome.take() {
+            self.cloud.usage.event("update_result", result, 0);
+        }
         let gate = SIGN_IN_GATE || cfg!(test) && self.gate_forced();
         if gate && self.ext.require_sign_in() && !self.cloud.signed_in() {
             if let Some((text, error)) = self.cloud.poll(ctx, &mut self.library, &self.font, hidden) {
@@ -1645,12 +1653,7 @@ impl eframe::App for App {
         }
         if let Some((error, text)) = self.print.poll(ctx) {
             if !error {
-                self.cloud.usage.count("print");
-                if self.doc.project.data.is_some() {
-                    self.cloud.usage.count("print_records");
-                }
-                let kind = format!("{:?}", self.print.profile().language).to_lowercase();
-                self.cloud.usage.printer(&kind);
+                self.cloud.usage.event("printed", &self.print.job_kind, self.print.job_labels);
                 let printer = self.print.printer_label();
                 // A spreadsheet printed from is kept in the account, as the phone does.
                 if let Some(table) = self.doc.project.data.clone() {
@@ -1726,7 +1729,7 @@ impl eframe::App for App {
             self.pending = Some(Pending::Close);
         }
 
-        actions.extend(self.shortcuts(ctx));
+        if self.cloud.usage.guide.is_none() { actions.extend(self.shortcuts(ctx)); }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.start.open = false;
         }
@@ -1968,7 +1971,9 @@ impl eframe::App for App {
                 self.say(text, error);
             }
         }
-        if let Some(choice) = self.start.show(ctx, &self.library) {
+        self.cloud.usage.show_guide(ctx);
+        let choice = if self.cloud.usage.guide.is_none() { self.start.show(ctx, &self.library) } else { None };
+        if let Some(choice) = choice {
             match choice {
                 StartChoice::New {
                     width,
@@ -1978,6 +1983,7 @@ impl eframe::App for App {
                     let mut project = Project::default();
                     project.width = width;
                     project.height = height;
+                    self.cloud.usage.event("label_created", "", 0);
                     project.name = "Untitled label".into();
                     project.elements.clear();
                     if columns > 1 {

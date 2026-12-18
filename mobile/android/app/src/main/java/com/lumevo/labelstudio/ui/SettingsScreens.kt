@@ -159,7 +159,7 @@ fun SettingsTab(s: AppState) {
             }
         }
         Group("Help and feedback") {
-            ChoiceRow(R.drawable.ic_wand_sparkles, "App walkthrough", "A short tour of the Home screen") { s.toured = false; s.screen = Screen.Home }
+            ChoiceRow(R.drawable.ic_wand_sparkles, "Restart the guide", "Printer setup, first label, printing and sync") { s.toured = false; s.screen = Screen.Home }
             ChoiceRow(R.drawable.ic_message_square_text, "Suggestions and problems", "Tell us what to add or fix") { feedback = true }
             ChoiceRow(R.drawable.ic_star, "Rate LL Studio", "Write a short review on G2") { s.openUrl(REVIEW_URL) }
             ChoiceRow(R.drawable.ic_info, T("About"), "Version ${BuildConfig.VERSION_NAME}", trailing = { Chevron() }) { s.screen = Screen.About }

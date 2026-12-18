@@ -135,7 +135,8 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     }
 
     /** New versions of the app (outside an app store). */
-    val updater = com.lumevo.labelstudio.core.Updater(context, scope) { text, error -> say(text, error) }
+    val usage = Usage(this)
+    val updater = com.lumevo.labelstudio.core.Updater(context, scope, { usage.event("update_result", it) }) { text, error -> say(text, error) }
 
     private fun <T> Result<T>.orSay(): T? = onFailure { say(it.message ?: "Something went wrong", true) }.getOrNull()
 
@@ -229,8 +230,6 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     var printing by mutableStateOf(false)
     var progress by mutableFloatStateOf(0f)
     var lastPrinted by mutableStateOf<String?>(null)
-    /** Anonymous usage data and the feedback card (Usage.kt). */
-    val usage = Usage(this)
     /** Print speed (0 = the printer's own) and orientation: the label's own, saved with it. */
     val speed: Int get() = label?.speed ?: 0
     val rotate: Int get() = label?.rotate ?: -1
@@ -422,13 +421,13 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         refreshTemplates()
         loadCatalog()
         refreshAccount()
+        usage.start(context)
         accountKnown = true
         // A printer listed twice (saved here and by the PC) is kept once.
         printers.all().let { all -> merged(all).takeIf { it.size != all.size }?.let { printers.save(it); printerList = it; printer = remoteChoice ?: printers.current() } }
         // Printers saved before sync existed join the synced list.
         printers.all().forEach { pushPrinter(it) }
         refreshHistory()
-        if (signedIn) sync(quiet = true)
         planLoop()
         hostLoop()
         lanLoop()
@@ -507,7 +506,11 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         val failed = mutableListOf<String>()
         for (uri in uris) {
             Engine.importUri(context, uri)
-                .onSuccess { ok++; if (first == null) first = it }
+                .onSuccess {
+                    usage.event("imported", Engine.importKind(context, uri))
+                    ok++
+                    if (first == null) first = it
+                }
                 .onFailure { failed += (it.message ?: "unknown error") }
         }
         refreshTemplates().join()
@@ -543,6 +546,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     /** Starts a label: `args` are the engine's `create` arguments. */
     fun create(args: JSONObject, then: suspend () -> Unit = {}) = scope.launch {
         Engine.call("create", args).orSay()?.let {
+            usage.event("label_created")
             opened(Engine.parseInfo(it), true)
             then()
             reload()
@@ -556,7 +560,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     /** A label that is one picture: a photo, a PDF page or a cropped shipping label. */
     fun createFromImage(file: File, name: String, width: Float, height: Float, mode: String, edit: Boolean) = scope.launch {
         val args = JSONObject().put("path", file.path).put("name", name).put("width", width.toDouble()).put("height", height.toDouble()).put("mode", mode)
-        Engine.call("create_from_image", args).orSay()?.let { opened(Engine.parseInfo(it), edit) }
+        Engine.call("create_from_image", args).orSay()?.let { usage.event("label_created"); opened(Engine.parseInfo(it), edit) }
     }
 
     fun rename(t: Template, name: String, tag: String) = scope.launch {
@@ -737,6 +741,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     fun save() = scope.launch {
         if (!maySave(label?.id)) return@launch
         val id = Engine.save().orSay() ?: return@launch
+        usage.event("label_saved")
         say("Saved")
         sync(quiet = true, labelId = id)
         reload()
@@ -746,6 +751,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     fun saveAndClose() = scope.launch {
         if (!maySave(label?.id)) return@launch
         val id = Engine.save().orSay() ?: return@launch
+        usage.event("label_saved")
         say("Saved")
         closeLabel()
         sync(quiet = true, labelId = id)
@@ -753,6 +759,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
 
     fun attachData(uri: Uri) = scope.launch {
         Engine.importData(context, uri).orSay()?.let { n ->
+            usage.event("imported", Engine.importKind(context, uri))
             say("$n records attached. Use {{Column}} in text to fill them in.")
             page = 0
             reload()
@@ -1081,8 +1088,15 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
 
     private fun applyStatus(text: String) {
         val o = JSONObject(text)
+        val previous = email
         signedIn = o.optBoolean("signed_in")
         email = o.optString("email").takeIf { signedIn && it.isNotEmpty() }
+        if (accountKnown && email != previous) {
+            if (previous != null) usage.event("signed_out", account = previous)
+            if (email != null) usage.event("signed_in")
+            lastFullSync = 0
+            retryAfter = 0
+        }
         lastSync = o.optLong("last_sync")
         server = o.optString("server")
         customServer = o.optBoolean("custom_server")
@@ -1141,6 +1155,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         syncing = false
         result.onSuccess {
             applyStatus(it)
+            if (create) usage.event("signed_up")
             say(if (create) "Account created" else "Signed in")
             done(true, false)
             // The plan of this account (a new one starts its trial): before the first print.
@@ -1148,6 +1163,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             sync()
         }.onFailure {
             val confirm = it.message?.startsWith("Check your inbox") == true
+            if (create && confirm) usage.event("signed_up")
             say(it.message ?: "Could not sign in", !confirm)
             done(false, confirm)
         }
@@ -1237,6 +1253,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
                 body.optString("language").takeIf { v -> v.isNotEmpty() }?.let { v -> language = v; prefs.edit().putString("language", v).apply() }
             }
             val problems = o.optJSONArray("problems")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
+            if (problems.isNotEmpty()) usage.event("sync_failed")
             when {
                 problems.isNotEmpty() -> say(problems.first(), true)
                 !quiet -> say("Synced: ${o.optInt("sent")} sent, ${o.optInt("received")} received")
@@ -1244,6 +1261,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             // Refresh the cloud marks on the cards.
             if (!quiet || o.optInt("sent") > 0) refreshTemplates()
         }.onFailure {
+            if (retryAfter == 0L) usage.event("sync_failed")
             if (it.message?.contains("signed out", true) == true) refreshAccount()
             if (!quiet) say(it.message ?: "Sync failed", true)
         }
@@ -1261,8 +1279,8 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         }.sortedByDescending { it.time }
     }
 
-    private suspend fun record(info: LabelInfo, printerName: String, labels: Int) {
-        usage.count("print")
+    private suspend fun record(info: LabelInfo, printerName: String, labels: Int, kind: String) {
+        usage.event("printed", kind, labels * copies * (info.columns * info.rows).coerceAtLeast(1))
         val now = System.currentTimeMillis()
         val body = JSONObject().put("name", info.name).put("printer", printerName).put("labels", labels).put("copies", copies)
             .put("time", now).put("device", deviceName).put("template", info.id ?: "")
@@ -1343,7 +1361,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
                     .onSuccess {
                         lastPrinted = it
                         say(it)
-                        if (!alignment) record(info, "${chosen.name} on ${chosen.via}", pages.size)
+                        if (!alignment) record(info, "${chosen.name} on ${chosen.via}", pages.size, "remote")
                         if (!alignment && range == Range.Current && advance && page + 1 < info.pages) goTo(page + 1)
                     }
                     .onFailure { say(it.message ?: "Printing failed", true) }
@@ -1375,7 +1393,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
                 }
                 lastPrinted = "$what sent to ${p.name}"
                 say(lastPrinted!!)
-                if (!alignment) record(info, p.name, pages.size)
+                if (!alignment) record(info, p.name, pages.size, p.link.name.lowercase())
                 // One by one: move to the next record after printing the current one.
                 if (!alignment && range == Range.Current && advance && page + 1 < info.pages) goTo(page + 1)
             }.onFailure { say(it.message ?: "Printing failed", true) }
