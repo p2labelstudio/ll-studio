@@ -528,7 +528,7 @@ fun PrintersScreen(s: AppState, snackbar: SnackbarHostState) {
     var editing by remember { mutableStateOf<Pair<Printer, Boolean>?>(null) }
     var showOffline by remember(s.signedIn) { mutableStateOf(false) }
     val saved = s.printerList.sortedByDescending { s.linked.equals(it.address, ignoreCase = true) }
-    val (online, offline) = s.remoteDevices.partition { it.online }
+    val (online, offline) = s.remoteDevices.filter { it.printers.isNotEmpty() }.partition { it.online }
     val back = { s.back() }
     BackHandler { back() }
     // The other devices' printers, kept fresh while this screen is open.
@@ -585,7 +585,7 @@ fun PrintersScreen(s: AppState, snackbar: SnackbarHostState) {
                         else TextButton({ s.screen = Screen.Plan }) { Text("See plans") }
                     }
                 }
-            } else if (s.remoteDevices.isEmpty()) {
+            } else if (online.isEmpty() && offline.isEmpty()) {
                 item {
                     Text(
                         if (s.plan.inTeam) "None yet. Printers connected to your own and your team’s PCs and phones appear here while LL Studio is open on them." else "None yet. Printers connected to your PC or another phone appear here while LL Studio is open on it and signed in to this account.",

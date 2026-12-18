@@ -1682,17 +1682,21 @@ impl eframe::App for App {
                 self.say(text, error);
             }
         }
-        if let Some((text, error)) = self.cloud.poll(ctx, &mut self.library, &self.font, hidden) {
-            self.say(text, error);
-        }
+        let sync_message = self.cloud.poll(ctx, &mut self.library, &self.font, hidden);
+        let mut refreshed = false;
         for id in std::mem::take(&mut self.cloud.updated_labels) {
             if self.doc.library_id.as_deref() == Some(&id) {
-                if self.doc.is_dirty() || self.tab == RightTab::Print || self.print_now {
+                refreshed = true;
+                if self.doc.is_dirty() || self.tab == RightTab::Print || self.print_now || self.print.busy() {
                     self.say("A newer version is in Templates. Your open label was kept.", false);
                 } else {
                     self.open_template(id);
                 }
             }
+        }
+        // A refresh can produce its own status. Never let it hide a conflict.
+        if let Some((text, error)) = sync_message {
+            if error || !refreshed { self.say(text, error); }
         }
         if self.print.take_advance() && self.record + 1 < self.page_count() {
             self.set_record(self.record + 1);
@@ -1730,7 +1734,7 @@ impl eframe::App for App {
         }
 
         if self.cloud.usage.guide.is_none() { actions.extend(self.shortcuts(ctx)); }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if self.cloud.usage.guide.is_none() && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.start.open = false;
         }
 

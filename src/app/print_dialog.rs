@@ -677,7 +677,7 @@ impl PrintDialog {
                 let refresh = ui
                     .horizontal(|ui| {
                         let mut devices = self.remotes.devices(ui.ctx());
-                        if !self.remote_allowed { devices.clear(); }
+                        devices.retain(|d| self.remote_allowed && !d.printers.is_empty());
                         let shown = match &self.remote {
                             Some(r) => format!("{}  ·  on {}", r.name, r.device),
                             None if self.printer.is_empty() => "No printer".to_string(),
@@ -699,7 +699,9 @@ impl PrintDialog {
                                     .iter().cloned()
                                     .partition(|p| !offline(p));
                                 let offline = away.len() + devices.iter().filter(|d| !d.online).map(|d| d.printers.len()).sum::<usize>();
-                                ui.label(RichText::new("ON THIS PC").small().color(pal.muted));
+                                if !here.is_empty() {
+                                    ui.label(RichText::new("ON THIS PC").small().color(pal.muted));
+                                }
                                 for p in &here {
                                     let status = status_of(p);
                                     let text = format!("{}{}  ·  {}", p.name, if p.is_default { " (default)" } else { "" }, status.0);
@@ -710,8 +712,10 @@ impl PrintDialog {
                                         ui.memory_mut(|m| m.close_popup());
                                     }
                                 }
-                                ui.add_space(4.);
-                                ui.label(RichText::new("ON YOUR OTHER DEVICES").small().color(pal.muted));
+                                if devices.is_empty() || devices.iter().any(|d| d.online) {
+                                    ui.add_space(4.);
+                                    ui.label(RichText::new("ON YOUR OTHER DEVICES").small().color(pal.muted));
+                                }
                                 if !self.remote_allowed {
                                     ui.label(RichText::new("Print on the printer of your phone or another PC: part of the Team plan and up.").small().color(pal.muted));
                                     if ui.small_button(if self.can_bill { "Upgrade to Team" } else { "See plans" }).clicked() {
@@ -733,18 +737,21 @@ impl PrintDialog {
                                     }
                                     if self.show_offline {
                                         if !away.is_empty() {
-                                            ui.label(RichText::new("ON THIS PC").small().color(pal.muted));
+                                            ui.label(RichText::new("OFFLINE ON THIS PC").small().color(pal.muted));
                                         }
                                         for p in away {
                                             let text = format!("{}  ·  {}", p.name, status_of(&p).0);
                                             if ui.selectable_label(self.remote.is_none() && p.name == self.printer, RichText::new(text).color(pal.muted))
-                                                .on_hover_text(format!("Driver: {}\nPort: {}", p.driver, p.port)).clicked()
+                                                .on_hover_text("Check power and the connection. For Bluetooth, bring the printer closer.").clicked()
                                             {
                                                 self.printer = p.name.clone();
                                                 self.remote = None;
                                                 self.paper_check = None;
                                                 ui.memory_mut(|m| m.close_popup());
                                             }
+                                        }
+                                        if devices.iter().any(|d| !d.online) {
+                                            ui.label(RichText::new("OFFLINE ON OTHER DEVICES").small().color(pal.muted));
                                         }
                                         for d in devices.iter().filter(|d| !d.online) {
                                             self.device_choices(ui, d);

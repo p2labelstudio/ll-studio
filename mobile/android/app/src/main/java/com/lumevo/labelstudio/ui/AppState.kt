@@ -1094,6 +1094,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         if (accountKnown && email != previous) {
             if (previous != null) usage.event("signed_out", account = previous)
             if (email != null) usage.event("signed_in")
+            pendingUploads.clear()
             lastFullSync = 0
             retryAfter = 0
         }
@@ -1188,6 +1189,16 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     private val syncLock = Mutex()
     private var retryAfter = 0L
     private var lastFullSync = 0L
+    private val pendingUploads = linkedSetOf<String>()
+
+    private suspend fun uploadLabel(id: String): Result<String> {
+        val owner = email
+        val result = Engine.cloud("sync_label", JSONObject().put("id", id))
+        if (owner == email && signedIn) {
+            if (result.isSuccess) pendingUploads.remove(id) else pendingUploads.add(id)
+        }
+        return result
+    }
 
     fun sync(quiet: Boolean = false, labelId: String? = null) = scope.launch {
         syncLock.withLock {
@@ -1195,7 +1206,8 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             syncing = true
             try {
                 val result = if (labelId == null) Engine.cloud("sync")
-                    else Engine.cloud("sync_label", JSONObject().put("id", labelId))
+                    else uploadLabel(labelId)
+                if (labelId != null && result.isFailure) say("Saved on this device. Sync will retry.", true)
                 if (labelId == null && result.isSuccess) lastFullSync = android.os.SystemClock.elapsedRealtime()
                 applySync(result, quiet)
             } finally {
@@ -1211,7 +1223,12 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
                 val full = lastFullSync == 0L || android.os.SystemClock.elapsedRealtime() - lastFullSync >= 300_000L
                 syncLock.withLock {
                     if (!signedIn) return
-                    val result = Engine.cloud(if (full) "sync" else "receive_changes")
+                    val pending = pendingUploads.firstOrNull()
+                    val result = when {
+                        full -> Engine.cloud("sync")
+                        pending != null -> uploadLabel(pending)
+                        else -> Engine.cloud("receive_changes")
+                    }
                     if (full && result.isSuccess) lastFullSync = android.os.SystemClock.elapsedRealtime()
                     applySync(result, true)
                     retryAfter = if (result.isSuccess) 0L else (retryAfter * 2).coerceIn(16_000L, 120_000L)

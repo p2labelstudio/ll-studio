@@ -14,6 +14,7 @@ pub struct Usage {
     queue: Option<mpsc::SyncSender<serde_json::Value>>,
     enabled: Arc<std::sync::atomic::AtomicBool>,
     pub guide: Option<usize>,
+    shown_step: Option<usize>,
     opened: bool,
     /// The feedback card's two answers, an optional email, and its state.
     better: String,
@@ -46,6 +47,7 @@ impl Usage {
             queue: None,
             enabled: Arc::default(),
             guide: None,
+            shown_step: None,
             opened: false,
             better: String::new(),
             wanted: String::new(),
@@ -95,9 +97,6 @@ impl Usage {
         if !self.opened && self.t.sharing(self.official) {
             self.opened = true;
             self.event("app_opened", "", 0);
-            if self.guide.is_some() {
-                self.event("guide_step", "", 1);
-            }
         }
     }
 
@@ -178,7 +177,7 @@ impl Usage {
 
     pub fn restart_guide(&mut self) {
         self.guide = Some(0);
-        self.event("guide_step", "", 1);
+        self.shown_step = None;
     }
 
     pub fn show_guide(&mut self, ctx: &egui::Context) {
@@ -192,8 +191,12 @@ impl Usage {
             ("Print one copy", "Open Print. Check the printer name, size and preview. Set copies to 1 and print a test before starting a batch."),
             ("Use another device", "Sign in with the same account on both devices. In Templates, turn on cloud storage for the label. Save to send changes, or choose Sync to check now."),
         ];
+        if self.shown_step != Some(i) {
+            self.shown_step = Some(i);
+            self.event("guide_step", "", i as u64 + 1);
+        }
         let (title, body) = steps[i];
-        let mut finish = None;
+        let mut finish = ctx.input(|i| i.key_pressed(egui::Key::Escape)).then_some("guide_skipped");
         egui::Modal::new(egui::Id::new("first-label-guide")).show(ctx, |ui| {
             ui.set_width(390_f32.min(ctx.screen_rect().width() - 60.));
             ui.label(
@@ -230,10 +233,6 @@ impl Usage {
             self.guide = None;
             self.t.guide_done = true;
             self.t.save();
-        } else if self.guide != Some(i) {
-            if let Some(step) = self.guide {
-                self.event("guide_step", "", step as u64 + 1);
-            }
         }
     }
 
