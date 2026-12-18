@@ -7,7 +7,7 @@ on:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -18,9 +18,8 @@ jobs:
       - name: Swift wrapper tests (engine built for this Mac)
         working-directory: mobile/ios
         run: |
-          (cd ../core && cargo rustc --release --lib --crate-type staticlib)
-          mkdir -p build/host && cp ../../target/release/liblabelcore.a build/host/
-          LABELCORE_DIR=build/host swift test
+          cargo rustc --manifest-path ../core/Cargo.toml --locked --release --lib --crate-type staticlib --target-dir "$PWD/build/host"
+          LABELCORE_DIR="$PWD/build/host/release" swift test
       - name: App
         working-directory: mobile/ios
         run: |
