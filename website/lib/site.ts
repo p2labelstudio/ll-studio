@@ -26,6 +26,7 @@ export const LISTINGS: [name: string, url: string][] = [
   ["Product Hunt", "https://www.producthunt.com/posts/ll-studio"],
   ["AlternativeTo", "https://alternativeto.net/software/ll-studio/"],
   ["YouTube", "https://www.youtube.com/@P2Label-ll-studio"],
+  ["LinkedIn", "https://www.linkedin.com/company/p2label/"],
 ];
 
 /** Where people who use LL Studio can review it. */

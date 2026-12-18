@@ -9,7 +9,8 @@
   <a href="https://p2label.com">Website</a> ·
   <a href="https://github.com/p2labelstudio/ll-studio/releases/latest">Download</a> ·
   <a href="https://p2label.com/docs">Docs</a> ·
-  <a href="https://p2label.com/changelog">What's new</a>
+  <a href="https://p2label.com/changelog">What's new</a> ·
+  <a href="https://www.linkedin.com/company/p2label/">LinkedIn</a>
 </p>
 
 <p align="center">
@@ -18,6 +19,11 @@
   -->
   <a href="https://rookieenough.github.io/Orion-Data/app/?id=ll-studio"><img src="https://raw.githubusercontent.com/RookieEnough/Orion-Store/main/assets/orion-badge.png" height="40" alt="Get it on Orion Store"></a>
   <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/p2labelstudio/ll-studio"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" height="40" alt="Get it on Obtainium"></a>
+</p>
+
+<p align="center">
+  <a href="https://www.producthunt.com/posts/ll-studio"><img src="https://api.producthunt.com/widgets/embed-image/v1/follow.svg?post_id=1347335&theme=dark" width="255" height="55" alt="Follow LL Studio on Product Hunt"></a>&nbsp;&nbsp;
+  <a href="https://postyourstartup.com/startup/ll-studio?ref=badge"><img src="https://postyourstartup.com/api/badge/ll-studio?theme=dark" width="212" height="55" alt="Featured on PostYourStartup"></a>
 </p>
 
 A label designer and printing tool for thermal label printers, on Windows, Linux and
