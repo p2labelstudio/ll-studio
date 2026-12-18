@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect } from "react";
+import { watchPage } from "@/lib/telemetry";
 
 // Website analytics (Lumevo agent tracker; see the privacy page). Configured in
 // .env.production, so builds without those settings (forks, local runs) track nothing.
 // Page views, clicks and scrolling are recorded by the SDK itself, client-side navigation
-// included; this adds named events:
+// included; lib/telemetry.ts adds script errors and page speed; this adds named events:
 //   track("form_submit", {...}) from code, through the queue below, and
 //   data-track="file_download" data-track-props='{"platform":"windows"}' on any link or button.
 const API = process.env.NEXT_PUBLIC_TRACKER_URL ?? "";
@@ -59,6 +60,7 @@ export default function Analytics() {
       if (el) track(el.getAttribute("data-track") ?? "click", props(el));
     };
     document.addEventListener("click", onClick, { capture: true });
+    watchPage(track);
     return () => document.removeEventListener("click", onClick, { capture: true });
   }, []);
   return null;

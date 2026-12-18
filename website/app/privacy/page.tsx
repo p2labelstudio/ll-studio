@@ -48,9 +48,12 @@ export default function Privacy() {
               <b>Messages:</b> what you write to us, including through the contact form (your name, email address and message).
             </li>
             <li>
-              <b>Visits to this website:</b> which pages you open, links and buttons you click, how far you scroll, the page you came from, your
-              browser&rsquo;s language, time zone and screen size, and an approximate location derived from your IP address. See Cookies and
-              tracking below. The apps and the account pages are not tracked this way.
+              <b>Visits to this website and the account pages:</b> which pages you open, links and buttons you click, how far you scroll, how
+              much of the tour video you watch, the page you came from, your browser&rsquo;s language, time zone and screen size, and an
+              approximate location derived from your IP address. Also how fast pages load and any errors in our pages&rsquo; code (the error
+              message and file only). On the account pages (app.p2label.com), when you sign up, sign in, sign out or buy a plan, and, once you
+              are signed in, your account&rsquo;s email address, so we can see those visits as yours. We never record what you type into a form
+              or a password. See Cookies and tracking below.
             </li>
           </ul>
 
@@ -106,7 +109,7 @@ export default function Privacy() {
               <b>Cloudflare Turnstile</b> checks that the contact form is sent by a person, not a bot.
             </li>
             <li>
-              <b>Lumevo</b> (api.lumevo.in), our own analytics service, records visits to this website.
+              <b>Lumevo</b> (api.lumevo.in), our own analytics service, records visits to this website and the account pages.
             </li>
             <li>
               <b>Fontshare</b> serves this website&rsquo;s fonts, so your browser asks their servers for them.
@@ -129,10 +132,10 @@ export default function Privacy() {
             which sends no account details.
           </p>
           <p>
-            This website measures visits with our own analytics (Lumevo). It sets one first-party cookie, <code>ATVISID</code>, holding a random
+            This website and the account pages measure visits with our own analytics (Lumevo). It sets one first-party cookie, <code>ATVISID</code>, holding a random
             visitor number for one year, and keeps a visitor and device number in your browser&rsquo;s local storage and a session number for
             the open tab. The device number is worked out from your browser and screen (a fingerprint), so it can come back after you clear
-            your browser. We use this only to count and understand visits to this website, never for advertising, and do not sell it. To opt
+            your browser. We use this only to count and understand visits, never for advertising, and do not sell it. To opt
             out, block cookies and scripts from p2label.com and api.lumevo.in, or use a content blocker.
           </p>
 
