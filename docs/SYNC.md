@@ -114,7 +114,7 @@ phone on the PC's USB printer, the PC on a phone's Bluetooth printer.
   45 s shows as offline. A phone offers only printers added or printed to on that phone
   (printer lists sync between phones, but a synced Bluetooth printer may be elsewhere);
   the PC offers its Windows and direct printers except PDF, XPS, OneNote and fax. Each
-  side can turn sharing off (PC: Templates › Account; phone: Printers).
+  side can turn sharing off (PC: Profile › Account; phone: Printers).
 - **Sender.** The printer lists show "On your other devices", grouped by device. A print
   uploads the label as one self-contained project (data and pictures included) with the
   records and copies, through `relay:send`, then follows `relay:job` until it is done,
@@ -131,7 +131,7 @@ account. The client is `src/sync/relay.rs`; the PC side is `src/app/relay.rs`.
 - `src/sync.rs`: `Cloud` (account, local document store, the three sync steps) behind
   an `Http` trait. Tests run two devices against an in-memory stand-in for the service;
   `sync::tests::live` (ignored by default) runs against the real one.
-- Desktop: `src/app/cloud.rs` (the Account page under Templates, automatic sync a few
+- Desktop: `src/app/cloud.rs` (the Account tab under the profile icon, automatic sync a few
   seconds after a change and every five minutes). State is in
   `%LOCALAPPDATA%\Label Studio\Cloud`.
 - Phone: `mobile/core/src/cloud.rs` (JNI; HTTP through Android's own stack in

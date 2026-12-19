@@ -12,7 +12,7 @@ use jni::{
 };
 use label_studio::sync::{
     account::{printer_key, Plan, PrintCheck},
-    Cloud, Http,
+    relay, Cloud, Http,
 };
 use serde_json::{json, Value};
 use std::{
@@ -121,10 +121,20 @@ fn status(cloud: &Cloud) -> Value {
     })
 }
 
+fn print_job(job: &relay::Claimed) -> Result<Value, String> {
+    let selected = relay::selection(&job.options)?;
+    let project = std::str::from_utf8(&job.project).map_err(|_| "Invalid remote label text")?;
+    Ok(json!({
+        "project": project, "pages": selected.pages,
+        "copies": selected.copies, "alignment": selected.alignment,
+        "printer": job.printer, "name": job.name, "from": job.from,
+    }))
+}
+
 /// Every account call, with the platform's network (Android's through JNI, iOS's through
 /// a callback, see ffi.rs).
 pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Value, String> {
-    use label_studio::{fontlib, sync::relay};
+    use label_studio::fontlib;
     // The font library needs the network but not the account.
     match method {
         // A newer signed release with an APK for this phone, or null.
@@ -161,6 +171,7 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
         // Sends to another device when it is on this network; {"sent": false} means use the
         // cloud. Blocks until printed (call from a background thread).
         "lan_send" => {
+            relay::selection(&args["options"])?;
             let dir = DIR.lock().unwrap_or_else(|e| e.into_inner()).clone().ok_or("Engine not started")?;
             let own = Cloud::open(dir);
             let Some((_, key)) = own.lan_identity() else { return Ok(json!({ "sent": false })) };
@@ -207,15 +218,14 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
         "lan_take" => {
             let mut lan = LAN.lock().unwrap_or_else(|e| e.into_inner());
             let Some((id, job)) = lan.waiting.pop_front() else { return Ok(Value::Null) };
-            let o = &job.job.options;
-            let reply = json!({
-                "lan": id,
-                "project": String::from_utf8_lossy(&job.job.project),
-                "pages": label_studio::sync::relay::pages(o),
-                "copies": label_studio::sync::relay::copies(o),
-                "alignment": o["alignment"].as_bool().unwrap_or(false),
-                "printer": job.job.printer, "name": job.job.name, "from": job.job.from,
-            });
+            let mut reply = match print_job(&job.job) {
+                Ok(reply) => reply,
+                Err(message) => {
+                    job.finish(false, &message);
+                    return Err(message);
+                }
+            };
+            reply["lan"] = json!(id);
             lan.printing.push((id, job));
             return Ok(reply);
         }
@@ -415,16 +425,13 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
             Ok(json!({ "id": id, "online": online }))
         }
         "relay_claim" => {
-            Ok(match cloud.relay_claim(http, text("id"))? {
-                Some(job) => json!({
-                    "project": String::from_utf8_lossy(&job.project),
-                    "pages": relay::pages(&job.options),
-                    "copies": relay::copies(&job.options),
-                    "alignment": job.options["alignment"].as_bool().unwrap_or(false),
-                    "printer": job.printer, "name": job.name, "from": job.from,
-                }),
-                None => Value::Null,
-            })
+            let id = text("id");
+            let Some(job) = cloud.relay_claim(http, id)? else { return Ok(Value::Null) };
+            let result = print_job(&job);
+            if let Err(message) = &result {
+                let _ = cloud.relay_finish(http, id, false, message);
+            }
+            result
         }
         "relay_finish" => {
             cloud.relay_finish(http, text("id"), args["ok"].as_bool().unwrap_or(false), text("message"))?;
@@ -447,6 +454,9 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
                 Ok(())
             };
             let unchanged = json!({ "sent": 0, "received": 0, "last_sync": cloud.last_sync() });
+            let mut current = Ok(());
+            engine(&mut |e| current = e.library.check_current())?;
+            current?;
             let exchange = if method == "receive_changes" {
                 let Some(delta) = cloud.receive_changes(http)? else {
                     return Ok(unchanged);

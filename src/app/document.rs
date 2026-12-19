@@ -115,6 +115,10 @@ impl Document {
         self.saved_generation = self.generation;
     }
     /// Treats the current state as saved (after the user chose not to save).
+    pub(super) fn restore_dirty(&mut self) {
+        self.saved_generation = 0;
+    }
+
     pub fn mark_clean(&mut self) {
         self.saved_generation = self.generation;
     }

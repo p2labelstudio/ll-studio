@@ -7,7 +7,7 @@ use label_studio::{
     library::{Library, Meta},
     model::{BarcodeFormat, Calibration, Element, Kind, Project, ShapeKind, MAX_ELEMENTS},
     print::lang::{self, MediaSettings},
-    render,
+    render, sync::relay,
 };
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -471,8 +471,15 @@ impl Engine {
     pub fn encode(&self, opts: &Value) -> Result<Vec<u8>, String> {
         // A job from another device brings its own label (with its data and pictures);
         // the label open here is left alone.
-        let sent: Option<Project> = match opts.get("project").and_then(Value::as_str) {
-            Some(text) => Some(serde_json::from_str(text).map_err(|e| format!("The label sent from the other device could not be read: {e}"))?),
+        let sent = match opts.get("project") {
+            Some(value) => {
+                let text = value.as_str().ok_or("Invalid remote label")?;
+                let mut project: Project = serde_json::from_str(text)
+                    .map_err(|e| format!("The label sent from the other device could not be read: {e}"))?;
+                project.normalize();
+                project.validate()?;
+                Some(project)
+            }
             None => None,
         };
         let p = match &sent {
@@ -491,23 +498,31 @@ impl Engine {
         };
         let num = |k: &str, d: f64| opts.get(k).and_then(Value::as_f64).unwrap_or(d);
         let dpi = num("dpi", 203.).clamp(100., 600.) as u32;
-        let copies = num("copies", 1.).clamp(1., 999.) as u32;
-        let alignment = opts.get("alignment").and_then(Value::as_bool).unwrap_or(false);
-        let total = pages(p);
-        let mut list: Vec<usize> = opts
-            .get("pages")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_f64).map(|v| v as usize).filter(|v| *v < total).collect())
-            .unwrap_or_else(|| vec![0]);
+        let (mut list, copies, alignment) = if sent.is_some() {
+            let selected = relay::selection(opts)?;
+            selected.check_bounds(p)?;
+            (selected.pages, selected.copies, selected.alignment)
+        } else {
+            // Only local callers may omit the selection to print the first page.
+            let alignment = opts.get("alignment").and_then(Value::as_bool).unwrap_or(false);
+            let list = if alignment || opts.get("pages").is_none() {
+                vec![0]
+            } else {
+                let list = relay::pages(opts)?;
+                let total = pages(p);
+                if list.iter().any(|page| *page >= total) {
+                    return Err("A selected page is outside the label".into());
+                }
+                list
+            };
+            (list, num("copies", 1.).clamp(1., 999.) as u32, alignment)
+        };
         // A copies column prints each record its own number of times (0 skips it).
         if p.copies_column.is_some() && p.grid.count() == 1 && !alignment {
             list = list.into_iter().flat_map(|row| std::iter::repeat(row).take(p.copies_of(row) as usize)).collect();
             if list.is_empty() {
                 return Err("The copies column is 0 or blank for every selected label".into());
             }
-        }
-        if list.is_empty() || alignment {
-            list = vec![0];
         }
         let cal = Calibration {
             // The label's own offsets (from Weida files) plus the printer's adjustment.
@@ -710,6 +725,47 @@ mod tests {
         e.add("text").unwrap();
         assert!(e.call("refresh_open", &json!({"id": id})).unwrap().is_null());
         assert_eq!(e.info().unwrap()["dirty"], true);
+    }
+
+    #[test]
+    fn remote_print_never_substitutes_the_first_page_or_the_open_label() {
+        let (mut e, _) = engine("remote-selection");
+        e.create(50., 25., "Open label").unwrap();
+        let project = serde_json::to_string(&Project::default()).unwrap();
+        let mut opts = json!({ "project": project, "copies": 1, "language": "tspl" });
+        assert!(e.encode(&opts).is_err());
+        for invalid in [json!(null), json!([]), json!("0"), json!([1]), json!([0, 1]),
+                        json!([-1]), json!([0, 0.5]), json!([0, "bad"])] {
+            opts["pages"] = invalid;
+            assert!(e.encode(&opts).is_err(), "{}", opts["pages"]);
+        }
+        opts["pages"] = json!([0]);
+        opts["project"] = Value::Null;
+        assert!(e.encode(&opts).is_err());
+        assert!(e.encode(&json!({ "pages": [] })).is_err());
+        assert!(e.encode(&json!({})).unwrap().starts_with(b"SIZE "));
+    }
+
+    #[test]
+    fn remote_print_preserves_the_exact_pages_and_copies() {
+        let (mut e, dir) = engine("remote-pages");
+        e.create(50., 25., "Stock").unwrap();
+        let csv = dir.join("stock.csv");
+        std::fs::write(&csv, "SKU,Qty\nA1,0\nB2,1\nC3,2\n").unwrap();
+        e.import_data(&csv).unwrap();
+        let i = e.add("text").unwrap();
+        e.update(i, &json!({ "content": "{{SKU}}" })).unwrap();
+        let mut project = e.doc().unwrap().project.clone();
+        let mut opts = json!({ "pages": [2, 0, 2], "copies": 2, "language": "tspl" });
+        let expected = e.encode(&opts).unwrap();
+        opts["project"] = json!(serde_json::to_string(&project).unwrap());
+        assert_eq!(e.encode(&opts).unwrap(), expected);
+        project.copies_column = Some("Qty".into());
+        opts["project"] = json!(serde_json::to_string(&project).unwrap());
+        opts["pages"] = json!([0]);
+        assert!(e.encode(&opts).is_err());
+        opts["alignment"] = json!(true);
+        assert!(e.encode(&opts).unwrap().starts_with(b"SIZE "));
     }
 
     #[test]

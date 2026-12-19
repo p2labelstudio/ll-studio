@@ -21,6 +21,17 @@ final class Model: ObservableObject {
     @Published var started = false
     @Published var message: String?
     @Published var busy = false
+    @Published private(set) var documentBusy = false
+    private var workCount = 0
+
+    // A second tap can arrive before the buttons redraw. Hold this guard
+    // across pending edits, encoding and the last printer acknowledgement.
+    func withDocument(_ action: () async -> Void) async {
+        guard !documentBusy else { return }
+        documentBusy = true
+        defer { documentBusy = false }
+        await action()
+    }
 
     // Account
     @Published var signedIn = false
@@ -55,8 +66,12 @@ final class Model: ObservableObject {
 
     /// Runs blocking engine work off the main thread; errors become the message.
     func work<T>(_ what: @escaping @Sendable () throws -> T) async -> T? {
+        workCount += 1
         busy = true
-        defer { busy = false }
+        defer {
+            workCount -= 1
+            busy = workCount != 0
+        }
         do {
             return try await Task.detached { try what() }.value
         } catch {
@@ -160,24 +175,28 @@ final class Model: ObservableObject {
         }
     }
 
-    func create(width: Double, height: Double, name: String) async {
-        apply(info: await work { try Core.engine("create", ["width": width, "height": height, "name": name]) })
-        await render()
+    func create(width: Double, height: Double, name: String) async -> Bool {
+        await loadLabel { try Core.engine("create", ["width": width, "height": height, "name": name]) }
     }
 
-    func open(_ label: LabelItem) async {
-        apply(info: await work { try Core.engine("open", ["id": label.id]) })
-        await render()
+    func open(_ label: LabelItem) async -> Bool {
+        await loadLabel { try Core.engine("open", ["id": label.id]) }
     }
 
-    func apply(info: Any?) {
-        guard let i = info as? [String: Any] else { return }
+    private func loadLabel(_ load: @escaping @Sendable () throws -> Any) async -> Bool {
+        preview = nil
+        openName = ""
+        elements = []
+        pages = 1
+        guard let i = await work(load) as? [String: Any], !Task.isCancelled else { return false }
         openName = i["name"] as? String ?? ""
         pages = i["pages"] as? Int ?? 1
         let list = i["elements"] as? [[String: Any]] ?? []
         elements = list.enumerated().map { index, e in
             Element(id: index, kind: e["kind"] as? String ?? "", content: e["content"] as? String ?? "")
         }
+        await render()
+        return preview != nil && !Task.isCancelled
     }
 
     func setText(_ element: Element, _ text: String) async -> Bool {
@@ -190,11 +209,12 @@ final class Model: ObservableObject {
         return true
     }
 
-    func save() async {
-        guard let id = await work({ try Core.engine("save") }) as? String else { return }
+    @discardableResult
+    func save() async -> Bool {
+        guard let id = await work({ try Core.engine("save") }) as? String, !id.isEmpty else { return false }
         message = "Saved"
         await refreshLabels(query: libraryQuery)
-        guard signedIn else { return }
+        guard signedIn else { return true }
         do {
             let response = try await Task.detached {
                 try Core.cloud("sync_label", ["id": id])
@@ -203,6 +223,7 @@ final class Model: ObservableObject {
         } catch {
             message = "Saved on this device. Sync will retry."
         }
+        return true
     }
 
     func render(page: Int = 0) async {
@@ -221,7 +242,12 @@ final class Model: ObservableObject {
             "language": printer.language.rawValue, "dpi": printer.dpi, "copies": copies,
             "pages": Array(0..<max(pages, 1)), "flip": false, "alignment": false,
         ]
-        guard let job = await work({ try Core.printJob(options) }) else { return }
+        let connection = printer.connection
+        guard let job = await work({ try Core.printJob(options) }), !Task.isCancelled else { return }
+        guard printer.connection == connection else {
+            message = "The printer changed. Check it before printing again."
+            return
+        }
         do {
             try await printer.send(job)
             message = "Sent to \(printer.name)"

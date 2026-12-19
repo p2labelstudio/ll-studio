@@ -25,7 +25,9 @@ export ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-$(ls -d "
 (cd mobile/core && cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -P 26 -o ../android/app/src/main/jniLibs build --release)
 
 flavor="$(echo "${EDITION:0:1}" | tr a-z A-Z)${EDITION:1}"
-out="dist/mobile/$EDITION"
+out="dist/builds/$EDITION/android/release"
+if [ "$EDITION" = play ]; then out="dist/builds/official/android/play"; fi
+if [ "${GITHUB_ACTIONS:-}" = true ]; then out="dist/mobile/$EDITION"; fi
 mkdir -p "$out"
 if [ "$EDITION" = play ]; then
   (cd mobile/android && ./gradlew bundlePlayRelease --console=plain)

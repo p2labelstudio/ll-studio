@@ -7,6 +7,15 @@ section into the release.
 
 ## Unreleased
 
+## 0.9.6 (2026-12-19)
+Open Account from the profile icon and recover saved labels more safely.
+
+- On Windows and Linux, the profile icon opens **Account** beside **Plan & usage** and **Team**. Use the plan badge to go straight to usage.
+- Templates keeps a backup of its index. If the index is damaged, you can open recoverable labels in read-only mode and save separate copies.
+- Cancelling an open operation keeps unsaved edits marked. A stale window cannot silently overwrite another window's saved template.
+- Remote printing rejects incomplete or oversized page selections. If a selection is too large, send fewer pages at a time.
+- On Android, choose **More → Select object** to edit an item by name and position without tapping it on the canvas.
+
 ## 0.9.5 (2026-12-18)
 Save a shared label to send its changes, find online printers first and check for app updates.
 

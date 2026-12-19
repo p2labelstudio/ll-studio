@@ -1,4 +1,4 @@
-# Builds the community edition of the desktop app: tests, then dist\community\.
+# Builds the community edition of the desktop app: tests, then dist\builds\community\windows.
 # (The official edition is built from private\desktop\build.ps1.)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
@@ -16,7 +16,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
     cargo build --release --locked
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-    $out = 'dist\community'
+    $out = if ($env:GITHUB_ACTIONS -eq 'true') { 'dist\community' } else { 'dist\builds\community\windows' }
     New-Item -ItemType Directory -Force -Path $out | Out-Null
     Copy-Item -LiteralPath 'target\release\label-studio.exe' -Destination "$out\LL Studio.exe"
     Copy-Item -LiteralPath $pdfium -Destination "$out\pdfium.dll"

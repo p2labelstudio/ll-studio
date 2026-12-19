@@ -3,7 +3,7 @@
 #   .\build.ps1 -Edition official    official edition (needs private/ checked out: it adds
 #                                    private/android/official and the Cloud address from
 #                                    private/config/official.env)
-# Output: dist\mobile\<edition>\LL-Studio-<abi>.apk
+# Output: dist\builds\<edition>\android\<debug or release>\LL-Studio-<abi>.apk
 param([switch]$Debug, [ValidateSet('community', 'official')][string]$Edition = 'community')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -37,7 +37,7 @@ if ($LASTEXITCODE) { throw 'Android build failed' }
 Pop-Location
 
 $kind = if ($Debug) { 'debug' } else { 'release' }
-$out = "$root\dist\mobile\$Edition"
+$out = "$root\dist\builds\$Edition\android\$kind"
 New-Item -ItemType Directory -Force $out | Out-Null
 Get-ChildItem "$PSScriptRoot\android\app\build\outputs\apk\$Edition\$kind\*.apk" | ForEach-Object {
     $abi = $_.BaseName -replace '^app-', '' -replace "^$Edition-", '' -replace "-$kind$", ''

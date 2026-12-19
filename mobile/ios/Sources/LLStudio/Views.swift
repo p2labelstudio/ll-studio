@@ -48,7 +48,7 @@ struct LabelsView: View {
             .onChange(of: query) { q in Task { await model.refreshLabels(query: q) } }
             .refreshable { if model.signedIn { await model.sync() } else { await model.refreshLabels() } }
             .navigationTitle("Labels")
-            .navigationDestination(for: LabelItem.self) { label in EditorView().task { await model.open(label) } }
+            .navigationDestination(for: LabelItem.self) { label in EditorView(label: label) }
             .toolbar { Button { creating = true } label: { Image(systemName: "plus") } }
             .sheet(isPresented: $creating) { NewLabelView() }
         }
@@ -72,7 +72,6 @@ struct NewLabelView: View {
     @State private var name = "New label"
     @State private var width = 50.0
     @State private var height = 30.0
-    @State private var open = false
 
     var body: some View {
         NavigationStack {
@@ -87,22 +86,38 @@ struct NewLabelView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Create") {
                         Task {
-                            await model.create(width: width, height: height, name: name)
-                            await model.save()
-                            dismiss()
+                            await model.withDocument {
+                                guard await model.create(width: width, height: height, name: name) else { return }
+                                if await model.save() { dismiss() }
+                            }
                         }
                     }
                 }
             }
         }
+        .disabled(model.documentBusy)
+        .interactiveDismissDisabled(model.documentBusy)
     }
 }
 
 struct EditorView: View {
+    let label: LabelItem
+    @Environment(\.dismiss) private var dismiss
+    @State private var loaded = false
     @EnvironmentObject var model: Model
     @EnvironmentObject var printer: BlePrinter
     @State private var copies = 1
     @State private var edits: [Int: String] = [:]
+
+    @MainActor
+    private func submit(_ action: @escaping @MainActor () async -> Void) {
+        guard loaded else { return }
+        Task {
+            await model.withDocument {
+                if await commitText(), !Task.isCancelled { await action() }
+            }
+        }
+    }
 
     private func commitText() async -> Bool {
         for element in model.elements {
@@ -116,7 +131,7 @@ struct EditorView: View {
     var body: some View {
         Form {
             Section {
-                if let image = model.preview {
+                if loaded, let image = model.preview {
                     Image(decorative: image, scale: 1).resizable().interpolation(.none).scaledToFit()
                         .accessibilityLabel("Preview of \(model.openName)")
                 } else {
@@ -124,19 +139,19 @@ struct EditorView: View {
                 }
             }
             Section("Text") {
-                ForEach(model.elements.filter { ["Text", "ArcText", "Barcode", "Qr"].contains($0.kind) }) { element in
+                ForEach((loaded ? model.elements : []).filter { ["Text", "ArcText", "Barcode", "Qr"].contains($0.kind) }) { element in
                     TextField(element.kind, text: Binding(
                         get: { edits[element.id] ?? element.content },
                         set: { edits[element.id] = $0 }
                     ), axis: .vertical)
-                    .onSubmit { Task { _ = await commitText() } }
+                    .onSubmit { submit {} }
                     .submitLabel(.done)
                 }
             }
             Section("Print") {
                 Stepper("Copies: \(copies)", value: $copies, in: 1...999)
                 Button {
-                    Task { if await commitText() { await model.print(copies: copies) } }
+                    submit { await model.print(copies: copies) }
                 } label: {
                     Label(printer.connected ? "Print on \(printer.name)" : "Print (connect a printer first)", systemImage: "printer")
                 }
@@ -144,10 +159,20 @@ struct EditorView: View {
                 if printer.progress > 0 && printer.progress < 1 { ProgressView(value: printer.progress) }
             }
         }
-        .navigationTitle(model.openName)
+        .disabled(!loaded || model.documentBusy)
+        .navigationTitle(loaded ? model.openName : label.name)
+        #if os(iOS)
+        .navigationBarBackButtonHidden(model.documentBusy)
+        #endif
+        .task(id: label.id) {
+            loaded = false
+            edits.removeAll()
+            await model.withDocument { loaded = await model.open(label) }
+            if !loaded && !Task.isCancelled { dismiss() }
+        }
         .toolbar {
-            Button("Save") { Task { if await commitText() { await model.save() } } }
-                .disabled(model.busy)
+            Button("Save") { submit { _ = await model.save() } }
+                .disabled(!loaded || model.documentBusy || model.busy)
         }
     }
 }
@@ -189,6 +214,7 @@ struct PrintersView: View {
                     }
                 }
             }
+            .disabled(model.documentBusy || printer.sending)
             .navigationTitle("Printers")
         }
     }
@@ -227,7 +253,11 @@ struct AccountView: View {
                         }
                         if ownServer || model.defaultServer.isEmpty {
                             HStack {
-                                TextField("192.168.1.20:3210", text: $address).textInputAutocapitalization(.never).keyboardType(.URL).autocorrectionDisabled()
+                                TextField("192.168.1.20:3210", text: $address)
+                                #if os(iOS)
+                                .textInputAutocapitalization(.never).keyboardType(.URL)
+                                #endif
+                                .autocorrectionDisabled()
                                 Button("Use") { Task { await model.setServer(address) } }.disabled(address.isEmpty)
                             }
                             Text(model.server.isEmpty ? "Run your own LL Studio server, then enter its address." : "Signing in to \(model.server)")
@@ -235,11 +265,19 @@ struct AccountView: View {
                         }
                     }
                     Section(resetting > 0 ? "Reset your password" : (creating ? "Create an account" : "Sign in")) {
-                        TextField("Email", text: $email).textInputAutocapitalization(.never).keyboardType(.emailAddress).autocorrectionDisabled()
+                        TextField("Email", text: $email)
+                                #if os(iOS)
+                                .textInputAutocapitalization(.never).keyboardType(.emailAddress)
+                                #endif
+                                .autocorrectionDisabled()
                         if resetting == 1 {
                             Button("Email me a code") { Task { if await model.requestReset(email: email) { resetting = 2 } } }
                         } else if resetting == 2 {
-                            TextField("Code from the email", text: $code).keyboardType(.numberPad)
+                            TextField("Code from the email", text: $code)
+                                #if os(iOS)
+                                .keyboardType(.numberPad)
+                                #endif
+
                             SecureField("New password", text: $password)
                             Button("Set password and sign in") { Task { await model.resetPassword(email: email, code: code, password: password); resetting = 0 } }
                                 .disabled(code.count < 6 || password.count < 8)

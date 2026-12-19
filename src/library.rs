@@ -115,7 +115,9 @@ fn search_text(project: &Project) -> String {
     out
 }
 
-#[derive(Serialize, Deserialize, Default)]
+mod storage;
+
+#[derive(Clone, Serialize, Deserialize, Default)]
 struct Index {
     version: u32,
     templates: Vec<Meta>,
@@ -124,6 +126,8 @@ struct Index {
 pub struct Library {
     dir: PathBuf,
     index: Index,
+    hash: Option<[u8; 32]>,
+    warning: Option<String>,
     /// New labels are kept in the cloud from the start (in a team they are the team's).
     pub share_new: bool,
 }
@@ -166,16 +170,30 @@ pub fn default_dir() -> PathBuf {
 impl Library {
     pub fn open(dir: PathBuf) -> Result<Self, String> {
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let index = std::fs::read(dir.join("index.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or(Index {
-                version: 1,
-                templates: Vec::new(),
-            });
-        let mut library = Self { dir, index, share_new: false };
+        let (index, hash) = match Self::read(&dir) {
+            Ok(state) => state,
+            Err(e) => return Ok(Self::read_only(dir, e)),
+        };
+        let mut library = Self {
+            dir,
+            index,
+            hash,
+            warning: None,
+            share_new: false,
+        };
         library.backfill_search_text();
         Ok(library)
+    }
+
+    pub(crate) fn read_only(dir: PathBuf, reason: String) -> Self {
+        let warning = format!("{reason} Templates is read-only. Back up the folder and reopen the app. Use Save As for a separate copy.");
+        Self {
+            index: Self::fallback(&dir),
+            dir,
+            warning: Some(warning),
+            hash: None,
+            share_new: false,
+        }
     }
 
     /// Libraries from before search covered label contents get their text added once.
@@ -187,28 +205,27 @@ impl Library {
             .filter(|m| !m.deleted && m.text.is_empty())
             .map(|m| m.id.clone())
             .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let mut next = self.index.clone();
         let mut changed = false;
         for id in missing {
             if let Ok(project) = self.load(&id) {
                 let text = search_text(&project);
-                if let Some(m) = self.index.templates.iter_mut().find(|m| m.id == id) {
+                if let Some(m) = next.templates.iter_mut().find(|m| m.id == id) {
                     m.text = if text.is_empty() { " ".into() } else { text };
                     changed = true;
                 }
             }
         }
         if changed {
-            let _ = self.write_index();
+            let _ = self.commit(next, None);
         }
     }
 
     pub fn dir(&self) -> &Path {
         &self.dir
-    }
-
-    fn write_index(&self) -> Result<(), String> {
-        let json = serde_json::to_vec_pretty(&self.index).map_err(|e| e.to_string())?;
-        formats::write_atomic(&self.dir.join("index.json"), &json)
     }
 
     /// Visible templates, most recently changed first.
@@ -267,8 +284,31 @@ impl Library {
         let mut copy = project.clone();
         copy.wdfx_meta.retain(|k, _| !k.starts_with("bt"));
         let json = serde_json::to_vec(&copy).map_err(|e| e.to_string())?;
-        formats::write_atomic(&self.project_path(&id), &json)?;
+        let meta = Self::metadata(id.clone(), project, source, self.share_new);
+        let meta = if let Some(old) = self.get(&id) {
+            Meta {
+                created: old.created,
+                revision: old.revision + 1,
+                format: if meta.source.is_some() {
+                    meta.format
+                } else {
+                    old.format.clone()
+                },
+                source: meta.source.or_else(|| old.source.clone()),
+                cloud: old.cloud,
+                synced: old.synced,
+                favourite: old.favourite,
+                ..meta
+            }
+        } else {
+            meta
+        };
+        self.put(meta, Some(&json))?;
         let _ = self.write_thumbnail(&id, project, font);
+        Ok(id)
+    }
+
+    fn metadata(id: String, project: &Project, source: Option<&Path>, share_new: bool) -> Meta {
         let format = source
             .map(|s| match formats::Format::of(s) {
                 formats::Format::Btw => "btw",
@@ -279,7 +319,7 @@ impl Library {
             .unwrap_or("lsp")
             .to_string();
         let t = now();
-        let meta = Meta {
+        Meta {
             id: id.clone(),
             name: if project.name.trim().is_empty() {
                 source
@@ -300,36 +340,11 @@ impl Library {
             objects: project.elements.len(),
             deleted: false,
             text: search_text(project),
-            cloud: self.share_new,
+            cloud: share_new,
             synced: 0,
             stamp: now_ms(),
             favourite: false,
-        };
-        match self.index.templates.iter_mut().find(|m| m.id == id) {
-            Some(old) => {
-                let created = old.created;
-                let revision = old.revision + 1;
-                let source = meta.source.clone().or(old.source.clone());
-                let format = if meta.source.is_some() {
-                    meta.format.clone()
-                } else {
-                    old.format.clone()
-                };
-                *old = Meta {
-                    created,
-                    revision,
-                    source,
-                    format,
-                    cloud: old.cloud,
-                    synced: old.synced,
-                    favourite: old.favourite,
-                    ..meta
-                };
-            }
-            None => self.index.templates.push(meta),
         }
-        self.write_index()?;
-        Ok(id)
     }
 
     fn write_thumbnail(&self, id: &str, project: &Project, font: &FontArc) -> Result<(), String> {
@@ -376,8 +391,11 @@ impl Library {
     }
 
     pub fn load(&self, id: &str) -> Result<Project, String> {
-        let bytes =
-            std::fs::read(self.project_path(id)).map_err(|e| format!("Template file: {e}"))?;
+        Self::load_file(&self.project_path(id))
+    }
+
+    fn load_file(path: &Path) -> Result<Project, String> {
+        let bytes = std::fs::read(path).map_err(|e| format!("Template file: {e}"))?;
         let mut project: Project =
             serde_json::from_slice(&bytes).map_err(|e| format!("Template file: {e}"))?;
         project.normalize();
@@ -390,15 +408,13 @@ impl Library {
         project.name = name.to_string();
         project.tag = tag.to_string();
         let json = serde_json::to_vec(&project).map_err(|e| e.to_string())?;
-        formats::write_atomic(&self.project_path(id), &json)?;
-        if let Some(m) = self.index.templates.iter_mut().find(|m| m.id == id) {
-            m.name = name.to_string();
-            m.tag = tag.to_string();
-            m.modified = now();
-            m.stamp = now_ms();
-            m.revision += 1;
-        }
-        self.write_index()
+        let mut meta = self.get(id).cloned().ok_or("No such template")?;
+        meta.name = name.to_owned();
+        meta.tag = tag.to_owned();
+        meta.modified = now();
+        meta.stamp = now_ms();
+        meta.revision += 1;
+        self.put(meta, Some(&json))
     }
 
     pub fn duplicate(&mut self, id: &str, font: &FontArc) -> Result<String, String> {
@@ -412,15 +428,14 @@ impl Library {
 
     /// Removes the files and keeps a tombstone in the index.
     pub fn delete(&mut self, id: &str) -> Result<(), String> {
-        let _ = std::fs::remove_file(self.project_path(id));
-        let _ = std::fs::remove_file(self.thumbnail_path(id));
-        if let Some(m) = self.index.templates.iter_mut().find(|m| m.id == id) {
-            m.deleted = true;
-            m.modified = now();
-            m.stamp = now_ms();
-            m.revision += 1;
-        }
-        self.write_index()
+        let Some(mut m) = self.get(id).cloned() else {
+            return Ok(());
+        };
+        m.deleted = true;
+        m.modified = now();
+        m.stamp = now_ms();
+        m.revision += 1;
+        self.put(m, None)
     }
 
     // ---------------- cloud sync ----------------
@@ -441,55 +456,41 @@ impl Library {
 
     /// Chooses whether a template is kept in the cloud.
     pub fn set_cloud(&mut self, id: &str, on: bool) -> Result<(), String> {
-        let m = self
-            .index
-            .templates
-            .iter_mut()
-            .find(|m| m.id == id && !m.deleted)
-            .ok_or("No such template")?;
+        let mut m = self.get(id).cloned().ok_or("No such template")?;
         if m.cloud != on {
             m.cloud = on;
             m.stamp = now_ms();
         }
-        self.write_index()
+        self.put(m, None)
     }
 
     pub fn set_favourite(&mut self, id: &str, on: bool) -> Result<(), String> {
-        let m = self
-            .index
-            .templates
-            .iter_mut()
-            .find(|m| m.id == id && !m.deleted)
-            .ok_or("No such template")?;
+        let mut m = self.get(id).cloned().ok_or("No such template")?;
         m.favourite = on;
-        self.write_index()
+        self.put(m, None)
     }
 
     /// The next account has no claim on local uploads or tombstones. Previously
     /// downloaded team labels still go through the workspace access check.
     pub(crate) fn detach_personal(&mut self, from_team: bool) -> Result<(), String> {
-        let mut next = self.index.templates.clone();
-        for m in &mut next {
+        let mut next = self.index.clone();
+        for m in &mut next.templates {
             if from_team && m.cloud && !m.deleted && m.synced != 0 && m.synced == m.revision {
                 continue;
             }
             m.cloud = false;
             m.synced = 0;
         }
-        let old = std::mem::replace(&mut self.index.templates, next);
-        if let Err(e) = self.write_index() {
-            self.index.templates = old;
-            return Err(e);
-        }
-        Ok(())
+        self.commit(next, None)
     }
 
     /// Records that the cloud now holds `revision` of a template (0: it holds none).
     pub fn mark_synced(&mut self, id: &str, revision: u64) -> Result<(), String> {
-        if let Some(m) = self.index.templates.iter_mut().find(|m| m.id == id) {
-            m.synced = revision;
-        }
-        self.write_index()
+        let Some(mut m) = self.index.templates.iter().find(|m| m.id == id).cloned() else {
+            return Ok(());
+        };
+        m.synced = revision;
+        self.put(m, None)
     }
 
     /// Stores a template that arrived from another device under its own id.
@@ -504,8 +505,6 @@ impl Library {
             serde_json::from_slice(bytes).map_err(|e| format!("Template from the cloud: {e}"))?;
         project.normalize();
         project.validate()?;
-        formats::write_atomic(&self.project_path(id), bytes)?;
-        let _ = self.write_thumbnail(id, &project, font);
         let old = self.index.templates.iter().find(|m| m.id == id).cloned();
         let revision = old.as_ref().map_or(1, |m| m.revision + 1);
         let meta = Meta {
@@ -534,16 +533,14 @@ impl Library {
             stamp,
             favourite: old.as_ref().is_some_and(|m| m.favourite),
         };
-        match self.index.templates.iter_mut().find(|m| m.id == id) {
-            Some(slot) => *slot = meta,
-            None => self.index.templates.push(meta),
-        }
-        self.write_index()
+        self.put(meta, Some(bytes))?;
+        let _ = self.write_thumbnail(id, &project, font);
+        Ok(())
     }
 
     /// A template was deleted on another device (`keep`: only taken out of the cloud).
     pub fn apply_remote_delete(&mut self, id: &str, stamp: u64, keep: bool) -> Result<(), String> {
-        let Some(m) = self.index.templates.iter_mut().find(|m| m.id == id) else {
+        let Some(mut m) = self.index.templates.iter().find(|m| m.id == id).cloned() else {
             return Ok(());
         };
         if keep || m.deleted {
@@ -555,10 +552,8 @@ impl Library {
             m.stamp = stamp;
             m.revision += 1;
             m.synced = m.revision;
-            let _ = std::fs::remove_file(self.project_path(id));
-            let _ = std::fs::remove_file(self.thumbnail_path(id));
         }
-        self.write_index()
+        self.put(m, None)
     }
 
     /// Imports files into the library; returns (imported, errors).
@@ -586,6 +581,104 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ls-library-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         Library::open(dir).unwrap()
+    }
+
+    #[test]
+    fn damaged_and_missing_indexes_keep_the_last_good_copy_read_only() {
+        let font = crate::render::load_font().unwrap();
+        let mut lib = temp_library("damaged-index");
+        let id = lib.store(&Project::default(), None, None, &font).unwrap();
+        lib.set_favourite(&id, true).unwrap();
+        lib.set_cloud(&id, true).unwrap();
+        let path = lib.dir.join("index.json");
+        std::fs::write(&path, b"broken").unwrap();
+        for damaged in [true, false] {
+            if !damaged {
+                std::fs::remove_file(&path).unwrap();
+            }
+            let mut recovered = Library::open(lib.dir.clone()).unwrap();
+            assert!(recovered.warning().is_some());
+            assert!(recovered.get(&id).unwrap().favourite);
+            assert!(!recovered.get(&id).unwrap().cloud);
+            assert!(recovered.load(&id).is_ok());
+            assert!(recovered
+                .store(&Project::default(), None, None, &font)
+                .is_err());
+            assert!(recovered.delete(&id).is_err());
+            assert!(lib.project_path(&id).is_file());
+            assert_eq!(path.exists(), damaged);
+            if damaged {
+                assert_eq!(std::fs::read(&path).unwrap(), b"broken");
+            }
+        }
+    }
+
+    #[test]
+    fn legacy_library_seeds_backup_and_can_recover_without_it() {
+        let font = crate::render::load_font().unwrap();
+        let mut lib = temp_library("legacy-index");
+        let id = lib.store(&Project::default(), None, None, &font).unwrap();
+        let backup = lib.dir.join("index.backup.json");
+        std::fs::remove_file(&backup).unwrap();
+        assert!(Library::open(lib.dir.clone()).unwrap().warning().is_none());
+        assert!(backup.is_file());
+        std::fs::remove_file(&backup).unwrap();
+        std::fs::write(lib.dir.join("index.json"), b"bad").unwrap();
+        std::fs::write(lib.dir.join("broken.lsp"), b"bad").unwrap();
+        let recovered = Library::open(lib.dir.clone()).unwrap();
+        assert!(recovered.warning().is_some());
+        assert_eq!(recovered.list().len(), 1);
+        assert_eq!(recovered.list()[0].id, id);
+        assert!(recovered.load(&id).is_ok());
+        assert!(!backup.exists());
+    }
+
+    #[test]
+    fn failed_index_writes_keep_old_metadata_and_project_bytes() {
+        let font = crate::render::load_font().unwrap();
+        let mut lib = temp_library("index-rollback");
+        let mut p = Project::default();
+        p.name = "Before".into();
+        let id = lib.store(&p, None, None, &font).unwrap();
+        let before = std::fs::read(lib.project_path(&id)).unwrap();
+        // A directory blocks creation of the temporary index even as an administrator.
+        std::fs::create_dir(lib.dir.join("index.json.tmp")).unwrap();
+        assert!(lib.rename(&id, "After", "tag").is_err());
+        assert!(lib.set_cloud(&id, true).is_err());
+        assert!(lib.delete(&id).is_err());
+        assert!(lib.apply_remote_delete(&id, 50, false).is_err());
+        p.name = "Remote".into();
+        assert!(lib
+            .apply_remote(&id, &serde_json::to_vec(&p).unwrap(), 50, &font)
+            .is_err());
+        assert!(lib.store(&p, None, None, &font).is_err());
+        assert_eq!(lib.list().len(), 1);
+        assert_eq!(lib.get(&id).unwrap().name, "Before");
+        assert!(!lib.get(&id).unwrap().cloud);
+        assert_eq!(std::fs::read(lib.project_path(&id)).unwrap(), before);
+        let reopened = Library::open(lib.dir.clone()).unwrap();
+        assert_eq!(reopened.load(&id).unwrap().name, "Before");
+        assert_eq!(reopened.get(&id).unwrap().revision, 1);
+        assert_eq!(
+            std::fs::read_dir(lib.dir())
+                .unwrap()
+                .flatten()
+                .filter(|f| f.path().extension().is_some_and(|e| e == "lsp"))
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn stale_window_cannot_undo_another_windows_changes() {
+        let font = crate::render::load_font().unwrap();
+        let mut first = temp_library("window-conflict");
+        let id = first.store(&Project::default(), None, None, &font).unwrap();
+        let mut second = Library::open(first.dir.clone()).unwrap();
+        first.rename(&id, "Saved elsewhere", "").unwrap();
+        assert!(second.rename(&id, "Stale edit", "").is_err());
+        assert!(second.delete(&id).is_err());
+        assert_eq!(first.load(&id).unwrap().name, "Saved elsewhere");
     }
 
     #[test]
@@ -625,7 +718,7 @@ mod tests {
         }
         // Older index entries without text get it on the next open.
         lib.index.templates[0].text.clear();
-        lib.write_index().unwrap();
+        lib.commit(lib.index.clone(), None).unwrap();
         let reopened = Library::open(lib.dir().to_path_buf()).unwrap();
         assert!(reopened.get(&id).unwrap().matches("india"));
     }
@@ -671,7 +764,9 @@ mod tests {
     fn importing_the_same_file_twice_updates_one_entry() {
         let font = crate::render::load_font().unwrap();
         let mut lib = temp_library("import");
-        let Some(sample) = crate::fixtures::path("btw/Yellow-Yellow.btw") else { return };
+        let Some(sample) = crate::fixtures::path("btw/Yellow-Yellow.btw") else {
+            return;
+        };
         let (ok, errors) = lib.import_files(&[sample.clone(), sample.clone()], &font);
         assert_eq!((ok, errors.len()), (2, 0));
         let list = lib.list();
