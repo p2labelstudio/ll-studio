@@ -27,14 +27,15 @@ struct FoundPrinter: Identifiable, Hashable {
 }
 
 enum BleError: LocalizedError {
-    case off, notConnected, noChannel, disconnected, stalled
+    case off, notConnected, noChannel, disconnected, stalled, busy
     var errorDescription: String? {
         switch self {
         case .off: return "Bluetooth is off or not allowed for LL Studio (Settings › LL Studio)."
         case .notConnected: return "Connect a printer first."
         case .noChannel: return "This device has no printer data channel LL Studio knows."
         case .disconnected: return "The printer disconnected."
-        case .stalled: return "The printer stopped accepting data."
+        case .stalled: return "Printer acknowledgement timed out. Check the printed labels before retrying."
+        case .busy: return "A printer operation is already in progress."
         }
     }
 }
@@ -56,6 +57,9 @@ final class BlePrinter: NSObject, ObservableObject {
     @Published var found: [FoundPrinter] = []
     @Published var scanning = false
     @Published var connected = false
+    @Published private(set) var sending = false
+    private(set) var connection = UUID()
+    private var writeTimeout: Task<Void, Never>?
     @Published var name = ""
     @Published var progress: Double = 0
     @Published var language: PrinterLanguage = .tspl
@@ -89,8 +93,13 @@ final class BlePrinter: NSObject, ObservableObject {
     }
 
     func connect(_ printer: FoundPrinter) async throws {
+        guard !sending, !connected, connectWait == nil else { throw BleError.busy }
         guard let p = peripherals[printer.id] else { throw BleError.notConnected }
         stopScan()
+        connection = UUID()
+        channel = nil
+        creditSeen = false
+        creditCount = 0
         peripheral = p
         p.delegate = self
         name = printer.name
@@ -103,7 +112,16 @@ final class BlePrinter: NSObject, ObservableObject {
         connected = true
     }
 
+    private func finishWrite(_ error: Error?) {
+        writeTimeout?.cancel()
+        writeTimeout = nil
+        let waiting = writeWait
+        writeWait = nil
+        if let error { waiting?.resume(throwing: error) } else { waiting?.resume() }
+    }
+
     func disconnect() {
+        finishWrite(BleError.disconnected)
         if let p = peripheral { central.cancelPeripheralConnection(p) }
         connected = false
         channel = nil
@@ -112,7 +130,13 @@ final class BlePrinter: NSObject, ObservableObject {
     /// Sends a print job: paced and credit-controlled for Dothantech, as fast as the link
     /// allows otherwise.
     func send(_ job: Data) async throws {
+        guard !sending else { throw BleError.busy }
         guard let p = peripheral, let target = channel, connected else { throw BleError.notConnected }
+        sending = true
+        defer {
+            sending = false
+            progress = 0
+        }
         let paced = language == .dothan
         let mtu = p.maximumWriteValueLength(for: .withResponse)
         let chunk = paced ? min(max(mtu, 20), 180) : min(max(mtu, 20), 509)
@@ -127,6 +151,7 @@ final class BlePrinter: NSObject, ObservableObject {
             if usesCredits && creditSeen {
                 var waited = 0
                 while creditCount <= 0 {
+                    guard connected else { throw BleError.disconnected }
                     try await Task.sleep(nanoseconds: 2_000_000)
                     waited += 2
                     if waited > 15_000 { throw BleError.stalled }
@@ -137,6 +162,13 @@ final class BlePrinter: NSObject, ObservableObject {
             let part = job.subdata(in: sent..<end)
             try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
                 writeWait = c
+                writeTimeout = Task { @MainActor [weak self] in
+                    do { try await Task.sleep(nanoseconds: 15_000_000_000) }
+                    catch { return }
+                    guard !Task.isCancelled, let self, self.writeWait != nil else { return }
+                    self.finishWrite(BleError.stalled)
+                    self.disconnect()
+                }
                 p.writeValue(part, for: target, type: .withResponse)
             }
             if paced { try await Task.sleep(nanoseconds: 15_000_000) }
@@ -174,9 +206,12 @@ extension BlePrinter: CBCentralManagerDelegate, CBPeripheralDelegate {
 
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         Task { @MainActor in
+            guard peripheral === self.peripheral else { return }
             connected = false
-            writeWait?.resume(throwing: BleError.disconnected)
-            writeWait = nil
+            channel = nil
+            finishWrite(BleError.disconnected)
+            connectWait?.resume(throwing: BleError.disconnected)
+            connectWait = nil
         }
     }
 
@@ -186,6 +221,7 @@ extension BlePrinter: CBCentralManagerDelegate, CBPeripheralDelegate {
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         Task { @MainActor in
+            guard peripheral === self.peripheral, connectWait != nil else { return }
             for c in service.characteristics ?? [] {
                 if c.uuid == Self.credits { peripheral.setNotifyValue(true, for: c) }
                 if Self.known.contains(where: { $0.0 == service.uuid && $0.1 == c.uuid }) { channel = c }
@@ -199,10 +235,11 @@ extension BlePrinter: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard characteristic.uuid == Self.credits, let v = characteristic.value, v.count >= 2, v[0] == 1 else { return }
+        guard let v = characteristic.value, v.count >= 2, v[0] == 1 else { return }
         // [1, n]: n more packets may be sent.
         let n = Int(v[1])
         Task { @MainActor in
+            guard peripheral === self.peripheral, characteristic.uuid == Self.credits else { return }
             creditCount += n
             creditSeen = true
         }
@@ -210,8 +247,8 @@ extension BlePrinter: CBCentralManagerDelegate, CBPeripheralDelegate {
 
     nonisolated func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         Task { @MainActor in
-            if let error { writeWait?.resume(throwing: error) } else { writeWait?.resume() }
-            writeWait = nil
+            guard peripheral === self.peripheral, characteristic === channel else { return }
+            finishWrite(error)
         }
     }
 }

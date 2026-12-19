@@ -283,7 +283,7 @@ impl Usage {
                     ui.label(format!("•  {line}"));
                 }
                 ui.add_space(4.);
-                ui.label(RichText::new("No label contents, file values, passwords or printer addresses. Change this in Templates › Account at any time.").color(pal.muted));
+                ui.label(RichText::new("No label contents, file values, passwords or printer addresses. Change this in Profile › Account at any time.").color(pal.muted));
                 ui.add_space(8.);
                 ui.horizontal(|ui| {
                     if theme::primary_button(ui, None, "Yes, share usage data").clicked() {

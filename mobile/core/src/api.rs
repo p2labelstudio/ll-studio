@@ -27,6 +27,7 @@ fn fresh(project: Project) -> Doc {
 impl Engine {
     pub fn call(&mut self, method: &str, args: &Value) -> Result<Value, String> {
         match method {
+            "library_status" => Ok(json!({ "warning": self.library.warning() })),
             // A remote change may arrive after the person started editing or
             // opened a different label. Recheck both under the engine lock.
             "refresh_open" => {

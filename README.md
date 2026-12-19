@@ -119,7 +119,7 @@ backups and upgrades: [server/README.md](server/README.md) or
   Ready-made; the same catalogue is in the phone app (`src/catalog.rs`).
 - **Account (optional).** Sign in to your own server (or LL Studio Cloud) and chosen
   labels, printers, print history, data files and the light/dark setting stay the same
-  on every PC and phone. Templates › Account. See [docs/SYNC.md](docs/SYNC.md).
+  on every PC and phone. Profile › Account. See [docs/SYNC.md](docs/SYNC.md).
 - **Borders and fonts.** 33 border styles in seven groups (Insert › border button), and
   a font library of open-licence fonts added with one click (Font › Get more fonts…).
 
@@ -143,7 +143,7 @@ backups and upgrades: [server/README.md](server/README.md) or
 
 ## Using it
 
-Run `dist\LL Studio.exe`, or drop a `.btw`, `.wdfx`, `.lsp` or data file onto the window.
+Run `dist\builds\community\windows\LL Studio.exe`, or drop a `.btw`, `.wdfx`, `.lsp` or data file onto the window.
 
 **Printing one by one.** Print opens as a panel beside the label, which stays on screen as the
 preview. Step through records with the arrows beside the label (or Page Up / Page Down) and
@@ -194,9 +194,9 @@ say they were skipped; see `src/fixtures.rs`.
 ```sh
 cargo test                            # library, format, scan and off-screen UI tests
 cargo run --release --bin bench       # compatibility + performance benchmark
-.\build.ps1                           # Windows: tests, release build, dist\community\
-sh tools/linux/build.sh               # Linux (in Docker, from any OS): dist/linux/community/
-.\mobile\build.ps1                    # Android APKs: dist\mobile\community\
+.\build.ps1                           # Windows: tests, release build, dist\builds\community\windows\
+sh tools/linux/build.sh               # Linux (in Docker, from any OS): dist/builds/community/linux/
+.\mobile\build.ps1                    # Android APKs: dist\builds\community\android\release\
 sh mobile/ios/scripts/test-linux.sh   # iPhone engine and Swift wrapper tests (Docker)
 ```
 

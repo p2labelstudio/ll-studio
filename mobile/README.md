@@ -48,7 +48,7 @@ Engine calls beyond the first set go through one JNI method, `Core.call(name, js
 ## Build
 
 ```powershell
-mobile\build.ps1            # release APKs into dist\mobile\
+mobile\build.ps1            # release APKs into dist\builds\community\android\release\
 mobile\build.ps1 -Debug
 ```
 

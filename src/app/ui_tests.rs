@@ -698,13 +698,14 @@ fn ready_made_templates_stars_cloud_and_account_page() {
         .is_some_and(|m| m.error && m.text.contains("Sign in")));
 
     // The account page offers sign-in and never contacts the service by itself.
-    h.get_by_label("Account").click();
+    assert!(h.query_by_label("Account").is_none());
+    h.get_by_label("Account and settings").simulate_click();
     h.run_steps(4);
     assert!(!h.state().cloud.signed_in() && !h.state().cloud.busy());
     h.get_by_label("New here? Create an account")
         .simulate_click();
     h.run_steps(4);
-    shot(&mut h, "21-templates-account");
+    shot(&mut h, "21-profile-account");
     h.get_by_label("I already have an account");
 }
 
@@ -788,8 +789,15 @@ fn plan_window_team_and_printer_limit() {
         h.state().cloud.plan().title(),
         "Business trial · 9 days left"
     );
-    h.state_mut().plans.show_tab(plan_ui::Tab::Plan);
+    h.get_by_label("Account and settings").simulate_click();
     h.run_steps(8);
+    h.get_by_label("Sync now");
+    h.get_by_label("Restart the guide");
+    h.get_by_label("Cloud totals are unavailable until sync completes.");
+    shot(&mut h, "16-profile-account");
+    h.get_by_label("Plan & usage").simulate_click();
+    h.run_steps(8);
+    assert!(h.state().plans.tab == plan_ui::Tab::Plan);
     shot(&mut h, "16-plan-usage");
     h.state_mut().plans.show_tab(plan_ui::Tab::Team);
     let team = serde_json::json!({
@@ -1263,9 +1271,12 @@ fn toolbar_sync_opens_account_and_document_changes_clear_print_inputs() {
     let mut h = harness(None);
     h.state_mut().start.open = false;
     h.run_steps(4);
+    let before = h.state().tab;
     h.get_by_label("Sync").simulate_click();
     h.run_steps(4);
-    assert!(h.state().tab == RightTab::Templates);
+    assert!(h.state().tab == before);
+    assert!(h.state().plans.open && h.state().plans.tab == plan_ui::Tab::Account);
+    assert!(h.query_by_label("Team").is_none());
     h.get_by_label("One account keeps your labels, printers and print history the same on this PC and in LL Studio on your phone.");
     let app = h.state_mut();
     app.print.copies = 3;
@@ -1358,4 +1369,53 @@ fn guide_steps_and_skip_do_not_replace_a_label() {
     h.get_by_label("Check for updates");
     shot(&mut h, "editor-update-link");
     let _ = std::fs::remove_file(dir.join("telemetry.json"));
+}
+
+#[test]
+fn failed_open_after_dont_save_preserves_the_draft() {
+    let _gpu = gpu();
+    let mut h = harness(None);
+    let app = h.state_mut();
+    app.start.open = false;
+    app.cloud.usage.guide = None;
+    app.doc.edit().name = "Keep this draft".into();
+    app.guarded(Pending::Open(Some(app.library.dir().join("not-present.lsp"))));
+    h.run_steps(5);
+    h.get_by_label("Don't save").simulate_click();
+    h.run_steps(5);
+    assert!(h.state().pending.is_none());
+    assert!(h.state().doc.is_dirty());
+    assert_eq!(h.state().doc.project.name, "Keep this draft");
+}
+
+#[test]
+fn cached_draft_only_restores_matching_valid_identity() {
+    #[derive(Default)]
+    struct Cache(std::collections::HashMap<String, String>);
+    impl eframe::Storage for Cache {
+        fn get_string(&self, key: &str) -> Option<String> { self.0.get(key).cloned() }
+        fn set_string(&mut self, key: &str, value: String) { self.0.insert(key.to_owned(), value); }
+        fn flush(&mut self) {}
+    }
+    let mut cache = Cache::default();
+    let dir = std::env::temp_dir().join(format!("ll-draft-cache-{}", std::process::id()));
+    let mut library = crate::library::Library::open(dir).unwrap();
+    let project = Project::default();
+    let id = library.store(&project, None, None, &crate::render::load_font().unwrap()).unwrap();
+    let path = library.project_path(&id);
+    eframe::set_value(&mut cache, "path", &Some(&path));
+    eframe::set_value(&mut cache, "library_id", &Some(&id));
+    cache.0.insert("library_revision".into(), "1".into());
+    cache.0.insert("draft_dirty".into(), "true".into());
+    cache.0.insert("project".into(), "bad".into());
+    let invalid = restore_document(Some(&cache), &library);
+    assert!(invalid.path.is_none() && invalid.library_id.is_none() && !invalid.is_dirty());
+    eframe::set_value(&mut cache, "project", &project);
+    let valid = restore_document(Some(&cache), &library);
+    assert_eq!(valid.library_id, Some(id.clone()));
+    assert_eq!(valid.path, Some(path));
+    assert!(valid.is_dirty());
+    library.rename(&id, "Changed", "").unwrap();
+    let stale = restore_document(Some(&cache), &library);
+    assert!(stale.path.is_none() && stale.library_id.is_none() && stale.is_dirty());
 }

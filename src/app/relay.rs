@@ -200,6 +200,13 @@ fn print_claimed(
         .map_err(|e| format!("The label could not be read here: {e}"))?;
     project.normalize();
     project.validate()?;
+    let selected = relay::selection(&job.options)?;
+    selected.check_bounds(&project)?;
+    let relay::Selection {
+        pages,
+        copies,
+        alignment,
+    } = selected;
     let info = printers
         .iter()
         .find(|p| p.name == job.printer)
@@ -208,15 +215,6 @@ fn print_claimed(
     let mut calibration = profile.calibration;
     calibration.x += project.offset_x;
     calibration.y += project.offset_y;
-    let alignment = job.options["alignment"].as_bool().unwrap_or(false);
-    let pages = if alignment {
-        vec![0]
-    } else {
-        relay::pages(&job.options)
-    };
-    if pages.is_empty() {
-        return Err("Nothing to print".into());
-    }
     // The printer counts toward this account's plan, and the print goes into its log.
     let labels = pages.len()
         * if alignment {
@@ -224,13 +222,9 @@ fn print_claimed(
         } else {
             project.grid.count().max(1)
         };
-    if let Err((used, limit)) = super::print_dialog::plan_allows(
-        info,
-        &project.name,
-        labels,
-        relay::copies(&job.options),
-        Some(&job.from),
-    ) {
+    if let Err((used, limit)) =
+        super::print_dialog::plan_allows(info, &project.name, labels, copies, Some(&job.from))
+    {
         if limit == 0 {
             return Err(format!(
                 "{} was removed from the plan in the last 30 days, so it cannot print on it yet.",
@@ -245,7 +239,7 @@ fn print_claimed(
         &profile,
         &project,
         &pages,
-        relay::copies(&job.options),
+        copies,
         font,
         calibration,
         alignment,
@@ -332,6 +326,7 @@ pub fn send(
         pages.len() * copies as usize * project.grid.count().max(1)
     };
     let options: Value = json!({ "pages": pages, "copies": copies, "alignment": alignment });
+    relay::selection(&options)?.check_bounds(project)?;
     step(Step::Sending);
     // On the same network: straight there, sealed with the account's key.
     if let Some((_, key)) = cloud.lan_identity() {
@@ -354,9 +349,7 @@ pub fn send(
                     choice.device
                 ))
             }
-            crate::sync::lan::Sent::Done(Err(e)) => {
-                return Err(format!("{}: {e}", choice.device))
-            }
+            crate::sync::lan::Sent::Done(Err(e)) => return Err(format!("{}: {e}", choice.device)),
             crate::sync::lan::Sent::NotHere => {}
         }
     }

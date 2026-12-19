@@ -193,6 +193,34 @@ fn shortcut(ctx: &egui::Context, mods: Modifiers, key: Key) -> bool {
     ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(mods, key)))
 }
 
+fn restore_document(storage: Option<&dyn eframe::Storage>, library: &Library) -> Document {
+    let Some(storage) = storage else { return Document::new(Project::default()) };
+    let Some(mut project) = eframe::get_value::<Project>(storage, "project") else {
+        return Document::new(Project::default());
+    };
+    project.normalize();
+    if project.validate().is_err() {
+        return Document::new(Project::default());
+    }
+    let mut doc = Document::new(project);
+    if storage.get_string("draft_dirty").as_deref() == Some("true") {
+        doc.restore_dirty();
+    }
+    if let Some(id) = eframe::get_value::<Option<String>>(storage, "library_id").flatten() {
+        let revision = storage.get_string("library_revision").and_then(|v| v.parse().ok());
+        if library.warning().is_some() || !library.get(&id).is_some_and(|m| Some(m.revision) == revision) {
+            // Keep the draft separate from any newer file or template.
+            return doc;
+        }
+        doc.library_id = Some(id);
+    }
+    doc.path = eframe::get_value::<Option<PathBuf>>(storage, "path").flatten().filter(|p| p.is_file());
+    if doc.format() == Format::Btw {
+        doc.native_source = doc.path.clone();
+    }
+    doc
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>, ext: Box<dyn ext::Extension>) -> Self {
         let edition = ext.edition();
@@ -206,10 +234,9 @@ impl App {
             .storage
             .and_then(|s| eframe::get_value(s, "recent"))
             .unwrap_or_default();
-        let mut library = Library::open(library::default_dir())
-            .or_else(|_| Library::open(std::env::temp_dir().join("Label Studio Templates")))
-            .expect("template library folder");
-        if library.list().is_empty() && !recent.is_empty() {
+        let dir = library::default_dir();
+        let mut library = Library::open(dir.clone()).unwrap_or_else(|e| Library::read_only(dir, e));
+        if library.warning().is_none() && library.entries().is_empty() && !recent.is_empty() {
             // First run with the library: bring in files from the old recent list.
             let paths: Vec<PathBuf> = recent
                 .iter()
@@ -231,20 +258,7 @@ impl App {
         let mut canvas = Canvas::new();
         canvas.snap = get("snap").is_none_or(|v| v != "false");
         canvas.rulers = get("rulers").is_none_or(|v| v != "false");
-        let mut project: Project = cc
-            .storage
-            .and_then(|s| eframe::get_value(s, "project"))
-            .unwrap_or_default();
-        project.normalize();
-        if project.validate().is_err() {
-            project = Project::default();
-        }
-        let mut doc = Document::new(project);
-        let last_path: Option<PathBuf> = cc.storage.and_then(|s| eframe::get_value(s, "path"));
-        doc.path = last_path.clone().filter(|p| p.exists());
-        if doc.format() == Format::Btw {
-            doc.native_source = doc.path.clone();
-        }
+        let doc = restore_document(cc.storage, &library);
         let share = get("share_printers").is_none_or(|v| v != "false");
         let mut app = Self {
             ext,
@@ -315,9 +329,12 @@ impl App {
             app.tray = tray::Tray::new(&cc.egui_ctx, share);
         }
         if let Some(path) = open {
-            app.open_path(path);
-        } else if app.doc.project.elements.len() <= 1 && app.doc.path.is_none() {
+            app.guarded(Pending::Open(Some(path)));
+        } else if !app.doc.is_dirty() && app.doc.project.elements.len() <= 1 && app.doc.path.is_none() {
             app.start.open = true;
+        }
+        if let Some(warning) = app.library.warning().map(str::to_owned) {
+            app.say(warning, true);
         }
         app
     }
@@ -418,7 +435,7 @@ impl App {
         match formats::save(&path, &self.doc.project, native.as_deref(), &self.font) {
             Ok(message) => {
                 self.cloud.usage.event("label_saved", "", 0);
-                let id = self.doc.library_id.clone();
+                let id = self.doc.library_id.take();
                 let plan = self.cloud.plan().clone();
                 let mut labels = self.library.list();
                 labels.sort_by_key(|m| {
@@ -1084,23 +1101,15 @@ impl App {
                         actions.push(Action::Print);
                     }
                     ui.add_space(6.);
-                    // The plan: what it is, trial days left; opens plan, team and print log.
-                    if self.cloud.signed_in() {
-                        if theme::icon_toggle(
-                            ui,
-                            "user",
-                            "Your plan, team and print log",
-                            self.plans.open,
-                        )
-                        .clicked()
-                        {
-                            if self.plans.open {
-                                self.plans.open = false;
-                            } else {
-                                self.plans.show_tab(plan_ui::Tab::Plan);
-                                self.cloud.recheck_plan();
-                            }
+                    let account_open = self.plans.open && self.plans.tab == plan_ui::Tab::Account;
+                    if theme::icon_toggle(ui, "user", "Account and settings", account_open).clicked() {
+                        if account_open {
+                            self.plans.open = false;
+                        } else {
+                            self.plans.show_tab(plan_ui::Tab::Account);
                         }
+                    }
+                    if self.cloud.signed_in() {
                         let plan = self.cloud.plan();
                         let (text, color) = match plan.source.as_str() {
                             "trial" => (
@@ -1220,8 +1229,7 @@ impl App {
                         if signed_in {
                             self.cloud.sync_now(ctx, &self.library);
                         } else {
-                            self.tab = RightTab::Templates;
-                            self.templates.open_account();
+                            self.plans.show_tab(plan_ui::Tab::Account);
                         }
                     }
                     ui.add_space(8.);
@@ -1530,7 +1538,7 @@ impl App {
                         return; // save failed or was cancelled
                     }
                 }
-                self.doc.mark_clean();
+                // A cancelled picker or failed load leaves the current draft intact.
                 let close = matches!(pending, Pending::Close);
                 self.run_pending(pending);
                 if close {
@@ -1564,8 +1572,20 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        eframe::set_value(storage, "project", &self.doc.project);
-        eframe::set_value(storage, "path", &self.doc.path);
+        let discard = self.allow_close && self.doc.is_dirty();
+        if discard {
+            // Do not resurrect discarded edits on the next launch.
+            for key in ["project", "path", "library_id", "library_revision"] {
+                storage.set_string(key, String::new());
+            }
+        } else {
+            eframe::set_value(storage, "project", &self.doc.project);
+            eframe::set_value(storage, "path", &self.doc.path);
+            let meta = self.doc.library_id.as_deref().and_then(|id| self.library.get(id));
+            eframe::set_value(storage, "library_id", &meta.map(|m| m.id.as_str()));
+            storage.set_string("library_revision", meta.map(|m| m.revision.to_string()).unwrap_or_default());
+        }
+        storage.set_string("draft_dirty", (!discard && self.doc.is_dirty()).to_string());
         eframe::set_value(storage, "profiles", &self.print.profiles);
         eframe::set_value(storage, "print_history", &self.print.history);
         eframe::set_value(storage, "printer", &self.print.printer);
@@ -1954,10 +1974,7 @@ impl eframe::App for App {
             self.set_record(page);
         }
         {
-            let handle = self.cloud.handle();
-            let plan = self.cloud.plan().clone();
-            let details = self.cloud.plan_details().cloned();
-            self.plans.window(ctx, &handle, &plan, details.as_ref(), &mut *self.ext);
+            self.plans.window(ctx, &mut self.cloud, &self.library, &mut *self.ext);
             if std::mem::take(&mut self.plans.plan_changed) {
                 self.cloud.reload_plan();
                 // Another team's labels, perhaps.

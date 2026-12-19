@@ -55,6 +55,7 @@ pub struct CloudPanel {
     pub share: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     last_attempt: Instant,
     next_receive: Instant,
+    sync_paused: bool,
     receive_backoff: u64,
     saved: std::collections::VecDeque<String>,
     pub updated_labels: Vec<String>,
@@ -184,6 +185,7 @@ impl CloudPanel {
             summary: None,
             share: None,
             last_attempt: Instant::now() - Duration::from_secs(3600),
+            sync_paused: false,
             next_receive: Instant::now() + Duration::from_secs(8),
             receive_backoff: 0,
             saved: Default::default(),
@@ -488,6 +490,14 @@ impl CloudPanel {
         if self.busy() || !self.signed_in() {
             return;
         }
+        if let Err(error) = library.check_current() {
+            self.sync_paused = true;
+            self.manual_sync = false;
+            self.note = Some((error, true));
+            self.saved.clear();
+            return;
+        }
+        self.sync_paused = false;
         // Printers the phone can also use travel with the account.
         // One someone saved already, here or on another device, stays as it is.
         let known: Vec<String> = self.cloud().list(PRINTER).iter().filter_map(|(_, b)| local_address(b)).collect();
@@ -606,6 +616,17 @@ impl CloudPanel {
         if !self.signed_in {
             self.saved.clear();
         } else if !self.busy() {
+            // Never read the index on every repaint. Check only when a saved
+            // label or a receive request would otherwise leave the device.
+            if !self.sync_paused && (!self.saved.is_empty() || Instant::now() >= self.next_receive) {
+                if let Err(error) = library.check_current() {
+                    self.sync_paused = true;
+                    self.note = Some((error, true));
+                }
+            }
+            if self.sync_paused {
+                self.saved.clear();
+            }
             while let Some(id) = self.saved.pop_front() {
                 let outgoing = self.cloud().saved_label(library, &id);
                 if !outgoing.is_empty() {
@@ -617,6 +638,8 @@ impl CloudPanel {
                 if self.plan_checked.is_none_or(|t| t.elapsed() > PLAN_EVERY) {
                     self.plan_checked = Some(Instant::now());
                     self.spawn("", ctx, |cloud| Done::Plan(cloud.refresh_plan(&UreqHttp)));
+                } else if self.sync_paused {
+                    // Manual Sync rechecks the snapshot. Account operations still run.
                 } else if self.last_attempt.elapsed() >= wait {
                     self.sync(ctx, library);
                 } else if Instant::now() >= self.next_receive {
@@ -762,9 +785,9 @@ impl CloudPanel {
         }
     }
 
-    /// The account page inside the Templates tab; scrolls when the window is short.
+    /// The profile window provides the scroll area for each tab.
     pub fn ui(&mut self, ui: &mut egui::Ui, library: &Library) {
-        self.ui_with(ui, library, &mut |_, _| {});
+        self.page(ui, library, &mut |_, _| {});
     }
 
     /// The same, with an edition's other sign-in methods drawn under the password form
@@ -895,6 +918,29 @@ impl CloudPanel {
         self.server_choice(ui);
     }
 
+    fn settings(&mut self, ui: &mut egui::Ui) {
+        let pal = theme::palette(ui.ctx());
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.strong("Settings");
+            if ui.button("Restart the guide").clicked() { self.usage.restart_guide(); }
+        });
+        egui::CollapsingHeader::new("Privacy and usage data").id_salt("usage").show(ui, |ui| self.usage.settings_ui(ui));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Suggestions or problems?").color(pal.muted));
+            let subject =
+                format!("LL Studio {} for {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS).replace(' ', "%20");
+            ui.hyperlink_to(
+                SUPPORT_EMAIL,
+                format!("mailto:{SUPPORT_EMAIL}?subject={subject}"),
+            );
+        });
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Like LL Studio?").color(pal.muted));
+            ui.hyperlink_to("Write a short review", REVIEW_URL);
+        });
+    }
+
     fn page(&mut self, ui: &mut egui::Ui, library: &Library, more: &mut dyn FnMut(&mut egui::Ui, &str)) {
         let pal = theme::palette(ui.ctx());
         let ctx = ui.ctx().clone();
@@ -905,24 +951,6 @@ impl CloudPanel {
             self.sign_in_form(ui, library, more);
             return;
         }
-        ui.horizontal(|ui| {
-            ui.strong("Settings");
-            if ui.button("Restart the guide").clicked() { self.usage.restart_guide(); }
-        });
-        egui::CollapsingHeader::new("Privacy and usage data").id_salt("usage").show(ui, |ui| self.usage.settings_ui(ui));
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Suggestions or problems?").color(pal.muted));
-            let subject =
-                format!("LL Studio {} for Windows", env!("CARGO_PKG_VERSION")).replace(' ', "%20");
-            ui.hyperlink_to(
-                SUPPORT_EMAIL,
-                format!("mailto:{SUPPORT_EMAIL}?subject={subject}"),
-            );
-        });
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Like LL Studio?").color(pal.muted));
-            ui.hyperlink_to("Write a short review", REVIEW_URL);
-        });
         if !signed_in {
             ui.add_space(6.);
             ui.label(
@@ -937,15 +965,18 @@ impl CloudPanel {
             ui.label(RichText::new("One account keeps your labels, printers and print history the same on this PC and in LL Studio on your phone.").color(pal.muted));
             ui.add_space(6.);
             self.sign_in_form(ui, library, more);
+            self.settings(ui);
             return;
         }
         ui.add_space(6.);
         ui.label(RichText::new(email).strong().size(15.));
-        ui.label(RichText::new(format!("{} plan", self.plan.title())).color(pal.accent));
+        ui.label(RichText::new(self.plan.title()).color(pal.accent));
         ui.horizontal(|ui| {
             if self.busy() && !self.stage.is_empty() {
                 ui.spinner();
                 ui.label(RichText::new(self.stage).color(pal.muted));
+            } else if last == 0 {
+                ui.label(RichText::new("Not synced yet").color(pal.muted));
             } else {
                 ui.label(RichText::new(format!("Last synced {}", ago(last))).color(pal.muted));
             }
@@ -978,6 +1009,7 @@ impl CloudPanel {
             }
         });
         self.change_password_form(ui, &ctx);
+        self.settings(ui);
         if let Some(share) = &self.share {
             ui.add_space(8.);
             theme::section(ui, "Printers");
@@ -992,28 +1024,28 @@ impl CloudPanel {
         }
         ui.add_space(8.);
         theme::section(ui, "In the cloud");
-        let count = |kind: &str| {
-            self.summary
-                .as_ref()
-                .and_then(|s| uint(&s["counts"][kind]))
-                .unwrap_or(0)
-        };
-        for (kind, label) in [
-            ("template", "Labels"),
-            ("printer", "Printers"),
-            ("data", "Data files"),
-            ("history", "Print history"),
-        ] {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(label).color(pal.muted));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(if kind == "template" {
-                        Plan::of(count(kind) as u32, self.plan.templates)
-                    } else {
-                        count(kind).to_string()
+        if let Some(counts) = self.summary.as_ref().and_then(|s| s["counts"].as_object()) {
+            for (kind, label) in [
+                ("template", "Labels"),
+                ("printer", "Printers"),
+                ("data", "Data files"),
+                ("history", "Print history"),
+            ] {
+                let count = counts.get(kind).and_then(uint);
+                let value = match count {
+                    Some(n) if kind == "template" => Plan::of(n as u32, self.plan.templates),
+                    Some(n) => n.to_string(),
+                    None => "—".to_owned(),
+                };
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(label).color(pal.muted));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(value);
                     });
                 });
-            });
+            }
+        } else {
+            ui.label(RichText::new("Cloud totals are unavailable until sync completes.").color(pal.muted));
         }
         ui.add_space(4.);
         let team = self.plan.in_team();

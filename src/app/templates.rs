@@ -1,4 +1,4 @@
-//! Templates tab: the user's saved labels, the ready-made catalogue and the account.
+//! Templates tab: the user's saved labels, the ready-made catalogue.
 use super::{cloud::CloudPanel, theme};
 use eframe::egui::{self, vec2, Color32, CornerRadius, RichText, Sense, Stroke, Vec2};
 use crate::catalog;
@@ -23,7 +23,6 @@ pub enum TemplateEvent {
 enum Source {
     Mine,
     Ready,
-    Cloud,
 }
 
 pub struct TemplatesPanel {
@@ -39,10 +38,6 @@ pub struct TemplatesPanel {
 }
 
 impl TemplatesPanel {
-    pub fn open_account(&mut self) {
-        self.source = Source::Cloud;
-    }
-
     pub fn new() -> Self {
         Self {
             query: String::new(),
@@ -271,6 +266,9 @@ impl TemplatesPanel {
         events: &mut Vec<TemplateEvent>,
     ) {
         let pal = theme::palette(ui.ctx());
+        if let Some(warning) = library.warning() {
+            ui.colored_label(pal.danger, warning);
+        }
         let all = library.list();
         // On a plan with a label limit, labels beyond it (least recently changed) are
         // read-only: they open and print, but cannot be saved.
@@ -307,7 +305,6 @@ impl TemplatesPanel {
             for (source, label) in [
                 (Source::Mine, format!("Mine ({})", all.len())),
                 (Source::Ready, "Ready-made".to_string()),
-                (Source::Cloud, "Account".to_string()),
             ] {
                 let on = self.source == source;
                 let r = ui.add(
@@ -326,7 +323,6 @@ impl TemplatesPanel {
                 let r = r.on_hover_text(match source {
                     Source::Mine => "Labels saved on this computer",
                     Source::Ready => "Designs to start from, by trade",
-                    Source::Cloud => "Sign in and sync with your phone",
                 });
                 if r.clicked() {
                     self.source = source;
@@ -334,10 +330,6 @@ impl TemplatesPanel {
             }
         });
         ui.separator();
-        if self.source == Source::Cloud {
-            cloud.ui(ui, library);
-            return;
-        }
         if self.source == Source::Ready {
             if limited && plan.id == "free" {
                 ui.add_space(8.);
@@ -658,7 +650,7 @@ impl TemplatesPanel {
                         events.push(TemplateEvent::Changed);
                     } else {
                         events.push(TemplateEvent::Message(
-                            "Sign in under Templates › Account to keep labels in the cloud".into(),
+                            "Sign in using the profile icon at the top to keep labels in the cloud".into(),
                             true,
                         ));
                     }

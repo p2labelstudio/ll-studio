@@ -697,7 +697,7 @@ impl Cloud {
 
     fn collect_outgoing(&self, library: &Library, only: Option<&str>) -> Vec<Outgoing> {
         let mut out = Vec::new();
-        if !self.signed_in() || self.state.detach {
+        if !self.signed_in() || self.state.detach || library.check_current().is_err() {
             return out;
         }
         let fresh = self.state.resend_labels;
@@ -1033,6 +1033,9 @@ impl Cloud {
         if !self.signed_in() || exchange.session != self.session {
             return Report { problems: vec!["The signed-in account changed. Sync again.".into()], ..Default::default() };
         }
+        if let Err(e) = library.check_current() {
+            return Report { problems: vec![e], ..Default::default() };
+        }
         if self.state.detach {
             let check_team = self.state.team && exchange.workspace.is_some();
             if let Err(error) = library.detach_personal(check_team) {
@@ -1265,6 +1268,7 @@ impl Cloud {
         library: &mut Library,
         font: &FontArc,
     ) -> Result<Report, String> {
+        library.check_current()?;
         let outgoing = self.outgoing(library);
         let exchange = self.exchange(http, outgoing)?;
         Ok(self.apply(library, font, exchange))
@@ -1468,6 +1472,22 @@ mod tests {
         Device {
             cloud,
             library: Library::open(dir.join("Templates")).unwrap(),
+        }
+    }
+
+    #[test]
+    fn stale_or_damaged_library_blocks_sync_before_exchange() {
+        let font = crate::render::load_font().unwrap();
+        let net = Fake::default();
+        let mut d = device("blocked");
+        d.cloud.sign_in(&net, "a@example.com", "password1", "A", true).unwrap();
+        let dir = d.library.dir().to_owned();
+        std::fs::write(dir.join("index.json"), b"broken").unwrap();
+        let before = std::fs::read(d.cloud.dir().join("sync.json")).unwrap();
+        for _ in 0..2 {
+            assert!(d.cloud.sync(&net, &mut d.library, &font).is_err());
+            assert_eq!(std::fs::read(d.cloud.dir().join("sync.json")).unwrap(), before);
+            d.library = Library::open(dir.clone()).unwrap();
         }
     }
 

@@ -25,11 +25,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -57,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -68,6 +72,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -86,9 +95,56 @@ import kotlin.math.roundToInt
 
 private fun snap(v: Float) = (v * 2f).roundToInt() / 2f
 
+@Composable
+private fun ObjectPicker(objects: List<Obj>, selectedIndex: Int?, onDismiss: () -> Unit, onEdit: (Int) -> Unit) {
+    val mm = remember { java.text.NumberFormat.getNumberInstance().apply { maximumFractionDigits = 2 } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Select object") },
+        text = {
+            if (objects.isEmpty()) {
+                Text("No objects on this label.")
+            } else LazyColumn {
+                items(objects, key = { it.index }) { obj ->
+                    val current = obj.index == selectedIndex
+                    var focused by remember { mutableStateOf(false) }
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .background(if (current) pal.accentSoft else Color.Transparent)
+                            .border(if (focused) 2.dp else 1.dp, if (focused) pal.accent else pal.border)
+                            .onFocusChanged { focused = it.isFocused }
+                            .semantics { selected = current }
+                            .clickable(role = Role.Button, onClickLabel = "Edit properties") { onEdit(obj.index) }
+                            .padding(12.dp),
+                    ) {
+                        val title = listOf(obj.kindLabel, obj.name).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${obj.index + 1}. $title", Modifier.weight(1f), color = pal.text, fontWeight = FontWeight.SemiBold)
+                            Ic(R.drawable.ic_chevron_right, null, Modifier.size(20.dp), tint = pal.text)
+                        }
+                        if ((obj.isText || obj.isCode) && obj.content.isNotBlank()) {
+                            Text(obj.content.take(80), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text(
+                            buildString {
+                                append("X ${mm.format(obj.x)} mm, Y ${mm.format(obj.y)} mm")
+                                append(if (obj.locked) " · Locked" else " · Unlocked")
+                                if (!obj.visible) append(" · Hidden")
+                                if (!obj.visible || !obj.printable) append(" · Will not print")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onDismiss) { Text(T("Cancel")) } },
+    )
+}
+
 /** The label on a canvas: pinch to zoom, drag to pan; in edit mode tap selects and drag moves. */
 @Composable
-private fun LabelCanvas(s: AppState, info: LabelInfo, modifier: Modifier) {
+private fun LabelCanvas(s: AppState, info: LabelInfo, modifier: Modifier, objectsOpen: Boolean, onObjectsOpenChange: (Boolean) -> Unit) {
     // One label of a row is shown on its own when labels across are edited separately.
     val sections = info.columns * info.rows
     val focus = s.editing && info.editEach && sections > 1
@@ -96,6 +152,15 @@ private fun LabelCanvas(s: AppState, info: LabelInfo, modifier: Modifier) {
     val cellW = (info.width - (info.columns - 1) * info.gapX) / info.columns
     val cellH = info.height / info.rows
     val cell = if (focus) Rect(Offset((section % info.columns) * (cellW + info.gapX), (section / info.columns) * cellH), Size(cellW, cellH)) else Rect(0f, 0f, info.width, info.height)
+    fun inSection(o: Obj) = !focus || cell.contains(Offset(o.x + o.width / 2, o.y + o.height / 2))
+    if (s.editing && objectsOpen) {
+        // Include hidden objects so they can be made visible again.
+        ObjectPicker(info.objects.filter(::inSection), s.selected, { onObjectsOpenChange(false) }) { index ->
+            onObjectsOpenChange(false)
+            s.selected = index
+            s.showInspector = true
+        }
+    }
     var zoom by remember(info.id, info.width, info.height, focus, section) { mutableFloatStateOf(1f) }
     var pan by remember(info.id, info.width, info.height, focus, section) { mutableStateOf(Offset.Zero) }
     // Live drag of the selected object (mm) and resize (mm).
@@ -117,7 +182,7 @@ private fun LabelCanvas(s: AppState, info: LabelInfo, modifier: Modifier) {
             val mm = toMm(at)
             val slack = 2f / zoom
             return info.objects.lastOrNull { o ->
-                o.visible && (!focus || cell.contains(Offset(o.x + o.width / 2, o.y + o.height / 2))) && mm.x >= o.x - slack && mm.x <= o.x + o.width + slack && mm.y >= o.y - slack && mm.y <= o.y + o.height + slack
+                o.visible && inSection(o) && mm.x >= o.x - slack && mm.x <= o.x + o.width + slack && mm.y >= o.y - slack && mm.y <= o.y + o.height + slack
             }
         }
         val selected = s.selected?.let { i -> info.objects.getOrNull(i) }
@@ -133,6 +198,10 @@ private fun LabelCanvas(s: AppState, info: LabelInfo, modifier: Modifier) {
         Canvas(
             Modifier
                 .fillMaxSize()
+                .then(if (s.editing) Modifier.semantics {
+                    contentDescription = "Label canvas"
+                    onClick(label = "Select object") { onObjectsOpenChange(true); true }
+                } else Modifier)
                 .pointerInput(info.id, info.width, info.height) {
                     detectTransformGestures { centroid, panChange, zoomChange, _ ->
                         val newZoom = (zoom * zoomChange).coerceIn(0.5f, 12f)
@@ -237,7 +306,7 @@ private fun LabelCanvas(s: AppState, info: LabelInfo, modifier: Modifier) {
             }
             if (s.editing) {
                 // Faint outlines show where objects are.
-                info.objects.filter { it.visible && (!focus || cell.contains(Offset(it.x + it.width / 2, it.y + it.height / 2))) }.forEach { o ->
+                info.objects.filter { it.visible && inSection(it) }.forEach { o ->
                     val r = rectOf(o)
                     drawRect(p.accent.copy(alpha = 0.18f), r.topLeft, r.size, style = Stroke(1f))
                 }
@@ -454,6 +523,7 @@ fun LabelScreen(s: AppState, snackbar: SnackbarHostState) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var menu by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
+    var objectsOpen by remember(info.id, s.editing) { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     val dataPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(s::attachData) }
     BackHandler {
@@ -487,6 +557,9 @@ fun LabelScreen(s: AppState, snackbar: SnackbarHostState) {
                 Box {
                     IconAction(R.drawable.ic_more, "More") { menu = true }
                     DropdownMenu(menu, { menu = false }) {
+                        if (s.editing) {
+                            DropdownMenuItem({ Text("Select object") }, { menu = false; objectsOpen = true }, leadingIcon = { Ic(R.drawable.ic_layers, null) })
+                        }
                         DropdownMenuItem({ Text("Label size & settings") }, { menu = false; settings = true }, leadingIcon = { Ic(R.drawable.ic_sliders, null) })
                         if (info.columns > 1 || info.rows > 1) {
                             DropdownMenuItem({ Text("Copy the first label to all") }, { menu = false; s.call("fill_across") }, leadingIcon = { Ic(R.drawable.ic_columns_2, null) })
@@ -518,7 +591,7 @@ fun LabelScreen(s: AppState, snackbar: SnackbarHostState) {
         }
         if (s.editing && info.columns * info.rows > 1) SectionBar(s, info)
         Box(Modifier.weight(1f)) {
-            LabelCanvas(s, info, Modifier.fillMaxSize())
+            LabelCanvas(s, info, Modifier.fillMaxSize(), objectsOpen) { objectsOpen = it }
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
         }
         RecordBar(s, info)

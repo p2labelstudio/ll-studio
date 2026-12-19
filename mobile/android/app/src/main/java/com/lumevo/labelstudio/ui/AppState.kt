@@ -419,6 +419,9 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         watchLink()
         Engine.start(context).orSay()
         refreshTemplates()
+        Engine.call("library_status").getOrNull()?.let { status ->
+            (JSONObject(status).opt("warning") as? String)?.let { say(it, true) }
+        }
         loadCatalog()
         refreshAccount()
         usage.start(context)

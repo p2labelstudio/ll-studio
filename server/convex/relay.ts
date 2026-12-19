@@ -125,6 +125,8 @@ export const send = mutation({
   },
   handler: async (ctx, args) => {
     const { user, session: me } = await session(ctx, args.token);
+    // The receiver counts UTF-16 code units. Never queue a partial selection.
+    if (args.options.length > 20_000) throw new ConvexError("Remote print selection is too large. Select fewer pages.");
     const now = Date.now();
     const { org, role, ent } = await entitled(ctx, user);
     if (!ent.features.remotePrinting) {
@@ -161,7 +163,7 @@ export const send = mutation({
       name: args.name.slice(0, 120),
       labels: args.labels,
       storageId: args.storageId,
-      options: args.options.slice(0, 20_000),
+      options: args.options,
       status: "queued",
       created: now,
       updated: now,

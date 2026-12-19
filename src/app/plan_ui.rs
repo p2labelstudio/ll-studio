@@ -7,8 +7,9 @@ use crate::sync::{account::Plan, uint, Cloud, UreqHttp};
 use serde_json::{json, Value};
 use std::sync::{mpsc, Arc, Mutex};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tab {
+    Account,
     Plan,
     Team,
     /// What the team shares and who may use it (shared_ui.rs; owners and admins).
@@ -223,9 +224,8 @@ impl PlanWindow {
     pub fn window(
         &mut self,
         ctx: &egui::Context,
-        cloud: &Arc<Mutex<Cloud>>,
-        plan: &Plan,
-        details: Option<&Value>,
+        account: &mut super::cloud::CloudPanel,
+        library: &crate::library::Library,
         extension: &mut dyn ext::Extension,
     ) {
         self.poll();
@@ -233,69 +233,85 @@ impl PlanWindow {
             return;
         }
         let mut open = self.open;
-        egui::Window::new("Your plan and team")
+        let signed_in = account.signed_in();
+        let cloud = &account.handle();
+        let plan = &account.plan().clone();
+        let details = account.plan_details().cloned();
+        let details = details.as_ref();
+        egui::Window::new(if signed_in { "Your account, plan and team" } else { "Account and settings" })
             .id(egui::Id::new("plan-window"))
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
-            .default_size(vec2(520., 560.))
+            .default_size(vec2(if signed_in { 880. } else { 520. }, 560.))
             .min_width(440.)
             .anchor(egui::Align2::RIGHT_TOP, vec2(-12., 56.))
             .show(ctx, |ui| {
-                let cx = ext::Cx { ctx, cloud, plan, details, signed_in: true };
-                let mut tabs = vec![(Tab::Plan, "Plan & usage", "star"), (Tab::Team, "Team", "user")];
-                if plan.in_team() && matches!(plan.role.as_str(), "owner" | "admin") {
-                    tabs.push((Tab::Shared, "Shared items", "share-2"));
+                let cx = ext::Cx { ctx, cloud, plan, details, signed_in };
+                let mut tabs = vec![(Tab::Account, "Account", "user")];
+                if signed_in {
+                    tabs.push((Tab::Plan, "Plan & usage", "star"));
+                    tabs.push((Tab::Team, "Team", "users"));
+                    if plan.in_team() && matches!(plan.role.as_str(), "owner" | "admin") {
+                        tabs.push((Tab::Shared, "Shared items", "share-2"));
+                    }
                 }
                 for t in extension.account_tabs(&cx) {
                     tabs.push((Tab::Ext(t.id), t.title, t.icon));
                 }
-                ui.horizontal(|ui| {
-                    for (tab, label, icon) in tabs {
-                        let pal = theme::palette(ui.ctx());
-                        let on = self.tab == tab;
-                        let color = if on { pal.accent } else { pal.muted };
-                        if ui
-                            .add(
-                                egui::Button::image_and_text(
-                                    theme::icon_image(ui, icon, 15., color),
-                                    RichText::new(label).color(color).strong(),
+                if !tabs.iter().any(|(tab, _, _)| *tab == self.tab) {
+                    self.show_tab(Tab::Account);
+                }
+                if tabs.len() > 1 {
+                    ui.horizontal_wrapped(|ui| {
+                        for (tab, label, icon) in tabs {
+                            let pal = theme::palette(ui.ctx());
+                            let on = self.tab == tab;
+                            let color = if on { pal.accent } else { pal.muted };
+                            if ui
+                                .add(
+                                    egui::Button::image_and_text(
+                                        theme::icon_image(ui, icon, 15., color),
+                                        RichText::new(label).color(color).strong(),
+                                    )
+                                    .fill(if on {
+                                        pal.accent_soft
+                                    } else {
+                                        egui::Color32::TRANSPARENT
+                                    })
+                                    .stroke(egui::Stroke::NONE),
                                 )
-                                .fill(if on {
-                                    pal.accent_soft
-                                } else {
-                                    egui::Color32::TRANSPARENT
-                                })
-                                .stroke(egui::Stroke::NONE),
-                            )
-                            .clicked()
-                        {
-                            self.tab = tab;
-                            self.message = None;
-                            if tab == Tab::Team {
-                                self.team = None;
-                            }
-                            if tab == Tab::Shared {
-                                self.shared.reset("");
+                                .clicked()
+                            {
+                                self.tab = tab;
+                                self.message = None;
+                                if tab == Tab::Team {
+                                    self.team = None;
+                                }
+                                if tab == Tab::Shared {
+                                    self.shared.reset("");
+                                }
                             }
                         }
-                    }
-                    if self.busy() {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.spinner();
-                            ui.label(RichText::new(self.working).small());
-                        });
-                    }
-                });
-                ui.separator();
+                    });
+                    ui.separator();
+                }
+                if self.busy() {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new(self.working).small());
+                    });
+                }
                 if let Some((text, error)) = &self.message {
                     let pal = theme::palette(ui.ctx());
                     ui.colored_label(if *error { pal.danger } else { pal.success }, text);
                     ui.add_space(4.);
                 }
                 egui::ScrollArea::vertical()
+                    .id_salt(("account-page", self.tab))
                     .auto_shrink([false, true])
                     .show(ui, |ui| match self.tab {
+                        Tab::Account => account.ui(ui, library),
                         Tab::Plan => {
                             self.plan_tab(ui, cloud, plan, details);
                             extension.plan_extras(ui, &cx);

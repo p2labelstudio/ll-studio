@@ -22,7 +22,7 @@ pub struct Cx<'a> {
     pub signed_in: bool,
 }
 
-/// A tab an extension adds to the "Your plan and team" window.
+/// A tab an extension adds to the "Your account, plan and team" window.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Tab {
     pub id: &'static str,
@@ -66,7 +66,7 @@ pub trait Extension {
     /// Windows of its own, drawn every frame after the app's.
     fn windows(&mut self, _cx: &Cx) {}
 
-    /// Extra tabs of the "Your plan and team" window.
+    /// Extra tabs of the "Your account, plan and team" window.
     fn account_tabs(&self, _cx: &Cx) -> Vec<Tab> {
         Vec::new()
     }
