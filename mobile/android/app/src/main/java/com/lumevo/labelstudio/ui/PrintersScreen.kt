@@ -318,7 +318,7 @@ private fun Network(onAdd: (Printer) -> Unit) {
 }
 
 @Composable
-fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRemove: () -> Unit, onTest: ((Printer) -> Unit)?, sharing: Pair<Boolean, (Boolean) -> Unit>? = null, onDismiss: () -> Unit) {
+fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRemove: () -> Unit, onTest: ((Printer) -> Unit)?, sharing: Pair<Boolean, (Boolean) -> Unit>? = null, inTeam: Boolean = false, onDismiss: () -> Unit) {
     var share by remember { mutableStateOf(sharing?.first ?: false) }
     var name by remember { mutableStateOf(p.name) }
     var language by remember { mutableStateOf(p.language) }
@@ -360,7 +360,7 @@ fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRem
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
                 Text("${p.link.label} · ${p.address}", color = pal.muted, style = MaterialTheme.typography.bodySmall)
                 if (sharing != null) {
-                    SwitchRow("Let my other devices print here", "Your PC and other phones on this account can print on this printer", share, hint = "While LL Studio is open on this phone") { share = it }
+                    SwitchRow("Share this phone's printers", "While LL Studio is open here, others can print on this phone's printers", share, hint = if (inTeam) "With your team, while LL Studio is open here" else "With your other devices, while LL Studio is open here") { share = it }
                 }
                 SectionTitle("Printer language")
                 Language.entries.forEach { l ->
@@ -656,6 +656,7 @@ fun PrintersScreen(s: AppState, snackbar: SnackbarHostState) {
                 s.print(alignment = true)
             } else null,
             // Asked with the first printer; the switch in the list changes it later.
+            inTeam = s.plan.inTeam,
             sharing = if (isNew && s.signedIn && saved.isEmpty()) s.sharePrinters to s::shareMyPrinters else null,
             onDismiss = { editing = null },
         )

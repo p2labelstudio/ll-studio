@@ -330,6 +330,8 @@ impl App {
             dialogs_shown: (false, false, false),
             settle_frames: 0,
         };
+        // A numbered series from last time still prints all its labels.
+        app.print.new_document(&app.doc.project);
         if !cfg!(test) && (!app.cloud.usage.t.guide_done || app.cloud.usage.t.guide_step > 0) {
             // Left in the middle last time: it waits in the status bar instead of popping up.
             app.tour.restore(app.cloud.usage.t.guide_step);
@@ -2305,6 +2307,7 @@ impl App {
             // The sample label a new window shows is nobody's work.
             has_work: kept || self.doc.is_dirty(),
             objects: self.doc.project.elements.len(),
+            blank: self.doc.project.elements.iter().all(|e| e.kind == Kind::Text && e.content.trim().is_empty()),
             has_text: self.doc.project.elements.iter().any(|e| e.kind == Kind::Text),
             content: chosen.map(|e| e.content.clone()).unwrap_or_default(),
             typing: ctx.wants_keyboard_input(),
@@ -2363,6 +2366,7 @@ impl App {
                     Step::Size | Step::Text | Step::Save | Step::End => {}
                 }
             }
+            Event::Create => self.start.create = true,
             Event::Paused => usage.guide_at(self.tour.saved(), false),
             Event::Skipped => {
                 usage.event("guide_skipped", "", 0);

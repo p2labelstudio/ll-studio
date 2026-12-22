@@ -598,6 +598,7 @@ fun LabelScreen(s: AppState, snackbar: SnackbarHostState) {
         if (s.editing && info.columns * info.rows > 1) SectionBar(s, info)
         Box(Modifier.weight(1f)) {
             LabelCanvas(s, info, Modifier.fillMaxSize(), objectsOpen) { objectsOpen = it }
+            ContinueGuide(s, Modifier.align(Alignment.TopCenter).padding(top = 4.dp))
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
         }
         RecordBar(s, info)

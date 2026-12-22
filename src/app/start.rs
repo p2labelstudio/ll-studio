@@ -38,6 +38,8 @@ pub enum StartChoice {
 
 pub struct StartDialog {
     pub open: bool,
+    /// The guide's Next: make the custom size shown.
+    pub create: bool,
     query: String,
     custom: (f32, f32),
     thumbs: HashMap<String, Option<egui::TextureHandle>>,
@@ -59,6 +61,7 @@ impl StartDialog {
     pub fn new() -> Self {
         Self {
             open: false,
+            create: false,
             query: String::new(),
             custom: (50., 30.),
             thumbs: HashMap::new(),
@@ -119,7 +122,7 @@ impl StartDialog {
                                 .suffix(" mm")
                                 .speed(0.5),
                         );
-                        if theme::primary_button(ui, Some("plus"), "Create").on_hover_text("Start a blank label of this size").clicked() {
+                        if theme::primary_button(ui, Some("plus"), "Create").on_hover_text("Start a blank label of this size").clicked() || std::mem::take(&mut self.create) {
                             choice = Some(StartChoice::New {
                                 width: self.custom.0,
                                 height: self.custom.1,

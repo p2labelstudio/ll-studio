@@ -289,9 +289,7 @@ private fun HomeTab(s: AppState) {
         // The trial and its days left (or the Free fallback when long offline).
         PlanBanner(s)
         UpdateBanner(s)
-        if (s.tour.paused != null) {
-            androidx.compose.material3.AssistChip({ s.tour.begin() }, { Text(T("Continue the guide")) }, leadingIcon = { Ic(R.drawable.ic_wand_sparkles, null) })
-        }
+        ContinueGuide(s)
         Spacer(Modifier.height(8.dp))
         // The big way in.
         Row(

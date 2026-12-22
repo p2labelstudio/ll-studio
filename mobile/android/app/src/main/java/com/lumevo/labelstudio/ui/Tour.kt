@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
+import com.lumevo.labelstudio.R
 import kotlinx.coroutines.delay
 
 /** One step: what it lights up on which page, and what it says (20 words at most). */
@@ -188,7 +190,7 @@ class Tour(private val s: AppState, saved: Int) {
     val mayGoOn get() = when (step) {
         TourStep.Size -> s.screen != Screen.NewLabel || s.createLabel != null
         // An empty label is not worth saving or printing: something goes on it first.
-        TourStep.AddText -> s.label?.objects?.isNotEmpty() == true
+        TourStep.AddText, TourStep.Content -> s.label?.objects?.any { !it.isText || it.content.isNotBlank() } == true
         else -> true
     }
 
@@ -227,15 +229,26 @@ class Tour(private val s: AppState, saved: Int) {
             TourStep.Size -> s.label != null && s.screen == Screen.Label
             TourStep.AddText -> now.objects > was.objects
             // Finished typing: the sheet is closed again.
-            TourStep.Content -> now.content != was.content && !s.showInspector
+            TourStep.Content -> now.content != was.content && !s.showInspector && mayGoOn
             TourStep.Save -> now.saved && !was.saved
             TourStep.Printer -> now.printer != null && now.printer != was.printer && s.screen == Screen.Label
             TourStep.Print -> now.prints > was.prints
             TourStep.Sheet -> s.screen == Screen.Excel
             else -> false
         }
-        if (done) next()
+        when {
+            done -> next()
+            // The text was deleted again: there is nothing to type in, save or print.
+            step == TourStep.Content && s.label != null && now.objects == 0 -> go(TourStep.AddText)
+        }
     }
+}
+
+/** The way back into a guide put off until later, on Home and over an open label. */
+@Composable
+fun ContinueGuide(s: AppState, modifier: Modifier = Modifier) {
+    if (s.tour.paused == null || s.tour.running) return
+    AssistChip({ s.tour.begin() }, { Text(T("Continue the guide")) }, modifier, leadingIcon = { Ic(R.drawable.ic_wand_sparkles, null) })
 }
 
 /** Marks a control the guide can light up; it is scrolled into view when its step starts. */

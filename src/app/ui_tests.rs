@@ -1399,6 +1399,27 @@ fn the_guide_walks_through_the_real_pages() {
 }
 
 #[test]
+fn next_makes_the_size_shown_and_closing_the_window_pauses() {
+    use super::tour::Step;
+    let _gpu = gpu();
+    let (mut h, dir) = guide_harness("size");
+    h.state_mut().cloud.usage.restart_guide = true;
+    h.run_steps(8);
+    // Closed without a choice: the label that was there is not taken on.
+    h.state_mut().start.open = false;
+    h.run_steps(6);
+    assert!(h.state().tour.paused() && !h.state().tour.running());
+    h.get_by_label("Continue the guide").simulate_click();
+    h.run_steps(8);
+    assert_eq!(h.state().tour.step(), Some(Step::Size));
+    h.get_by_label("Next").simulate_click();
+    h.run_steps(10);
+    let p = &h.state().doc.project;
+    assert_eq!((h.state().tour.step(), p.width, p.height, p.elements.len()), (Some(Step::Text), 50., 30., 0));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn the_guide_pauses_resumes_and_leaves_open_work_alone() {
     use super::tour::Step;
     let _gpu = gpu();

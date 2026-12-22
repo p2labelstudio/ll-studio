@@ -6,6 +6,8 @@ Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` tur
 section into the release.
 
 ## Unreleased
+
+## 0.9.8 (2026-12-23)
 A guide that walks you through the real screens, and a clearer app on small windows and with large text.
 
 - **New guide, on the PC and the phone.** It opens each page and lights up the button to use: pick a size, add text, save, choose a printer, print. It moves on when you do it. Skip it, or choose Later and continue when it suits you. Settings starts it again.
@@ -19,6 +21,8 @@ A guide that walks you through the real screens, and a clearer app on small wind
 - **Typing a counter by hand on the phone** no longer closes the app while it is half written.
 - **On the phone, a new object always opens its settings.** Sometimes they closed again at once.
 - **Barcodes made from a sheet on the phone** keep the clear space scanners need on both sides.
+- **A numbered series still open from last time** prints all its labels on the PC. After a restart it offered only the first row.
+- **On the phone, the last letters typed** are kept when you close an object’s settings straight away.
 - **Letters such as g, p and y are no longer cut off** at the bottom in ready-made labels and other low text boxes.
 
 ## 0.9.7 (2026-12-22)

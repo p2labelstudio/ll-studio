@@ -39,14 +39,14 @@ impl Step {
 
     pub fn words(self) -> (&'static str, &'static str) {
         match self {
-            Step::Size => ("Pick a size", "Pick the size printed on your roll, or type your own."),
+            Step::Size => ("Pick a size", "Pick the size printed on your roll, or type your own under Custom size and choose Next."),
             Step::Text => ("Add text", "Add text to your label. Barcodes and QR codes work the same way."),
             Step::Content => ("Say something", "Type what it should say on the label."),
             Step::Save => ("Save it", "Save keeps it in Templates, ready to print again."),
             Step::Printer => ("Choose a printer", "Choose your printer, or add one. You can do this later."),
             Step::Print => ("Print it", "Check the preview and how many labels it prints. Then print when you are ready."),
             Step::End => ("You know the way now", "That was new, design, save and print. Have a spreadsheet? Every row can become its own label."),
-            Step::Data => ("Use a spreadsheet", "Import an Excel or CSV file here. Every row becomes its own label."),
+            Step::Data => ("Use a spreadsheet", "Import an Excel or CSV file here and put its columns on the label. Every row becomes its own label."),
         }
     }
 }
@@ -58,6 +58,8 @@ pub struct Facts {
     /// An open label that is not a new, empty one: the size step would replace it.
     pub has_work: bool,
     pub objects: usize,
+    /// Nothing on the label would print: no objects, or only texts without words.
+    pub blank: bool,
     /// There is a text to type in.
     pub has_text: bool,
     pub content: String,
@@ -74,6 +76,8 @@ pub struct Facts {
 pub enum Event {
     /// Open the page this step is about.
     Enter(Step),
+    /// Next on the size step: make a label of the size shown.
+    Create,
     Skipped,
     Finished,
     Paused,
@@ -164,7 +168,8 @@ impl Tour {
     /// From the first step that applies, or from where it was paused.
     pub fn begin(&mut self, facts: &Facts) {
         self.steps = STEPS.iter().copied().filter(|s| *s != Step::Size || !facts.has_work).collect();
-        let from = self.paused.take().and_then(|s| self.steps.iter().position(|x| *x == s)).unwrap_or(0);
+        // The later steps are about a label of one's own: without one it begins at the size.
+        let from = self.paused.take().filter(|_| facts.has_work).and_then(|s| self.steps.iter().position(|x| *x == s)).unwrap_or(0);
         self.go(from, facts);
     }
 
@@ -194,9 +199,10 @@ impl Tour {
     fn done(&self, step: Step, now: &Facts) -> bool {
         let was = &self.before;
         match step {
-            Step::Size => was.start_open && !now.start_open,
+            // A new label is empty; closing the window leaves the one that was there.
+            Step::Size => was.start_open && !now.start_open && now.objects == 0,
             Step::Text => now.objects > was.objects,
-            Step::Content => now.content != was.content && !now.typing,
+            Step::Content => now.content != was.content && !now.content.trim().is_empty() && !now.typing,
             Step::Save => now.saved && !was.saved,
             Step::Printer => !now.printer.is_empty() && now.printer != was.printer,
             Step::Print => now.prints > was.prints,
@@ -235,6 +241,15 @@ impl Tour {
         }
         if self.done(step, facts) {
             return self.forward(facts);
+        }
+        if step == Step::Size && self.before.start_open && !facts.start_open {
+            self.pause();
+            return Some(Event::Paused);
+        }
+        // The text was deleted again: there is nothing to type in, save or print.
+        if step == Step::Content && facts.objects == 0 {
+            self.go(at.saturating_sub(1), facts);
+            return None;
         }
         // Another dialog or window asks something: let it, and come back after.
         let looking = ctx.data(|d| d.get_temp::<Looking>(slot())).unwrap_or_default();
@@ -342,10 +357,10 @@ impl Tour {
                             _ => "Next",
                         };
                         // An empty label is not worth saving or printing: something goes on it first.
-                        let empty = step == Step::Text && facts.objects == 0;
+                        let empty = matches!(step, Step::Text | Step::Content) && facts.blank;
                         let r = ui.add_enabled_ui(!empty, |ui| theme::primary_button(ui, None, next)).inner;
                         // The keyboard starts on Next, except where the step is about typing.
-                        if self.missing == 4 && step != Step::Content {
+                        if self.missing == 4 && step != Step::Content && !empty {
                             r.request_focus();
                         }
                         if r.clicked() {
@@ -384,6 +399,7 @@ impl Tour {
                 self.go(last, facts);
                 None
             }
+            (_, Some(i)) if i > at && step == Step::Size => Some(Event::Create),
             (_, Some(i)) if i > at => self.forward(facts),
             (_, Some(i)) => {
                 self.go(i, facts);
@@ -444,15 +460,21 @@ mod tests {
         let mut tour = Tour::default();
         tour.begin(&Facts { has_work: true, ..Default::default() });
         assert_eq!(tour.step(), Some(Step::Text), "with work open, the size step is left out");
-        tour.go(2, &Facts::default());
+        let work = Facts { has_work: true, ..Default::default() };
+        tour.go(2, &work);
         assert_eq!(tour.step(), Some(Step::Save));
         tour.pause();
         assert!(tour.paused() && !tour.running());
         let mut later = Tour::default();
         later.restore(tour.saved());
         assert!(later.paused(), "after a restart it waits behind the chip");
-        later.begin(&Facts::default());
+        later.begin(&work);
         assert_eq!(later.step(), Some(Step::Save));
+        // Without a label of one's own there is nothing to save: it begins at the size.
+        let mut fresh = Tour::default();
+        fresh.restore(tour.saved());
+        fresh.begin(&Facts::default());
+        assert_eq!(fresh.step(), Some(Step::Size));
     }
 
     #[test]
@@ -470,6 +492,8 @@ mod tests {
         let mut tour = Tour::default();
         tour.begin(&Facts { start_open: true, ..Default::default() });
         assert!(tour.done(Step::Size, &Facts::default()));
+        assert!(!tour.done(Step::Size, &Facts { objects: 1, ..Default::default() }), "the window was only closed");
+        assert!(!tour.done(Step::Content, &Facts { content: "  ".into(), ..Default::default() }), "spaces say nothing");
         assert!(!tour.done(Step::Content, &Facts { content: "Bread".into(), typing: true, ..Default::default() }), "not at the first key");
         assert!(tour.done(Step::Content, &Facts { content: "Bread".into(), ..Default::default() }));
         assert!(!tour.done(Step::Print, &Facts { printer: "4B".into(), ..Default::default() }));

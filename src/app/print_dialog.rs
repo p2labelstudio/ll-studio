@@ -939,7 +939,12 @@ impl PrintDialog {
                         }
                     }
                     if !picked.is_empty() && self.range != Range::Picked {
-                        ui.label(RichText::new(format!("{} ticked record{} not used here. Choose “Ticked” to print only those.", picked.len(), if picked.len() == 1 { " is" } else { "s are" })).color(pal.warning).small());
+                        let what = match self.range {
+                            Range::All => "This prints every record",
+                            Range::From => "This prints the records from–to",
+                            _ => "This prints the record shown",
+                        };
+                        ui.label(RichText::new(format!("{what}. Choose “Ticked” to print only the {} you ticked.", picked.len())).color(pal.warning).small());
                     }
                 } else {
                     // A multi-up roll prints a whole row of labels per page.

@@ -126,7 +126,9 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
         s.update(o.index, j)
     }
     fun style(key: String, v: Any) = s.update(o.index, JSONObject().put("style", JSONObject().put(key, v)))
-    ModalBottomSheet({ s.showInspector = false }, sheetState = state, containerColor = pal.panel) {
+    // Words typed but not applied yet: closing the sheet right after typing keeps them.
+    var waiting by remember(o.index) { mutableStateOf<String?>(null) }
+    ModalBottomSheet({ waiting?.let { patch("content" to it) }; s.showInspector = false }, sheetState = state, containerColor = pal.panel) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding(),
         ) {
@@ -140,7 +142,7 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
             if ((o.isText || o.isCode) && o.kind != "Time" && o.content.contains("{{count:")) {
                 // While one is being typed there is no kind of counter to set yet.
                 if (counterType(o.content) != null) CounterEditor(s, info, o) { patch("content" to it) }
-                else Text("This counter is not complete. Write it like {{count:n,001}}, or remove it and tap Counter below.", color = pal.warning, style = MaterialTheme.typography.bodySmall)
+                else Text("This counter is not complete. Write it like {{count:n,001}}, or remove it: the Counter button comes back below.", color = pal.warning, style = MaterialTheme.typography.bodySmall)
             }
             if (o.kind == "Time") {
                 SectionTitle("Show")
@@ -154,9 +156,11 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
                 // Typing is applied after a short pause so each key does not re-render.
                 var content by remember(o.index) { mutableStateOf(o.content) }
                 LaunchedEffect(content) {
+                    waiting = content.takeIf { it != o.content }
                     if (content != o.content) {
                         delay(350)
                         patch("content" to content)
+                        waiting = null
                     }
                 }
                 // In the guide the words are ready to be typed over.
