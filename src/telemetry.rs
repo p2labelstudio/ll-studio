@@ -59,6 +59,10 @@ pub(crate) fn random_id() -> String {
 }
 
 fn file() -> PathBuf {
+    // Tests keep a file of their own: never the one of the person whose computer this is.
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("ll-test-telemetry-{}.json", std::process::id()));
+    }
     crate::paths::local_data_or_temp().join("telemetry.json")
 }
 

@@ -297,11 +297,11 @@ fun EditBar(s: AppState, info: LabelInfo) {
             tool(R.drawable.ic_minus, T("Line"), "Add a line") { s.add("line") }
             tool(R.drawable.ic_table, T("Table"), "Add a table") { table = true }
             tool(R.drawable.ic_frame, T("Border"), "Add a border around the label") { borders = true }
-            tool(R.drawable.ic_smile, "Line Emoji", "Add a black-and-white emoji") { emoji = true }
+            tool(R.drawable.ic_smile, T("Line Emoji"), "Add a black-and-white emoji") { emoji = true }
             tool(R.drawable.ic_calendar_days, T("Date"), "Add today’s date") { s.add("date", inspect = true) }
-            tool(R.drawable.ic_clock, "Time", "Add the current time") { s.add("time", inspect = true) }
-            tool(R.drawable.ic_spline, "Arc text", "Add text on a curve") { s.add("arc", inspect = true) }
-            tool(R.drawable.ic_hash, "Counter", "Add a number that counts up on each label") { s.add("serial", inspect = true) }
+            tool(R.drawable.ic_clock, T("Time"), "Add the current time") { s.add("time", inspect = true) }
+            tool(R.drawable.ic_spline, T("Arc text"), "Add text on a curve") { s.add("arc", inspect = true) }
+            tool(R.drawable.ic_hash, T("Counter"), "Add a number that counts up on each label") { s.add("serial", inspect = true) }
             tool(R.drawable.ic_signature, T("Signature"), "Draw your signature") { signing = true }
             tool(R.drawable.ic_scan_barcode, T("Scan"), "Copy a barcode or QR code with the camera") {
                 GmsBarcodeScanning.getClient(context).startScan()
@@ -311,7 +311,7 @@ fun EditBar(s: AppState, info: LabelInfo) {
                     }
                     .addOnFailureListener { s.say(it.message ?: "The scanner is not available on this phone", true) }
             }
-            tool(R.drawable.ic_scan_text, "Scan text", "Read text from a photo", menu = {
+            tool(R.drawable.ic_scan_text, T("Scan text"), "Read text from a photo", menu = {
                 DropdownMenu(reading, { reading = false }) {
                     DropdownMenuItem({ Text("Take a photo") }, {
                         reading = false
@@ -322,7 +322,7 @@ fun EditBar(s: AppState, info: LabelInfo) {
                     DropdownMenuItem({ Text("Choose a picture") }, { reading = false; ocrPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, leadingIcon = { Ic(R.drawable.ic_image, null) })
                 }
             }) { reading = true }
-            tool(R.drawable.ic_mic, "Voice", "Say the text instead of typing it") {
+            tool(R.drawable.ic_mic, T("Voice"), "Say the text instead of typing it") {
                 val ask = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 runCatching { voice.launch(ask) }.onFailure { s.say("Voice typing is not available on this phone", true) }
             }

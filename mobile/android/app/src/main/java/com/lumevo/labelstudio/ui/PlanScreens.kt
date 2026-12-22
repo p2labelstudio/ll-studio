@@ -260,7 +260,7 @@ fun TeamScreen(s: AppState) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Teams come with Team and Business", fontWeight = FontWeight.SemiBold)
                         Text("Invite editors and any number of print-only people, share one label library, and see who printed what.", color = pal.muted)
-                        if (p.canBill) Button({ s.openBilling("upgrade", "team") }, colors = ButtonDefaults.buttonColors(containerColor = pal.accent)) { Text("See Team plans") }
+                        if (p.canBill) Button({ s.openBilling("upgrade", "team") }, colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill)) { Text("See Team plans") }
                     }
                 }
             }
@@ -323,7 +323,7 @@ fun TeamScreen(s: AppState) {
                     Button(
                         { change("invite", JSONObject().put("email", email).put("role", role)) { invited = it; email = "" } },
                         enabled = email.contains('@'),
-                        colors = ButtonDefaults.buttonColors(containerColor = pal.accent),
+                        colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill),
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Invite") }
                     invited?.let { inv ->

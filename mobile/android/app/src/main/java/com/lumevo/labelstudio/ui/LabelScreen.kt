@@ -546,7 +546,7 @@ fun LabelScreen(s: AppState, snackbar: SnackbarHostState) {
                 IconAction(R.drawable.ic_arrow_left, T("Back")) { if (info.dirty) leaving = true else s.closeLabel() }
                 Column(Modifier.weight(1f)) {
                     Text(info.name.ifBlank { "Untitled label" } + if (info.dirty) " •" else "", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("%.1f × %.1f mm".format(info.width, info.height) + (info.dataName?.let { " · $it" } ?: ""), color = pal.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${num(info.width)} × ${num(info.height)} mm" + (info.dataName?.let { " · $it" } ?: ""), color = pal.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 // Undo and redo only while editing, leaving room for the name.
                 if (s.editing) {

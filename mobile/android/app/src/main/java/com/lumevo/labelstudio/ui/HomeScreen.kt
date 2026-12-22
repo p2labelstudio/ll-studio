@@ -295,7 +295,7 @@ private fun HomeTab(s: AppState) {
         Spacer(Modifier.height(8.dp))
         // The big way in.
         Row(
-            Modifier.fillMaxWidth().tour(s, "new").clip(RoundedCornerShape(18.dp)).background(pal.accent).clickable(onClickLabel = "New label") {
+            Modifier.fillMaxWidth().tour(s, "new").clip(RoundedCornerShape(18.dp)).background(pal.accentFill).clickable(onClickLabel = "New label") {
                 // In the guide straight to the sizes; else every way to start.
                 if (s.tour.step == TourStep.Size) s.tour.next() else starting = true
             }.padding(18.dp),

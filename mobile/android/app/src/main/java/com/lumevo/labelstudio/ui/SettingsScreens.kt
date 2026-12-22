@@ -113,7 +113,7 @@ fun SettingsTab(s: AppState) {
             Modifier.padding(12.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(pal.accentSoft).clickable { s.screen = Screen.Account }.padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(Modifier.size(44.dp).clip(CircleShape).background(pal.accent), contentAlignment = Alignment.Center) { Ic(R.drawable.ic_user, null, tint = Color.White) }
+            Box(Modifier.size(44.dp).clip(CircleShape).background(pal.accentFill), contentAlignment = Alignment.Center) { Ic(R.drawable.ic_user, null, tint = Color.White) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(s.email ?: "Sign in to sync", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -208,7 +208,7 @@ fun AccountScreen(s: AppState, gate: Boolean = false) {
                 Text(s.email.orEmpty(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(if (s.plan.source == "trial") s.plan.title else "${s.plan.name} plan", color = pal.accent, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { s.screen = Screen.Plan })
                 Text(if (s.syncing) "Syncing…" else "Last synced ${ago(s.lastSync)}", color = pal.muted)
-                Button({ s.sync() }, enabled = !s.syncing, colors = ButtonDefaults.buttonColors(containerColor = pal.accent), modifier = Modifier.fillMaxWidth()) {
+                Button({ s.sync() }, enabled = !s.syncing, colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill), modifier = Modifier.fillMaxWidth()) {
                     Ic(R.drawable.ic_refresh, null, tint = Color.White); Spacer(Modifier.width(8.dp)); Text("Sync now")
                 }
                 Panel(Modifier.fillMaxWidth()) {
@@ -474,14 +474,14 @@ fun SignInForm(s: AppState, gate: Boolean, modifier: Modifier = Modifier) {
                     if (resetting == 1) {
                         Button(
                             { scope.launch { if (s.requestReset(email)) { resetting = 2; s.say("If the address has an account, a code is on its way. It works for 30 minutes.") } } },
-                            enabled = email.contains('@'), colors = ButtonDefaults.buttonColors(containerColor = pal.accent), modifier = field.height(50.dp),
+                            enabled = email.contains('@'), colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill), modifier = field.height(50.dp),
                         ) { Text("Email me a code", fontWeight = FontWeight.SemiBold) }
                     } else {
                         OutlinedTextField(code, { code = it.trim() }, label = { Text("Code from the email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = field)
                         OutlinedTextField(password, { password = it }, label = { Text("New password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), supportingText = { Text("At least 8 characters") }, modifier = field)
                         Button(
                             { s.resetPassword(email, code, password) { ok -> if (ok) { resetting = 0; code = ""; password = "" } } },
-                            enabled = code.length >= 6 && password.length >= 8 && !s.syncing, colors = ButtonDefaults.buttonColors(containerColor = pal.accent), modifier = field.height(50.dp),
+                            enabled = code.length >= 6 && password.length >= 8 && !s.syncing, colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill), modifier = field.height(50.dp),
                         ) { Text("Set password and sign in", fontWeight = FontWeight.SemiBold) }
                     }
                     TextButton({ resetting = 0 }, Modifier.fillMaxWidth()) { Text("Back to sign in") }
@@ -528,7 +528,7 @@ fun SignInForm(s: AppState, gate: Boolean, modifier: Modifier = Modifier) {
                             }
                         },
                         enabled = !s.syncing && (if (own) address.isNotBlank() else s.onCloud) && email.contains('@') && password.length >= (if (creating) 8 else 1) && (!creating || name.isNotBlank()),
-                        colors = ButtonDefaults.buttonColors(containerColor = pal.accent),
+                        colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill),
                         modifier = field.height(50.dp),
                     ) { Text(if (s.syncing) "Please wait…" else if (creating) "Create account" else T("Sign in"), fontWeight = FontWeight.SemiBold) }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

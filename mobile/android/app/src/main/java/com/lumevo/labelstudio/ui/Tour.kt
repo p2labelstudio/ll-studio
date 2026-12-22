@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -63,12 +64,12 @@ import kotlinx.coroutines.delay
 
 /** One step: what it lights up on which page, and what it says (20 words at most). */
 enum class TourStep(val title: String, val text: String) {
-    Size("Pick a size", "Pick the size printed on your roll, or type your own."),
+    Size("Pick a size", "Pick the size printed on your roll, or type your own. Then tap Next."),
     AddText("Add text", "Add text to your label. Barcodes and QR codes work the same way."),
     Content("Say something", "Open the properties and type what it should say on the label."),
     Save("Save it", "Save keeps it in Templates, ready to print again."),
     Printer("Choose a printer", "Choose your printer, or add one. You can do this later."),
-    Print("Print one", "Check the preview and print one test label when you are ready."),
+    Print("Print it", "Check the preview and how many labels it prints. Then print when you are ready."),
     End("You know the way now", "That was new, design, save and print. Have a spreadsheet? Every row can become its own label."),
     Sheet("Use a spreadsheet", "Tap Excel and choose your file. Every row becomes its own label."),
 }
@@ -108,6 +109,13 @@ class Tour(private val s: AppState, saved: Int) {
             else -> ""
         }
 
+    /** What the card says. Two steps speak of what is lit now, not of the step as a whole. */
+    fun words(step: TourStep): Pair<String, String> = when {
+        step == TourStep.Size && s.screen != Screen.NewLabel -> "Start here" to "Tap New label. The size of your roll comes next."
+        step == TourStep.Print && s.printer == null -> step.title to "With a printer added, this button prints your label. Check the preview first."
+        else -> step.title to step.text
+    }
+
     private fun now(): Snapshot {
         val label = s.label
         return Snapshot(
@@ -122,7 +130,8 @@ class Tour(private val s: AppState, saved: Int) {
     fun begin() {
         // Starting over a label that is open would replace it: go on with that label instead.
         steps = if (s.label == null) numbered else numbered - TourStep.Size
-        go(paused?.takeIf { it in steps } ?: steps.first())
+        // Every later step needs a label: without one it begins at the size.
+        go(paused?.takeIf { it in steps && (s.label != null || it == TourStep.Size) } ?: steps.first())
     }
 
     fun restart() {
@@ -164,15 +173,22 @@ class Tour(private val s: AppState, saved: Int) {
         when {
             step == TourStep.End || step == TourStep.Sheet -> finish("guide_finished")
             // Without a label there is nothing to point at in the editor.
-            step == TourStep.Size && s.label == null -> if (s.screen == Screen.NewLabel) s.createLabel?.invoke() else { s.start = Start.Blank; s.screen = Screen.NewLabel }
+            step == TourStep.Size && s.screen != Screen.Label -> if (s.screen == Screen.NewLabel) s.createLabel?.invoke() else { s.start = Start.Blank; s.screen = Screen.NewLabel }
+            // No text was added: there is none to change either.
+            step == TourStep.AddText && s.label?.objects?.none { it.isText } == true -> go(TourStep.Save)
             i + 1 < steps.size -> go(steps[i + 1])
             else -> go(TourStep.End)
         }
     }
 
+    /** A new size would replace the label, so not once there is something on it. */
+    val mayGoBack get() = at > 0 && !(steps[at - 1] == TourStep.Size && s.label?.objects?.isNotEmpty() == true)
+
+    /** On the size page it goes on with a size that can be made. */
+    val mayGoOn get() = !(step == TourStep.Size && s.screen == Screen.NewLabel && s.createLabel == null)
+
     fun back() {
-        val i = at
-        if (i > 0) go(steps[i - 1])
+        if (mayGoBack) go(steps[at - 1])
     }
 
     fun sheet() = go(TourStep.Sheet)
@@ -228,6 +244,8 @@ fun TourOverlay(s: AppState) {
     val tour = s.tour
     LaunchedEffect(s.label, s.screen, s.showInspector, s.printer, s.tourPrints, tour.step) { tour.check() }
     val step = tour.step ?: return
+    // The open properties say the rest themselves; the card is back when they close.
+    if (s.showInspector) return
     BackHandler { tour.pause() }
     val place = tour.places[tour.target]?.takeIf { it.width > 1f && it.height > 1f }
     val centred = step == TourStep.End
@@ -296,17 +314,22 @@ private fun TourCard(tour: Tour, step: TourStep) {
             .semantics { paneTitle = "Guide"; liveRegion = LiveRegionMode.Polite }
             // The card takes its own touches; none fall through to the page.
             .pointerInput(Unit) { awaitEachGesture { awaitFirstDown() } }
-            .padding(16.dp),
+            .padding(start = 16.dp, end = 16.dp, top = if (numbered) 4.dp else 16.dp, bottom = 12.dp),
     ) {
-        if (numbered) Text("${tour.at + 1} / ${tour.count}", color = pal.muted, style = MaterialTheme.typography.labelMedium)
-        Text(T(step.title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
-        Text(T(step.text), color = pal.text, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
+        if (numbered) Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text("${tour.at + 1} / ${tour.count}", color = pal.muted, style = MaterialTheme.typography.labelMedium)
+            Spacer(Modifier.weight(1f))
+            TextButton({ tour.pause() }, Modifier.offset(x = 12.dp)) { Text(T("Later")) }
+        }
+        val (title, text) = tour.words(step)
+        Text(T(title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+        Text(T(text), color = pal.text, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             if (numbered) TextButton({ tour.skip() }) { Text(T("Skip"), color = pal.muted) }
             if (step == TourStep.End) TextButton({ tour.sheet() }) { Text(T("Use a spreadsheet")) }
             Spacer(Modifier.weight(1f))
-            if (tour.at > 0) TextButton({ tour.back() }) { Text(T("Back")) }
-            Button({ tour.next() }, colors = ButtonDefaults.buttonColors(containerColor = pal.accent)) { Text(T(if (numbered) "Next" else "Done")) }
+            if (tour.mayGoBack) TextButton({ tour.back() }) { Text(T("Back")) }
+            Button({ tour.next() }, enabled = tour.mayGoOn, colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill)) { Text(T(if (numbered) "Next" else "Done")) }
         }
     }
 }

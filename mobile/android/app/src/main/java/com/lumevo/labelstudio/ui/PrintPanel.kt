@@ -103,7 +103,7 @@ private fun PrintCard(
 private fun SettingRow(title: String, hint: String?, control: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(T(title), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             if (hint != null) Text(hint, color = pal.muted, style = MaterialTheme.typography.bodySmall)
         }
         control()
@@ -180,7 +180,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                     TextButton({ s.screen = Screen.Printers }, contentPadding = PaddingValues(horizontal = 8.dp)) {
                         Ic(if (p?.remote == true) R.drawable.ic_monitor else R.drawable.ic_printer, null, tint = if (p == null) pal.danger else pal.accent)
                         Spacer(Modifier.width(6.dp))
-                        Text(p?.let { it.name + (it.via?.let { v -> " · via $v" } ?: "") } ?: "Add a printer", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(p?.let { it.name + (it.via?.let { v -> " · via $v" } ?: "") } ?: T("Add a printer"), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Spacer(Modifier.weight(1f))
@@ -192,7 +192,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                 if (info.pages > 1) {
                     Text(if (info.dataName != null) "Which records (rows of your data)" else "Which labels of the series", color = pal.muted, style = MaterialTheme.typography.labelMedium)
                     Spacer(Modifier.height(4.dp))
-                    Segments(listOf(Range.Current to "This one", Range.All to "All ${info.pages}", Range.From to "Choose range"), s.range) {
+                    Segments(listOf(Range.Current to T("This one"), Range.All to T("All") + " ${info.pages}", Range.From to T("Choose range")), s.range) {
                         s.range = it
                         if (it == Range.From && s.to < s.from) s.to = info.pages
                     }
@@ -244,7 +244,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                 }
                 SettingRow("Speed", "Slower prints crisper") {
                     ValueStepper(
-                        if (s.speed == 0) "Auto" else "${s.speed} in/s", "speed", s.speed > 0, s.speed < 8,
+                        if (s.speed == 0) T("Auto") else "${s.speed} in/s", "speed", s.speed > 0, s.speed < 8,
                         { s.setPrintSpeed(s.speed - 1) }, { s.setPrintSpeed(s.speed + 1) },
                     )
                 }
@@ -258,9 +258,9 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                 summary = "Gap ${mm(info.gap)} · $rotation$offsets",
                 open = paperOpen, onToggle = { paperOpen = !paperOpen },
             ) {
-                Text("Orientation", color = pal.muted, style = MaterialTheme.typography.labelMedium)
+                Text(T("Orientation"), color = pal.muted, style = MaterialTheme.typography.labelMedium)
                 Spacer(Modifier.height(4.dp))
-                Segments(listOf(-1 to "Auto", 0 to "0°", 90 to "90°", 180 to "180°", 270 to "270°"), s.rotate) { s.setPrintRotate(it) }
+                Segments(listOf(-1 to T("Auto"), 0 to "0°", 90 to "90°", 180 to "180°", 270 to "270°"), s.rotate) { s.setPrintRotate(it) }
                 Spacer(Modifier.height(4.dp))
                 SettingRow("Gap between labels", "Blank space between labels") {
                     val g = info.gap
@@ -336,7 +336,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                 enabled = !s.printing && (p == null || labels > 0 && problem == null),
                 modifier = Modifier.fillMaxWidth().tour(s, "print").heightIn(min = 56.dp),
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = pal.accent),
+                colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill),
             ) {
                 if (s.printing) {
                     Text(s.remoteStage ?: "Sending… ${(s.progress * 100).roundToInt()}%", maxLines = 1, overflow = TextOverflow.Ellipsis)

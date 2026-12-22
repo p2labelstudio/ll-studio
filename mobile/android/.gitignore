@@ -5,3 +5,4 @@ local.properties
 *.iml
 # Built from mobile/core by build-core.ps1
 app/src/main/jniLibs/
+.kotlin/

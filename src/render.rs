@@ -159,6 +159,20 @@ fn draw_line(
     }
 }
 
+/// Top and bottom of the ink of a line, relative to its baseline. None for blank text.
+fn ink_range(font: &FontArc, scale: PxScale, text: &str) -> Option<(f32, f32)> {
+    let scaled = font.as_scaled(scale);
+    text.chars()
+        .filter_map(|c| {
+            let glyph = scaled
+                .glyph_id(c)
+                .with_scale_and_position(scale, ab_glyph::point(0., 0.));
+            let bounds = font.outline_glyph(glyph)?.px_bounds();
+            Some((bounds.min.y, bounds.max.y))
+        })
+        .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+}
+
 struct TextBox<'a> {
     text: &'a str,
     style: &'a TextStyle,
@@ -179,6 +193,23 @@ fn draw_text_box(layer: &mut RgbaImage, b: TextBox, fallback: &FontArc, top: f32
         ((b.height as f32 - block) / 2.).max(0.)
     } else {
         top
+    };
+    // A font leaves room for accents above its capitals. In a box as low as the letters
+    // that room would push the tails of g, p and y out at the bottom: use it for them.
+    let first = lines.first().and_then(|l| ink_range(&font, scale, l));
+    let last = lines.last().and_then(|l| ink_range(&font, scale, l));
+    let top = match (first, last) {
+        (Some((ink_top, _)), Some((_, ink_bottom))) => {
+            let baseline = top + scaled.ascent();
+            let below = baseline + block - scaled.height() + ink_bottom - b.height as f32;
+            let above = baseline + ink_top;
+            if below > 0. && below <= above {
+                top - below
+            } else {
+                top
+            }
+        }
+        _ => top,
     };
     // Faces without a real bold get a horizontal smear proportional to size.
     let embolden = if b.style.bold && !crate::fonts::has_true_bold(&b.style.family) {

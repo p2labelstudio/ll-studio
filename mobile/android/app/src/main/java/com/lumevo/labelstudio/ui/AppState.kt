@@ -163,7 +163,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     var tourPrints by mutableStateOf(0)
         private set
     /** What "Create label" does on the New label screen, so the guide's Next can do it too. */
-    var createLabel: (() -> Unit)? = null
+    var createLabel by mutableStateOf<(() -> Unit)?>(null)
     /** The label screen should ask whether to save before leaving. */
     var askLeave by mutableStateOf(false)
 
@@ -756,18 +756,20 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     fun add(kind: String, args: JSONObject = JSONObject(), inspect: Boolean = false) = scope.launch {
         if (label?.let { it.editEach && it.columns * it.rows > 1 } == true && !args.has("section")) args.put("section", section)
         Engine.call("add", args.put("kind", kind)).orSay()?.let {
+            // The object is on the page before its properties open, or they would close again.
+            reload()
             selected = it.trim().toIntOrNull()
-            if (inspect) showInspector = true
+            // The guide lights up the button that opens them.
+            if (inspect && !tour.running) showInspector = true
         }
-        reload()
     }
 
     fun addImage(uri: Uri) = scope.launch {
         Engine.addImage(context, uri).orSay()?.let {
+            reload()
             selected = it
             showInspector = true
         }
-        reload()
     }
 
     /** Adds a drawing made in the app (clipart, a signature) as a clean black-and-white picture. */

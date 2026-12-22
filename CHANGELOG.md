@@ -8,14 +8,17 @@ section into the release.
 ## Unreleased
 A guide that walks you through the real screens, and a clearer app on small windows and with large text.
 
-- **New guide, on the PC and the phone.** It opens each page and lights up the button to use: pick a size, add text, save, choose a printer, print one. It moves on when you do it. Skip it, or stop and continue later. Settings starts it again.
+- **New guide, on the PC and the phone.** It opens each page and lights up the button to use: pick a size, add text, save, choose a printer, print. It moves on when you do it. Skip it, or choose Later and continue when it suits you. Settings starts it again.
 - **Small windows** keep New, Open, Save, Undo, Redo and Print in reach. What does not fit moves into a “more” menu.
 - **The print panel says why it cannot print**, shows the printer’s state the same way everywhere and offers “Try again” when a printer does not answer. It also says when ticked records are not part of the run.
 - **Data tab:** the record list has column headers, with amounts lined up on the right.
 - **Sign-in** has labelled fields and fits its card. Your own server is under “Server”.
 - **Easier to read and to use without a mouse:** stronger colours, a clear frame around what the keyboard is on, and names for screen readers.
-- **On Android,** a new object lands in free space instead of on top of another, sizes read “2.2 mm”, tiles never cut off their text, and printing without a printer takes you to adding one. The guide, Home and the print cards are in all 11 Indian languages.
+- **On Android,** a new object lands in free space instead of on top of another, sizes read “2.2 mm”, tiles never cut off their text, and printing without a printer takes you to adding one. The guide, Home, the editor’s tools and the main print settings are in all 11 Indian languages the app offers.
+- **Numbered labels side by side, made on the phone,** number every label. Before, only the first of each row carried a number and the others were skipped.
+- **On the phone, a new object always opens its settings.** Sometimes they closed again at once.
 - **Barcodes made from a sheet on the phone** keep the clear space scanners need on both sides.
+- **Letters such as g, p and y are no longer cut off** at the bottom in ready-made labels and other low text boxes.
 
 ## 0.9.7 (2026-12-22)
 Spreadsheets print exactly as they look, and your work is safer on the phone and the PC.

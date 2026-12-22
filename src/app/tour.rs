@@ -44,7 +44,7 @@ impl Step {
             Step::Content => ("Say something", "Type what it should say on the label."),
             Step::Save => ("Save it", "Save keeps it in Templates, ready to print again."),
             Step::Printer => ("Choose a printer", "Choose your printer, or add one. You can do this later."),
-            Step::Print => ("Print one", "Check the preview and print one test label when you are ready."),
+            Step::Print => ("Print it", "Check the preview and how many labels it prints. Then print when you are ready."),
             Step::End => ("You know the way now", "That was new, design, save and print. Have a spreadsheet? Every row can become its own label."),
             Step::Data => ("Use a spreadsheet", "Import an Excel or CSV file here. Every row becomes its own label."),
         }
@@ -301,7 +301,10 @@ impl Tour {
 
         let width = 300_f32.min(screen.width() - 32.);
         let size = vec2(width + 32., if self.height > 0. { self.height } else { 176. });
-        let (title, text) = step.words();
+        let (title, mut text) = step.words();
+        if step == Step::Print && facts.printer.is_empty() {
+            text = "With a printer added, this button prints your label. Check the preview first.";
+        }
         // The words name the tools next to Text, so the card stays clear of all three.
         let beside = hole.map(|h| if step == Step::Text { Rect::from_min_size(h.min, vec2(h.width() * 3., h.height())) } else { h });
         let numbered = self.steps.iter().filter(|s| STEPS.contains(s)).count();
@@ -312,7 +315,14 @@ impl Tour {
             egui::Frame::new().fill(pal.panel).stroke(Stroke::new(1.0_f32, pal.border)).corner_radius(14).inner_margin(16).shadow(ui.style().visuals.window_shadow).show(ui, |ui| {
                 ui.set_width(width);
                 if at < numbered {
-                    ui.label(RichText::new(format!("{} of {numbered}", at + 1)).color(pal.muted).small());
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("{} of {numbered}", at + 1)).color(pal.muted).small());
+                        ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                            if ui.button("Later").on_hover_text("Go on from the status bar whenever you like (Esc)").clicked() {
+                                event = Some(Event::Paused);
+                            }
+                        });
+                    });
                 }
                 ui.label(RichText::new(title).strong().size(17.));
                 ui.add_space(2.);
@@ -338,7 +348,8 @@ impl Tour {
                         if step == Step::End && ui.button("Use a spreadsheet").clicked() {
                             event = Some(Event::Enter(Step::Data));
                         }
-                        if at > 0 && at < numbered && ui.button("Back").clicked() {
+                        // A new size would replace the label: not once there is something on it.
+                        if at > 0 && at < numbered && !(self.steps[at - 1] == Step::Size && facts.has_work) && ui.button("Back").clicked() {
                             to = Some(at - 1);
                         }
                     });
@@ -356,6 +367,10 @@ impl Tour {
             (Some(Event::Skipped), _) => {
                 self.stop();
                 Some(Event::Skipped)
+            }
+            (Some(Event::Paused), _) => {
+                self.pause();
+                Some(Event::Paused)
             }
             (Some(Event::Enter(Step::Data)), _) => {
                 self.steps.push(Step::Data);
@@ -379,13 +394,20 @@ fn place(screen: Rect, hole: Option<Rect>, size: Vec2) -> Pos2 {
     let Some(h) = hole else { return screen.center() - size / 2. };
     let room = screen.shrink(12.);
     let gap = 14.;
-    let y = (h.center().y - size.y / 2.).clamp(room.top(), (room.bottom() - size.y).max(room.top()));
+    // The bar along the top, with Undo and the name of the label, stays free.
+    const BAR: f32 = 52.;
+    let in_bar = h.bottom() <= screen.top() + BAR + 8.;
+    let highest = room.top() + if in_bar { 0. } else { BAR };
+    let y = (h.center().y - size.y / 2.).clamp(highest, (room.bottom() - size.y).max(highest));
     let x = (h.center().x - size.x / 2.).clamp(room.left(), (room.right() - size.x).max(room.left()));
     let left = pos2(h.left() - gap - size.x, y);
     let right = pos2(h.right() + gap, y);
     let sides = if h.center().x > screen.center().x { [left, right] } else { [right, left] };
     let fits = |p: &Pos2| room.contains_rect(Rect::from_min_size(*p, size));
-    [sides[0], sides[1], pos2(x, h.bottom() + gap), pos2(x, h.top() - gap - size.y)]
+    let below = pos2(x, h.bottom() + gap);
+    let above = pos2(x, h.top() - gap - size.y);
+    let order = if in_bar { [below, sides[0], sides[1], above] } else { [sides[0], sides[1], below, above] };
+    order
         .into_iter()
         .find(fits)
         .unwrap_or(pos2(room.right() - size.x, room.bottom() - size.y))
@@ -425,6 +447,16 @@ mod tests {
         assert!(later.paused(), "after a restart it waits behind the chip");
         later.begin(&Facts::default());
         assert_eq!(later.step(), Some(Step::Save));
+    }
+
+    #[test]
+    fn the_card_leaves_the_top_bar_free() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1200., 800.));
+        let size = vec2(332., 180.);
+        for hole in [Rect::from_min_size(pos2(170., 4.), vec2(44., 40.)), Rect::from_min_size(pos2(6., 70.), vec2(70., 60.))] {
+            let card = Rect::from_min_size(place(screen, Some(hole), size), size);
+            assert!(card.top() >= 50., "{card:?} lies over the bar");
+        }
     }
 
     #[test]

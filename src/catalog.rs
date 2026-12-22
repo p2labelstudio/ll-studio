@@ -2137,6 +2137,41 @@ mod tests {
         assert!((8..=20).contains(&popular), "{popular} popular");
     }
 
+    /// Rows of the text that carry ink.
+    fn ink_rows(e: &Element, font: &ab_glyph::FontArc) -> usize {
+        let mut image = crate::render::draw_element(e, &e.content, 300., font).unwrap().image;
+        if matches!(e.rotation % 360, 90 | 270) {
+            image = image::imageops::rotate90(&image);
+        }
+        image.rows().filter(|row| row.clone().any(|p| p[3] > 100)).count()
+    }
+
+    #[test]
+    fn no_letter_of_a_template_is_cut_off() {
+        let font = crate::render::load_font().unwrap();
+        let mut cut = Vec::new();
+        for entry in entries() {
+            for e in entry.build().elements {
+                if e.kind != Kind::Text || e.style.inverse || e.content.is_empty() {
+                    continue;
+                }
+                let mut roomy = e.clone();
+                // Turned text has its lines across the width.
+                if matches!(e.rotation % 360, 90 | 270) {
+                    roomy.width *= 2.;
+                } else {
+                    roomy.height *= 2.;
+                }
+                let (is, should) = (ink_rows(&e, &font), ink_rows(&roomy, &font));
+                // One row may differ: the soft edge falls on other dots after the move.
+                if is + 1 < should {
+                    cut.push(format!("{}: “{}” {is} of {should} rows", entry.id, e.content));
+                }
+            }
+        }
+        assert!(cut.is_empty(), "{} cut:\n{}", cut.len(), cut.join("\n"));
+    }
+
     #[test]
     fn search_and_lookup() {
         let e = find("retail-price-50x30").unwrap();

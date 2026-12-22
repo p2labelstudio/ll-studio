@@ -308,7 +308,8 @@ pub fn icon_toggle(ui: &mut egui::Ui, name: &str, tip: &str, on: bool) -> egui::
     // Frameless buttons paint no hover state, so draw one behind the icon.
     let backdrop = ui.painter().add(egui::Shape::Noop);
     let response = ui.add(button);
-    if response.hovered() && !on {
+    focus_ring(ui, &response);
+    if (response.hovered() || response.has_focus()) && !on {
         ui.painter().set(
             backdrop,
             egui::Shape::rect_filled(
@@ -350,7 +351,17 @@ pub fn icon_toggle_enabled(
             Color32::TRANSPARENT
         })
         .stroke(Stroke::NONE);
-    ui.add_enabled(enabled, button).on_hover_text(tip)
+    let response = ui.add_enabled(enabled, button);
+    focus_ring(ui, &response);
+    response.on_hover_text(tip)
+}
+
+/// Icon buttons have no frame of their own that could show where the keyboard is.
+fn focus_ring(ui: &egui::Ui, response: &egui::Response) {
+    if response.has_focus() {
+        let accent = palette(ui.ctx()).accent;
+        ui.painter().rect_stroke(response.rect, CornerRadius::same(6), Stroke::new(2.0_f32, accent), egui::StrokeKind::Inside);
+    }
 }
 
 /// A main button that cannot be used now: grey and flat, its words still easy to read (the

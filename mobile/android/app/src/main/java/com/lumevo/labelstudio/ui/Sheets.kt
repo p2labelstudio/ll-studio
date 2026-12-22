@@ -1,6 +1,9 @@
 package com.lumevo.labelstudio.ui
 
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +26,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -42,6 +47,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
@@ -57,9 +66,10 @@ import kotlin.math.roundToInt
 @Composable
 fun SwitchRow(text: String, tip: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Tip(tip) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        // The whole row is the switch, so it has a name and a large target.
+        Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange).heightIn(min = 48.dp).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(text, Modifier.weight(1f))
-            Switch(checked, onChange)
+            Switch(checked, null)
         }
     }
 }
@@ -122,6 +132,7 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
                 IconAction(R.drawable.ic_copy, "Duplicate") { s.duplicateSelected() }
                 IconAction(R.drawable.ic_trash, "Delete", tint = pal.danger) { s.showInspector = false; s.removeSelected() }
             }
+            val guided = s.tour.step == TourStep.Content && o.isText
             if (o.kind == "Table") TableEditor(o) { patch("content" to it) }
             if ((o.isText || o.isCode) && o.kind != "Time" && o.content.contains("{{count:")) CounterEditor(s, info, o) { patch("content" to it) }
             if (o.kind == "Time") {
@@ -141,20 +152,30 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
                         patch("content" to content)
                     }
                 }
+                // In the guide the words are ready to be typed over.
+                val focus = remember { FocusRequester() }
+                var field by remember(o.index) { mutableStateOf(TextFieldValue(o.content, TextRange(0, o.content.length))) }
+                if (field.text != content) field = TextFieldValue(content, TextRange(content.length))
+                LaunchedEffect(guided) { if (guided) focus.requestFocus() }
                 OutlinedTextField(
-                    content,
-                    { content = it },
-                    modifier = Modifier.fillMaxWidth(),
+                    field,
+                    { field = it; content = it.text },
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
                     minLines = if (o.isText) 2 else 1,
                     supportingText = {
                         Text(
                             when (o.kind) {
                                 "Time" -> "e.g. %d.%m.%Y or %H:%M"
-                                else -> if (info.dataHeaders.isEmpty()) "Type what the label says" else "Tap a column below to fill it from your data"
+                                else -> if (info.dataHeaders.isEmpty()) T("Type what the label says") else "Tap a column below to fill it from your data"
                             },
                         )
                     },
                 )
+                if (guided) Button(
+                    { if (content != o.content) patch("content" to content); s.showInspector = false },
+                    Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill),
+                ) { Text(T("Done")) }
                 if (o.kind != "Time") {
                     Text("Insert", color = pal.muted, style = MaterialTheme.typography.bodySmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -437,7 +437,7 @@ fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRem
                 }
                 if (onTest != null) {
                     Tip("Print a numbered ruler on the open label to check settings") {
-                        TextButton({ onTest(build()) }) { Text("Print alignment sheet") }
+                        TextButton({ sharing?.second?.invoke(share); onTest(build()) }) { Text("Print alignment sheet") }
                     }
                 }
                 if (p.link == Link.Ble) {

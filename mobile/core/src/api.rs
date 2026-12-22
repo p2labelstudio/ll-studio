@@ -308,9 +308,11 @@ impl Engine {
                 let Some(source) = &p.data else { return Err("Attach data first".into()) };
                 let code = text(args, "barcode").to_string();
                 let code = (!code.is_empty() && source.headers.contains(&code)).then_some(code);
-                // The longest code in the sheet has the narrowest bars, so it sets the margins.
+                // Every code gets the same width, so the shortest has the widest bars: it sets
+                // the margins, ten bars on each side.
                 let column = code.as_ref().and_then(|c| source.headers.iter().position(|h| h == c));
-                let longest = column.and_then(|i| source.rows.iter().filter_map(|r| r.get(i)).max_by_key(|v| v.chars().count())).cloned().unwrap_or_default();
+                let codes: Vec<&str> = column.map(|i| source.rows.iter().filter_map(|r| r.get(i)).map(|v| v.as_str()).filter(|v| !v.trim().is_empty()).collect()).unwrap_or_default();
+                let clear = |w: f32| codes.iter().map(|v| clear_space(v, w)).fold(if codes.is_empty() { clear_space("", w) } else { 0. }, f32::max);
                 let headers: Vec<String> = source
                     .headers
                     .iter()
@@ -322,6 +324,7 @@ impl Engine {
                 // With a barcode, the text gets the top 58% and the barcode the rest.
                 let text_h = if code.is_some() { h * 0.58 } else { h };
                 let row = ((text_h - 2.) / headers.len().max(1) as f32).clamp(2., 8.);
+                let side = clear(w);
                 let p = self.edit()?;
                 for (i, header) in headers.iter().enumerate() {
                     let mut e = Element::new(Kind::Text, format!("{{{{{header}}}}}"), 1.5, 1. + i as f32 * row, (w - 3.).max(2.), row * 0.9);
@@ -332,7 +335,6 @@ impl Engine {
                 }
                 if let Some(code) = code {
                     let top = 1. + headers.len() as f32 * row + 0.5;
-                    let side = clear_space(&longest, w);
                     let mut e = Element::new(Kind::Barcode, format!("{{{{{code}}}}}"), side, top, (w - 2. * side).max(4.), (h - top - 1.).max(4.));
                     e.human_readable = true;
                     e.font_mm = ((h - top) * 0.16).clamp(1.6, 3.);
@@ -622,8 +624,10 @@ impl Engine {
             _ => line_text(content.unwrap_or("Text")),
         };
         let e = free_place(centred(e), &self.doc()?.project.elements, &cell);
+        let keep_series = flag(args, "keep_series");
         let p = self.edit()?;
-        if p.series < 2 && p.data.is_none() && e.content.contains("{{count:") {
+        // The wizard's own number of labels stays, one included.
+        if p.series < 2 && !keep_series && p.data.is_none() && e.content.contains("{{count:") {
             p.series = 10;
         }
         p.elements.push(e);
@@ -680,12 +684,15 @@ fn clear_space(content: &str, w: f32) -> f32 {
 }
 
 /// Where a new object lands: in the middle when that is free, else in the free place nearest
-/// to it, made smaller if it only fits so. On a full label it goes where it covers least.
+/// to it, below what is there rather than above, made smaller if it only fits so. On a full
+/// label it goes where it covers least.
 fn free_place(e: Element, others: &[Element], cell: &label_studio::model::GridCell) -> Element {
     // A border or a background fills the label and leaves its inside free.
     let taken: Vec<&Element> = others.iter().filter(|o| o.width * o.height < cell.width * cell.height * 0.7).collect();
+    // With a little air between objects.
+    const GAP: f32 = 0.8;
     let covered = |x: f32, y: f32, w: f32, h: f32| -> f32 {
-        taken.iter().map(|o| ((x + w).min(o.x + o.width) - x.max(o.x)).max(0.) * ((y + h).min(o.y + o.height) - y.max(o.y)).max(0.)).sum()
+        taken.iter().map(|o| ((x + w).min(o.x + o.width + GAP) - x.max(o.x - GAP)).max(0.) * ((y + h).min(o.y + o.height + GAP) - y.max(o.y - GAP)).max(0.)).sum()
     };
     let mut best = (covered(e.x, e.y, e.width, e.height), e.clone());
     let mut full_size = None;
@@ -694,7 +701,7 @@ fn free_place(e: Element, others: &[Element], cell: &label_studio::model::GridCe
     }
     for scale in [1f32, 0.8, 0.6] {
         let (w, h) = (e.width * scale, e.height * scale);
-        let (free_x, free_y) = (cell.width - w - 1., cell.height - h - 1.);
+        let (free_x, free_y) = (cell.width - w - 2., cell.height - h - 2.);
         if free_x < 0. || free_y < 0. {
             continue;
         }
@@ -702,10 +709,11 @@ fn free_place(e: Element, others: &[Element], cell: &label_studio::model::GridCe
         let mut nearest = f32::MAX;
         for i in 0..=steps(free_x) {
             for j in 0..=steps(free_y) {
-                let x = cell.x + 0.5 + free_x * i as f32 / steps(free_x) as f32;
-                let y = cell.y + 0.5 + free_y * j as f32 / steps(free_y) as f32;
+                let x = cell.x + 1. + free_x * i as f32 / steps(free_x) as f32;
+                let y = cell.y + 1. + free_y * j as f32 / steps(free_y) as f32;
                 let over = covered(x, y, w, h);
-                let away = (x + w / 2. - cell.x - cell.width / 2.).hypot(y + h / 2. - cell.y - cell.height / 2.);
+                let down = y + h / 2. - cell.y - cell.height / 2.;
+                let away = (x + w / 2. - cell.x - cell.width / 2.).hypot(if down < 0. { down * 1.5 } else { down });
                 if over < best.0 - 0.01 || (over <= best.0 && away < nearest) {
                     nearest = away;
                     best = (over, Element { x, y, width: w, height: h, font_mm: e.font_mm * scale, ..e.clone() });
@@ -807,6 +815,16 @@ mod tests {
                 assert!(apart, "{:?} covers {:?}", a.kind, b.kind);
             }
         }
+        // On a label with one line in the middle the barcode goes under it.
+        e.call("create", &json!({ "width": 50, "height": 30, "name": "Under" })).unwrap();
+        e.call("add", &json!({ "kind": "text" })).unwrap();
+        e.call("add", &json!({ "kind": "barcode" })).unwrap();
+        let on = &e.doc().unwrap().project.elements;
+        assert!(on[1].y >= on[0].y + on[0].height && on[1].y + on[1].height <= 29.5, "{} {}", on[1].y, on[1].height);
+        e.call("create", &json!({ "width": 60, "height": 40, "name": "Full" })).unwrap();
+        for kind in ["qr", "text", "text"] {
+            e.call("add", &json!({ "kind": kind })).unwrap();
+        }
         // No room left for a large one: it keeps its size and stays on the label.
         e.call("add", &json!({ "kind": "barcode" })).unwrap();
         let b = e.doc().unwrap().project.elements.last().unwrap();
@@ -815,6 +833,15 @@ mod tests {
         let side = clear_space("8901234567890", 50.);
         let bars = label_studio::render::barcode_modules(&BarcodeFormat::Code128, "8901234567890").unwrap() as f32;
         assert!(side >= (50. - 2. * side) / bars * 10. - 0.01, "{side}");
+        // The shortest code of a sheet has the widest bars, and still gets them.
+        e.call("create", &json!({ "width": 50, "height": 30, "name": "Codes" })).unwrap();
+        e.call("data_attach_value", &json!({ "data": { "name": "S", "headers": ["Code"], "rows": [["12"], ["8901234567890123"]] } })).unwrap();
+        e.call("data_fields", &json!({ "barcode": "Code" })).unwrap();
+        let b = e.doc().unwrap().project.elements.last().unwrap().clone();
+        for code in ["12", "8901234567890123"] {
+            let bars = label_studio::render::barcode_modules(&BarcodeFormat::Code128, code).unwrap() as f32;
+            assert!(b.x >= b.width / bars * 10. - 0.01 && b.x + b.width + b.width / bars * 10. <= 50.01, "{code}: {} {}", b.x, b.width);
+        }
     }
 
     #[test]
@@ -830,6 +857,11 @@ mod tests {
         assert_eq!(e.call("resolved", &json!({ "index": i, "page": 2 })).unwrap(), "005");
         assert_eq!(e.call("resolved", &json!({ "index": 1, "page": 2 })).unwrap(), "006");
         assert_eq!(e.call("resolved", &json!({ "index": 1, "page": 5 })).unwrap(), Value::Null);
+
+        // The wizard's series: its own number stays, and no number is left out across.
+        e.call("create", &json!({ "width": 25, "height": 15, "columns": 2, "gap_x": 3, "series": 1, "name": "One" })).unwrap();
+        e.call("add", &json!({ "kind": "serial", "keep_series": true })).unwrap();
+        assert_eq!((e.info().unwrap()["series"].as_u64(), e.info().unwrap()["pages"].as_u64()), (Some(1), Some(1)));
 
         let round = e.call("create", &json!({ "width": 40, "round": true })).unwrap();
         assert_eq!((round["height"].as_f64(), round["round"].as_bool()), (Some(40.), Some(true)));
