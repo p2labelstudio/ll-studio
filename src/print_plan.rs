@@ -6,6 +6,13 @@ use std::sync::Arc;
 /// Most labels one print makes before copies.
 pub const MAX_LABELS: usize = 10_000;
 
+/// How many pages of `width` × `height` mm go to the printer at a time, so a long run needs
+/// no more than `megabytes` of memory for its pictures.
+pub fn part_size(width: f32, height: f32, dpi: u32, megabytes: usize) -> usize {
+    let dots = |mm: f32| (mm.max(1.) * dpi as f32 / 25.4).ceil() as usize;
+    (megabytes * 1_000_000 / (dots(width) * dots(height) * 4).max(1)).clamp(1, 250)
+}
+
 /// The records on `pages`, in order.
 fn rows_on(project: &Project, pages: &[usize]) -> Vec<usize> {
     let per_page = project.grid.count().max(1);
@@ -154,6 +161,14 @@ mod tests {
         assert_eq!(totals(&p, &[0, 1]), (3, 5));
         let (e, pages) = expand(&p, &[0, 1]).unwrap();
         assert_eq!((pages, e.data.as_ref().unwrap().count()), (vec![0, 1, 2], 5));
+    }
+
+    #[test]
+    fn long_runs_go_out_in_parts_that_fit_the_memory() {
+        // 4 × 6 inches at 203 dpi is 4 MB a page; a small tag is limited by the count.
+        assert_eq!(part_size(101.6, 152.4, 203, 256), 64);
+        assert_eq!(part_size(50., 25., 203, 256), 250);
+        assert_eq!(part_size(300., 1000., 600, 64), 1);
     }
 
     #[test]

@@ -535,13 +535,9 @@ impl Engine {
         Ok(())
     }
 
-    /// A complete print job in the printer's language.
-    ///
-    /// Options: `language` ("tspl" | "zpl" | "escpos"), `dpi`, `copies`, `pages` (page
-    /// indexes), `darkness`, `speed`, `flip`, `offset_x`/`offset_y` (mm), `max_width_mm`
-    /// (print-head width; wider labels are cropped around the centre, as the media is
-    /// centred on the head), `alignment` (print the numbered ruler instead).
-    pub fn encode(&self, opts: &Value) -> Result<Vec<u8>, String> {
+    /// The label a job prints, filled in, with its pages, copies and whether it is the
+    /// alignment sheet.
+    fn run_of(&self, opts: &Value) -> Result<(Project, Vec<usize>, u32, bool), String> {
         // A job from another device brings its own label (with its data and pictures);
         // the label open here is left alone.
         let sent = match opts.get("project") {
@@ -570,8 +566,7 @@ impl Engine {
             None => p,
         };
         let num = |k: &str, d: f64| opts.get(k).and_then(Value::as_f64).unwrap_or(d);
-        let dpi = num("dpi", 203.).clamp(100., 600.) as u32;
-        let (mut list, copies, alignment) = if sent.is_some() {
+        let (list, copies, alignment) = if sent.is_some() {
             let selected = relay::selection(opts)?;
             selected.check_bounds(p)?;
             (selected.pages, selected.copies, selected.alignment)
@@ -591,14 +586,55 @@ impl Engine {
             (list, num("copies", 1.).clamp(1., 999.) as u32, alignment)
         };
         // A copies column prints each record its own number of times (0 skips it).
-        let expanded;
-        let p = if alignment {
-            p
-        } else {
-            let (filled, pages) = label_studio::print_plan::expand(p, &list)?;
-            list = pages;
-            expanded = filled;
-            &expanded
+        if alignment {
+            return Ok((p.clone(), list, copies, true));
+        }
+        let (filled, pages) = label_studio::print_plan::expand(p, &list)?;
+        Ok((filled, pages, copies, false))
+    }
+
+    /// Pages in one part of a job. Label makers over Bluetooth get few, so Stop acts soon.
+    fn part_size(p: &Project, opts: &Value) -> usize {
+        let dpi = opts.get("dpi").and_then(Value::as_f64).unwrap_or(203.).clamp(100., 600.) as u32;
+        let most = match opts.get("language").and_then(Value::as_str).unwrap_or("tspl") {
+            "tspl" | "zpl" | "escpos" | "ipp" => 100,
+            _ => 20,
+        };
+        label_studio::print_plan::part_size(p.width, p.height, dpi, 64).min(most)
+    }
+
+    /// How many parts a job goes out in; `encode` with `part` makes each. A phone sends a long
+    /// run part by part: it can be stopped, and it never fills the memory. The whole run is
+    /// checked here, before the first part goes out.
+    pub fn parts(&self, opts: &Value) -> Result<usize, String> {
+        let (p, list, _, alignment) = self.run_of(opts)?;
+        let parts = list.len().div_ceil(Self::part_size(&p, opts)).max(1);
+        if parts > 1 && !alignment {
+            render::check_rows(&p, &list)?;
+        }
+        Ok(parts)
+    }
+
+    /// A complete print job in the printer's language.
+    ///
+    /// Options: `language` ("tspl" | "zpl" | "escpos"), `dpi`, `copies`, `pages` (page
+    /// indexes), `darkness`, `speed`, `flip`, `offset_x`/`offset_y` (mm), `max_width_mm`
+    /// (print-head width; wider labels are cropped around the centre, as the media is
+    /// centred on the head), `alignment` (print the numbered ruler instead).
+    /// With `part` (from 0) only that part of the job; see `parts`.
+    pub fn encode(&self, opts: &Value) -> Result<Vec<u8>, String> {
+        let num = |k: &str, d: f64| opts.get(k).and_then(Value::as_f64).unwrap_or(d);
+        let dpi = num("dpi", 203.).clamp(100., 600.) as u32;
+        let (p, list, copies, alignment) = self.run_of(opts)?;
+        let p = &p;
+        let (before, list, more) = match opts.get("part").and_then(Value::as_u64) {
+            Some(part) => {
+                let size = Self::part_size(p, opts);
+                let from = (part as usize).saturating_mul(size);
+                let chunk = list.get(from..list.len().min(from.saturating_add(size))).filter(|c| !c.is_empty()).ok_or("This job has no such part")?;
+                (from as u32 * copies.max(1), chunk.to_vec(), from + chunk.len() < list.len())
+            }
+            None => (0, list, false),
         };
         let cal = Calibration {
             // The label's own offsets (from Weida files) plus the printer's adjustment.
@@ -621,6 +657,8 @@ impl Engine {
             flip: opts.get("flip").and_then(Value::as_bool).unwrap_or(false) ^ p.print_flip,
             // The printer's cutter, peeler, label sensing and media type (its settings in the app).
             output: opts.get("output").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
+            before,
+            more,
         };
         let head = num("max_width_mm", 0.) as f32;
         let language = opts.get("language").and_then(Value::as_str).unwrap_or("tspl");

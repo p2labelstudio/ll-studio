@@ -1278,6 +1278,24 @@ fn fill_rect(layer: &mut RgbaImage, x: u32, y: u32, w: u32, h: u32) {
     }
 }
 
+/// Whether every page can print, without drawing it: its fields have values and its codes can
+/// be made. Quick enough for thousands of records before the first one goes out.
+pub fn check_rows(p: &Project, pages: &[usize]) -> Result<(), String> {
+    for e in p.elements.iter().filter(|e| e.visible && e.printable) {
+        // The same on every label: once is enough.
+        let rows = if e.content.contains("{{") { pages } else { &pages[..pages.len().min(1)] };
+        for page in rows {
+            let checked = resolved_content(p, e, *page).and_then(|content| match (&e.kind, content) {
+                (Kind::Barcode, Some(c)) => barcode_matrix(&e.barcode_format, &c).map(|_| ()),
+                (Kind::Qr, Some(c)) => qr_code(e, &c).map(|_| ()),
+                _ => Ok(()),
+            });
+            checked.map_err(|why| format!("Page {}: {}: {why}", page + 1, display_name(e)))?;
+        }
+    }
+    Ok(())
+}
+
 /// Renders many pages using every CPU core; results keep page order.
 pub fn render_pages(
     p: &Project,

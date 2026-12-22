@@ -326,6 +326,16 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
             LaunchedEffect(info, s.range, s.from, s.to, s.page) { run = s.labelsToPrint(info) }
             val (labels, problem) = run
             problem?.let { Text(it, color = pal.danger, modifier = Modifier.padding(bottom = 6.dp)) }
+            // What may spoil the label. It never stops the print; a tap opens the object.
+            var warnings by remember { mutableStateOf<List<Pair<Int, String>>>(emptyList()) }
+            LaunchedEffect(info, s.range, s.from, s.to, s.page, s.answers.toMap()) { warnings = s.checkLabel(info) }
+            warnings.take(2).forEach { (element, text) ->
+                Text(
+                    text, color = pal.warning, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Show it") { s.selected = element; s.editing = true }.padding(vertical = 6.dp),
+                )
+            }
+            if (warnings.size > 2) Text("and ${warnings.size - 2} more to check", color = pal.warning, style = MaterialTheme.typography.bodySmall)
             val what = when {
                 info.pages <= 1 -> T("Print")
                 s.range == Range.Current -> "Print $unit ${s.page + 1}"
@@ -358,13 +368,12 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                     }
                 }
             }
-            if (s.printing && s.remoteStage != null) {
+            if (s.printing) {
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    LinearProgressIndicator(Modifier.weight(1f), color = pal.accent)
-                    TextButton({ s.cancelRemote = true }, enabled = !s.cancelRemote) { Text("Cancel") }
+                    if (s.remoteStage != null) LinearProgressIndicator(Modifier.weight(1f), color = pal.accent)
+                    else LinearProgressIndicator({ s.progress }, Modifier.weight(1f), color = pal.accent)
+                    TextButton({ s.stopPrint() }, enabled = !s.stopping) { Text(if (s.stopping) "Stopping…" else "Stop") }
                 }
-            } else if (s.printing) {
-                LinearProgressIndicator({ s.progress }, Modifier.fillMaxWidth().padding(top = 4.dp), color = pal.accent)
             }
         }
     }

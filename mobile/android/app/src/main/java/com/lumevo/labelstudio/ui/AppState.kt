@@ -1003,8 +1003,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             // Exactly as a print from this phone: same printer settings, same head check.
             val options = jobOptions(p, job.getJSONArray("pages"), job.optInt("copies", 1), job.optBoolean("alignment"))
                 .put("project", job.getString("project"))
-            val bytes = Engine.encode(options).getOrThrow()
-            if (p.link != Link.Ipp) Spooler.send(context, p, bytes) {}
+            sendInParts(p, options, mayStop = false) { _, _ -> }.getOrThrow()
             val n = labels * job.optInt("copies", 1)
             "Printed $n label${if (n == 1) "" else "s"} on ${p.name} ($deviceName)"
         }
@@ -1441,6 +1440,38 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         return options
     }
 
+    /** Stop was tapped: the part on its way is finished, nothing more is sent. */
+    var stopping by mutableStateOf(false)
+
+    fun stopPrint() {
+        stopping = true
+        if (remoteStage != null) cancelRemote = true
+    }
+
+    /**
+     * Sends a job part by part, so a long run never fills the memory and can be stopped
+     * between parts. False when it was stopped before the end; `sent` gets the parts done.
+     */
+    private suspend fun sendInParts(p: Printer, options: JSONObject, mayStop: Boolean = true, sent: (Int, Int) -> Unit): Result<Boolean> = runCatching {
+        val parts = Engine.call("print_parts", options).getOrThrow().trim().toInt()
+        for (part in 0 until parts) {
+            if (mayStop && stopping) return@runCatching false
+            val bytes = Engine.encode(options.put("part", part)).getOrThrow()
+            if (mayStop && stopping) return@runCatching false
+            // AirPrint jobs were sent by the engine itself.
+            if (p.link != Link.Ipp) Spooler.send(context, p, bytes) { if (mayStop) progress = (part + it) / parts }
+            sent(part + 1, parts)
+        }
+        true
+    }
+
+    /** What may spoil the first label of the run: the object it is about, and why. */
+    suspend fun checkLabel(info: LabelInfo): List<Pair<Int, String>> =
+        Engine.call("print_check", JSONObject().put("pages", JSONArray(pagesToPrint(info))).put("answers", answersJson())).getOrNull()?.let { text ->
+            val found = JSONArray(text)
+            (0 until found.length()).map { found.getJSONObject(it) }.map { it.getInt("element") to it.getString("text") }
+        } ?: emptyList()
+
     /** Prints with the chosen printer; `alignment` prints the numbered ruler instead. */
     fun print(alignment: Boolean = false) {
         val info = label ?: return
@@ -1457,6 +1488,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             return
         }
         printing = true
+        stopping = false
         progress = 0f
         if (chosen.remote) {
             scope.launch {
@@ -1482,13 +1514,18 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
                 return@launch
             }
             val options = jobOptions(p, JSONArray(pages), copies, alignment).put("darkness", info.darkness).put("answers", answersJson())
-            val result = Engine.encode(options).mapCatching { bytes ->
-                // AirPrint jobs were sent by the engine itself.
-                if (p.link != Link.Ipp) Spooler.send(context, p, bytes) { progress = it }
-            }
+            var done = 0 to 1
+            val result = sendInParts(p, options) { n, of -> done = n to of }
             printing = false
-            result.onSuccess {
-                markReached(p)
+            result.onSuccess { complete ->
+                if (done.first > 0) markReached(p)
+                if (!complete) {
+                    // Only what went out is written down as printed.
+                    val part = labels * done.first / done.second
+                    say(if (done.first == 0) "Stopped. Nothing was sent" else "Stopped. About $part of $labels labels were sent; those still print")
+                    if (part > 0 && !alignment) record(info, p.name, part, p.link.name.lowercase())
+                    return@onSuccess
+                }
                 val what = when {
                     alignment -> "Alignment sheet"
                     pages.size == 1 && info.pages > 1 -> "Label ${pages[0] + 1}"

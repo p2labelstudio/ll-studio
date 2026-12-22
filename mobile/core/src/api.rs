@@ -120,6 +120,19 @@ impl Engine {
                 let (sheets, labels) = label_studio::print_plan::totals(project, &pages);
                 Ok(json!({ "sheets": sheets, "labels": labels.min(i32::MAX as usize), "problem": label_studio::print_plan::problem(project, &pages) }))
             }
+            // How many parts a print job goes out in (the options of `encode`).
+            "print_parts" => self.parts(args).map(|n| json!(n)),
+            // What may spoil the first label of a run through `pages`.
+            "print_check" => {
+                let pages: Vec<usize> = args["pages"].as_array().map(|a| a.iter().filter_map(Value::as_u64).map(|n| n as usize).collect()).unwrap_or_default();
+                let project = &self.doc()?.project;
+                let answers = args["answers"].as_object().map(|a| a.iter().map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string())).collect()).unwrap_or_default();
+                let project = data::answer_asks(project, &answers);
+                // An unreadable quantity has its own message.
+                let Ok((project, pages)) = label_studio::print_plan::expand(&project, &pages) else { return Ok(json!([])) };
+                let found = label_studio::print_check::check(&project, pages.first().copied().unwrap_or(0), &self.font);
+                Ok(json!(found.iter().map(|w| json!({ "element": w.element, "text": w.text })).collect::<Vec<_>>()))
+            }
             // This phone's short date, for spreadsheets that use "the system's date".
             "short_date" => {
                 label_studio::numfmt::set_short_date(text(args, "pattern"));

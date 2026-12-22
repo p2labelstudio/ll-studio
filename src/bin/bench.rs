@@ -174,6 +174,8 @@ fn main() {
             dpi: 203,
             flip: false,
             output: Default::default(),
+            before: 0,
+            more: false,
         };
         let t = Instant::now();
         let bytes = print::encode(Language::Tspl, &images, 1, &media).unwrap();

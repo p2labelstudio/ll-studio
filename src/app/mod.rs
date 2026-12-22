@@ -2075,6 +2075,11 @@ impl eframe::App for App {
                         ) {
                             self.say(text, error);
                         }
+                        // A warning about an object was clicked: go to it.
+                        if let Some(i) = self.print.show_object.take().filter(|i| *i < self.doc.project.elements.len()) {
+                            self.selection = Selection::from([i]);
+                            self.tab = RightTab::Properties;
+                        }
                         let data_changed = match (&project.data, &self.doc.project.data) {
                             (Some(a), Some(b)) => !std::sync::Arc::ptr_eq(a, b),
                             _ => false,

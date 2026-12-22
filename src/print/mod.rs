@@ -268,6 +268,8 @@ mod tests {
             dpi: 203,
             flip: false,
             output: Default::default(),
+            before: 0,
+            more: false,
         };
         let mut page = RgbaImage::from_pixel(879, 120, image::Rgba([255; 4]));
         page.put_pixel(16, 0, image::Rgba([0, 0, 0, 255]));

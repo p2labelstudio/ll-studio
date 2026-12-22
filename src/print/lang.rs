@@ -232,10 +232,12 @@ pub struct Output {
     /// With `Sensing::Mark`: the black mark's height in mm.
     pub mark_mm: f32,
     pub media_type: MediaType,
+    /// ZPL: pictures as plain digits, for a printer that prints rubbish from the short form.
+    pub plain: bool,
 }
 impl Default for Output {
     fn default() -> Self {
-        Self { finish: Finish::Tear, cut_every: 1, sensing: Sensing::Gap, mark_mm: 3., media_type: MediaType::Printer }
+        Self { finish: Finish::Tear, cut_every: 1, sensing: Sensing::Gap, mark_mm: 3., media_type: MediaType::Printer, plain: false }
     }
 }
 
@@ -253,6 +255,10 @@ pub struct MediaSettings {
     pub flip: bool,
     /// Cutter, peeler, label sensing and media type.
     pub output: Output,
+    /// A long run goes out in parts: labels printed by the parts before this one…
+    pub before: u32,
+    /// …and whether another part follows, so the last cut waits for it.
+    pub more: bool,
 }
 
 /// Packs an RGBA page into rows of 1-bit pixels (MSB first), `true` meaning a dot.
@@ -338,6 +344,46 @@ pub fn tspl(pages: &[RgbaImage], copies: u32, media: &MediaSettings) -> Vec<u8> 
     out
 }
 
+/// Picture rows in the short form every ZPL II printer reads: a letter for how often the next
+/// digit repeats, `,` for "the rest is blank", `!` for "the rest is black" and `:` for "the
+/// same as the row above". A label shrinks to a tenth or less, so it is sent faster.
+fn shorten(bits: &[u8], row_bytes: usize, out: &mut String) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut above: Option<&[u8]> = None;
+    for row in bits.chunks(row_bytes) {
+        if above == Some(row) {
+            out.push(':');
+            continue;
+        }
+        above = Some(row);
+        let digits: Vec<u8> = row.iter().flat_map(|b| [HEX[usize::from(b >> 4)], HEX[usize::from(b & 15)]]).collect();
+        // What the row ends with: blank and black have a sign of their own.
+        let last = digits.last().copied().unwrap_or(b'0');
+        let tail = if matches!(last, b'0' | b'F') { digits.iter().rev().take_while(|d| **d == last).count() } else { 0 };
+        let mut at = 0;
+        while at < digits.len() - tail {
+            let digit = digits[at];
+            let mut n = digits[at..digits.len() - tail].iter().take_while(|d| **d == digit).count();
+            at += n;
+            while n > 0 {
+                let twenties = (n / 20).min(20);
+                let ones = if twenties == 20 { 0 } else { n % 20 };
+                if n > 2 && twenties > 0 {
+                    out.push(char::from(b'f' + twenties as u8));
+                }
+                if n > 2 && ones > 0 {
+                    out.push(char::from(b'F' + ones as u8));
+                }
+                out.push(char::from(digit));
+                n -= if n > 2 { twenties * 20 + ones } else { 1 };
+            }
+        }
+        if tail > 0 {
+            out.push(if last == b'0' { ',' } else { '!' });
+        }
+    }
+}
+
 /// ZPL job: ^GF graphic per page. ZPL darkness is 0–30.
 pub fn zpl(pages: &[RgbaImage], copies: u32, media: &MediaSettings) -> Vec<u8> {
     let mut out = String::new();
@@ -346,7 +392,7 @@ pub fn zpl(pages: &[RgbaImage], copies: u32, media: &MediaSettings) -> Vec<u8> {
         (media.darkness.clamp(1, 15) as u32 * 2).min(30)
     ));
     let o = media.output;
-    let mut printed = 0u32;
+    let mut printed = media.before;
     for (i, page) in pages.iter().enumerate() {
         let (bits, row_bytes) = pack_bits(page);
         let total = bits.len();
@@ -363,7 +409,7 @@ pub fn zpl(pages: &[RgbaImage], copies: u32, media: &MediaSettings) -> Vec<u8> {
         }
         // The cutter cuts after a format's labels; ^PQ's second value cuts every N within it.
         // Across pages, only the formats that end a group of N (or the last one) cut.
-        let last = i + 1 == pages.len();
+        let last = i + 1 == pages.len() && !media.more;
         printed += copies.max(1);
         let mode = match o.finish {
             Finish::Tear => 'T',
@@ -381,8 +427,12 @@ pub fn zpl(pages: &[RgbaImage], copies: u32, media: &MediaSettings) -> Vec<u8> {
             out.push_str(&format!("^PR{}\n", media.speed.clamp(2, 14)));
         }
         out.push_str(&format!("^FO0,0^GFA,{total},{total},{row_bytes},"));
-        for b in &bits {
-            out.push_str(&format!("{b:02X}"));
+        if o.plain {
+            for b in &bits {
+                out.push_str(&format!("{b:02X}"));
+            }
+        } else {
+            shorten(&bits, row_bytes, &mut out);
         }
         out.push_str("^FS\n");
         let quantity = match o.finish {
@@ -605,6 +655,8 @@ mod tests {
             dpi: 203,
             flip: false,
             output: Default::default(),
+            before: 0,
+            more: false,
         }
     }
     #[test]
@@ -674,10 +726,71 @@ mod tests {
         assert!(narrow.windows(4).any(|w| w == [0x1F, 0x27, 0x01, 0x01]));
     }
 
+    /// What a printer makes of the short form.
+    fn expand(short: &str, row_bytes: usize) -> String {
+        let (mut out, mut row, mut above, mut n) = (String::new(), String::new(), String::new(), 0usize);
+        for c in short.chars() {
+            match c {
+                'G'..='Y' => n += c as usize - 'F' as usize,
+                'g'..='z' => n += (c as usize - 'f' as usize) * 20,
+                ':' => row = above.clone(),
+                ',' | '!' => row.extend(std::iter::repeat_n(if c == ',' { '0' } else { 'F' }, row_bytes * 2 - row.len())),
+                _ => {
+                    row.extend(std::iter::repeat_n(c, n.max(1)));
+                    n = 0;
+                }
+            }
+            if row.len() == row_bytes * 2 {
+                out += &row;
+                above = std::mem::take(&mut row);
+            }
+        }
+        assert!(row.is_empty() && n == 0, "every row is complete");
+        out
+    }
+
+    #[test]
+    fn the_short_zpl_picture_is_the_same_picture() {
+        let row_bytes = 27;
+        let mut bits = vec![0u8; row_bytes * 3];
+        bits.extend([0xffu8; 27]);
+        bits.extend((0..27).map(|i| i as u8 * 37));
+        bits.extend((0..27).map(|i| i as u8 * 37));
+        bits.extend((0..27).map(|i| if i < 26 { 0x11 } else { 0x10 }));
+        bits.extend((0..27).map(|i| if i < 13 { 0xff } else { 0x0f }));
+        let mut short = String::new();
+        shorten(&bits, row_bytes, &mut short);
+        let plain: String = bits.iter().map(|b| format!("{b:02X}")).collect();
+        assert_eq!(expand(&short, row_bytes), plain);
+        assert!(short.len() < plain.len() / 3, "{} of {}", short.len(), plain.len());
+        // A 4 × 6 inch label with a little text on it.
+        let mut long = String::new();
+        let wide = [vec![0u8; 102 * 900], vec![0x3c; 102 * 40], vec![0u8; 102 * 278]].concat();
+        shorten(&wide, 102, &mut long);
+        assert_eq!(expand(&long, 102).len(), wide.len() * 2);
+        assert!(long.len() < 2500, "{}", long.len());
+        let mut plain = media();
+        plain.output.plain = true;
+        assert!(zpl(&[page()], 1, &plain).len() > zpl(&[page()], 1, &media()).len());
+    }
+
+    #[test]
+    fn a_run_in_parts_is_cut_like_one_run() {
+        let mut m = media();
+        m.output.finish = Finish::CutAtEnd;
+        m.more = true;
+        assert!(!String::from_utf8(zpl(&[page()], 1, &m)).unwrap().contains("^MMC"));
+        m.more = false;
+        assert!(String::from_utf8(zpl(&[page()], 1, &m)).unwrap().contains("^MMC"));
+        // Cut every 3: the second part starts at the third label.
+        (m.output.finish, m.output.cut_every, m.before, m.more) = (Finish::Cut, 3, 2, true);
+        assert_eq!(String::from_utf8(zpl(&[page(), page()], 1, &m)).unwrap().matches("^MMC").count(), 1);
+    }
+
     #[test]
     fn cutter_and_black_mark_reach_tspl_and_zpl() {
         let mut m = media();
-        m.output = Output { finish: Finish::Cut, cut_every: 3, sensing: Sensing::Mark, mark_mm: 4., media_type: MediaType::Transfer };
+        m.output = Output { finish: Finish::Cut, cut_every: 3, sensing: Sensing::Mark, mark_mm: 4., media_type: MediaType::Transfer, plain: false };
         let pages = vec![page(), page()];
         let t = String::from_utf8_lossy(&tspl(&pages, 1, &m)).to_string();
         assert!(t.contains("SET CUTTER 3") && t.contains("BLINE 0.157,0") && !t.contains("GAP 0.118"));

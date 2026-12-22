@@ -22,6 +22,7 @@ pub mod paths;
 pub mod pdf_export;
 pub mod pdf_import;
 pub mod print;
+pub mod print_check;
 pub mod print_plan;
 pub mod qr_content;
 pub mod records;

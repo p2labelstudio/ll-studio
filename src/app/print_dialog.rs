@@ -130,6 +130,10 @@ pub struct PrintDialog {
     /// The run a first key press offered: pressing again prints it. Printing one record
     /// after another keeps it, so the same key goes on.
     offered: Option<Offered>,
+    /// What may spoil the first label of the run.
+    warnings: Vec<crate::print_check::Warning>,
+    /// An object to select: its warning was clicked.
+    pub show_object: Option<usize>,
 }
 
 /// A run named by a first key press, or just printed.
@@ -297,6 +301,8 @@ impl PrintDialog {
             can_bill: true,
             answers: BTreeMap::new(),
             offered: None,
+            warnings: Vec::new(),
+            show_object: None,
         }
     }
 
@@ -625,6 +631,7 @@ impl PrintDialog {
                 _ => (std::borrow::Cow::Borrowed(&subset), first),
             };
             let problem = render::render_row(&shown, Calibration::default(), 203., font, false, page).err();
+            self.warnings = if problem.is_none() { crate::print_check::check(&shown, page, font) } else { Vec::new() };
             self.validated = Some((problem, key));
         }
         let problem = self.validated.as_ref().and_then(|(p, _)| p.clone());
@@ -737,6 +744,16 @@ impl PrintDialog {
                 }
                 if let Some(problem) = &problem {
                     ui.colored_label(pal.danger, format!("Cannot print yet: {problem}"));
+                }
+                // What may spoil the label. It never stops the print; a click shows the object.
+                for w in self.warnings.iter().take(2) {
+                    let link = ui.add(egui::Label::new(RichText::new(&w.text).color(pal.warning).small()).truncate().sense(egui::Sense::click()));
+                    if link.on_hover_text(format!("{}\nClick to select it", w.text)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        self.show_object = Some(w.element);
+                    }
+                }
+                if self.warnings.len() > 2 {
+                    ui.label(RichText::new(format!("and {} more to check", self.warnings.len() - 2)).color(pal.warning).small());
                 }
                 if let Some(problem) = &unreadable {
                     ui.colored_label(pal.danger, problem);
@@ -1102,6 +1119,9 @@ impl PrintDialog {
                         ui.add_space(4.);
                         ui.label(RichText::new("Paper and finishing").strong()).on_hover_text("What this printer has: a cutter or peeler, and how it finds the end of a label");
                         let o = &mut profile.output;
+                        if matches!(profile.language, Language::Zpl | Language::Auto) {
+                            ui.checkbox(&mut o.plain, "Plain picture data (Zebra)").on_hover_text("Only if labels come out as rubbish: sends pictures the long way, which is slower");
+                        }
                         row(ui, "After printing", |ui| {
                             egui::ComboBox::from_id_salt("finish").selected_text(o.finish.label()).width(ui.available_width()).show_ui(ui, |ui| {
                                 for f in print::Finish::ALL {
@@ -1435,6 +1455,8 @@ fn media(project: &Project, dpi: u32, profile: &Profile) -> MediaSettings {
         // The printer's setting and the label's: two flips cancel out.
         flip: profile.flip ^ project.print_flip,
         output: profile.output,
+        before: 0,
+        more: false,
     }
 }
 
@@ -1461,46 +1483,38 @@ pub(super) fn run_job(
         (&made.0, &made.1[..])
     };
     let total = pages.len();
-    // Render (and so validate) everything before the first byte goes to the printer.
     let _ = tx.send(Msg::Progress(0, total, "Preparing"));
-    let progress = |n: usize| {
-        let _ = tx.send(Msg::Progress(n, total, "Preparing"));
-    };
-    let rendered = render::render_pages(
-        project,
-        calibration,
-        dpi as f32,
-        font,
-        calibration_sheet,
-        pages,
-        &progress,
-    )
-    .map_err(|e| format!("{e}. Nothing was sent."))?;
-    if cancel.load(Ordering::Relaxed) {
-        return Err("Stopped before printing; nothing was sent".into());
+    // A long run is drawn and sent in parts, so ten thousand labels need no more memory than
+    // a few dozen. Anything that would stop it is found before the first part goes out.
+    let megabytes = if language == Language::Gdi { 512 } else { 256 };
+    let part = crate::print_plan::part_size(project.width, project.height, dpi, megabytes).min(if language == Language::Gdi { 50 } else { 250 });
+    if total > part {
+        render::check_rows(project, pages).map_err(|e| format!("{e}. Nothing was sent."))?;
     }
-    let batch = if language == Language::Gdi { 50 } else { 250 };
+    let stopped = |sent: usize| match sent {
+        0 => "Stopped before printing; nothing was sent".to_string(),
+        _ => format!("Stopped after {sent} of {total} pages; already queued pages will still print"),
+    };
     let mut sent = 0;
-    for chunk in rendered.chunks(batch) {
+    for chunk in pages.chunks(part) {
         if cancel.load(Ordering::Relaxed) {
-            return Err(format!(
-                "Stopped after {sent} of {total} pages; already queued pages will still print"
-            ));
+            return Err(stopped(sent));
+        }
+        let progress = |n: usize| {
+            let _ = tx.send(Msg::Progress(sent + n, total, "Preparing"));
+        };
+        let failed = |e: String| if sent == 0 { format!("{e}. Nothing was sent.") } else { format!("{e} (after {sent} pages)") };
+        let rendered = render::render_pages(project, calibration, dpi as f32, font, calibration_sheet, chunk, &progress).map_err(failed)?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(stopped(sent));
         }
         let _ = tx.send(Msg::Progress(sent, total, "Sending"));
-        let submitted = print::submit(
-            info,
-            profile,
-            chunk.to_vec(),
-            copies,
-            &media(project, dpi, profile),
-        )?;
+        let mut settings = media(project, dpi, profile);
+        settings.before = sent as u32 * copies.max(1);
+        settings.more = sent + chunk.len() < total;
+        let submitted = print::submit(info, profile, rendered, copies, &settings)?;
         let _ = tx.send(Msg::Progress(sent, total, "Printing"));
-        match print::spool::wait_for_job(
-            &info.name,
-            submitted.job,
-            std::time::Duration::from_secs(30),
-        ) {
+        match print::spool::wait_for_job(&info.name, submitted.job, std::time::Duration::from_secs(30)) {
             JobState::Failed(why) => return Err(format!("{why} (after {sent} pages)")),
             _ => sent += chunk.len(),
         }
@@ -1581,22 +1595,27 @@ fn export_images(
     else {
         return (false, String::new());
     };
-    let images = match render::render_pages(&project, calibration, 300., font, false, &pages, &|_| {}) {
-        Ok(images) => images,
-        Err(e) => return (true, e),
-    };
     let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let dir = path.parent().map(PathBuf::from).unwrap_or_default();
-    for (i, img) in images.iter().enumerate() {
-        let target = if images.len() == 1 { path.clone() } else { dir.join(format!("{stem}-{:03}.{ext}", i + 1)) };
-        if let Err(e) = crate::render::save_picture(img, &target) {
-            return (true, e);
+    let part = crate::print_plan::part_size(project.width, project.height, 300, 256);
+    let mut done = 0;
+    for chunk in pages.chunks(part) {
+        let images = match render::render_pages(&project, calibration, 300., font, false, chunk, &|_| {}) {
+            Ok(images) => images,
+            Err(e) => return (true, e),
+        };
+        for img in &images {
+            done += 1;
+            let target = if pages.len() == 1 { path.clone() } else { dir.join(format!("{stem}-{done:03}.{ext}")) };
+            if let Err(e) = crate::render::save_picture(img, &target) {
+                return (true, e);
+            }
         }
     }
-    if images.len() == 1 {
+    if done == 1 {
         (false, format!("Saved {}", path.display()))
     } else {
-        (false, format!("Saved {} images as {stem}-001.{ext}… in {}", images.len(), dir.display()))
+        (false, format!("Saved {done} images as {stem}-001.{ext}… in {}", dir.display()))
     }
 }
 
@@ -1622,35 +1641,34 @@ fn save_prn(
         Ok(run) => run,
         Err(e) => return (true, e),
     };
-    if pages.len() > 1000 {
-        return (true, format!("A printer file holds up to 1,000 labels; this run has {}. Choose a smaller range", pages.len()));
+    if matches!(language, Language::Gdi | Language::Auto) {
+        return (true, "The Windows driver path has no printer file".into());
     }
-    let images = match render::render_pages(
-        &project,
-        calibration,
-        dpi as f32,
-        font,
-        false,
-        &pages,
-        &|_| {},
-    ) {
-        Ok(images) => images,
-        Err(e) => return (true, e),
-    };
-    match print::encode(language, &images, copies, &media(&project, dpi, profile)) {
-        Some(bytes) => match std::fs::write(&path, bytes) {
-            Ok(()) => (
-                false,
-                format!(
-                    "Saved {} ({} pages, {})",
-                    path.display(),
-                    images.len(),
-                    language.short()
-                ),
-            ),
-            Err(e) => (true, e.to_string()),
-        },
-        None => (true, "The Windows driver path has no printer file".into()),
+    let written = (|| -> Result<(), String> {
+        use std::io::Write;
+        render::check_rows(&project, &pages)?;
+        let file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+        let mut file = std::io::BufWriter::new(file);
+        let part = crate::print_plan::part_size(project.width, project.height, dpi, 256);
+        let mut done = 0;
+        for chunk in pages.chunks(part) {
+            let images = render::render_pages(&project, calibration, dpi as f32, font, false, chunk, &|_| {})?;
+            let mut settings = media(&project, dpi, profile);
+            settings.before = done as u32 * copies.max(1);
+            done += chunk.len();
+            settings.more = done < pages.len();
+            let bytes = print::encode(language, &images, copies, &settings).ok_or("This printer has no printer file")?;
+            file.write_all(&bytes).map_err(|e| e.to_string())?;
+        }
+        file.flush().map_err(|e| e.to_string())
+    })();
+    match written {
+        Ok(()) => (false, format!("Saved {} ({} pages, {})", path.display(), pages.len(), language.short())),
+        Err(e) => {
+            // Half a printer file is worse than none.
+            let _ = std::fs::remove_file(&path);
+            (true, e)
+        }
     }
 }
 
