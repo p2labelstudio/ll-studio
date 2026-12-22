@@ -31,6 +31,52 @@ pub const TOOLS: &[(Kind, &str, &str)] = &[
     (Kind::ArcText, "Arc text", "Add curved text"),
 ];
 
+/// Content with its fields in plain words: "{{Product}}" reads "Product", "{{ask:Packer}}"
+/// "Packer (asked at print)", "{{date+90d}}" "date + 90 days".
+pub fn plain_fields(content: &str) -> String {
+    let mut out = String::new();
+    let mut rest = content;
+    while let Some((before, tail)) = rest.split_once("{{") {
+        out += before;
+        let Some((field, after)) = tail.split_once("}}") else {
+            out += tail;
+            return out;
+        };
+        rest = after;
+        let field = field.trim();
+        out += &match field {
+            "#" => "record number".to_string(),
+            f if f.starts_with("ask:") => format!("{} (asked at print)", f[4..].split('=').next().unwrap_or_default().trim()),
+            f if f.starts_with("serial:") || f.starts_with("count:") => "counter".to_string(),
+            f if crate::data::is_macro(f) => {
+                let (name, offset) = f.split_once(':').map_or(f, |(f, _)| f).split_at(4);
+                let (sign, amount) = offset.split_at(offset.len().min(1));
+                match amount.char_indices().last() {
+                    Some((i, unit)) => format!("{name} {sign} {} {}", &amount[..i], match unit { 'd' => "days", 'w' => "weeks", 'm' => "months", _ => "years" }),
+                    None => name.to_string(),
+                }
+            }
+            f => f.to_string(),
+        };
+    }
+    out + rest
+}
+
+#[cfg(test)]
+#[test]
+fn fields_read_as_words() {
+    for (content, words) in [
+        ("{{Product}} {{Price}}", "Product Price"),
+        ("By {{ask:Packer=Ann}}", "By Packer (asked at print)"),
+        ("{{date+90d:%d.%m.%Y}}", "date + 90 days"),
+        ("{{date}} {{time:%H:%M}}", "date time"),
+        ("No. {{#}} {{serial:0001}}", "No. record number counter"),
+        ("open {{field", "open field"),
+    ] {
+        assert_eq!(plain_fields(content), words);
+    }
+}
+
 pub struct Sidebar {
     layer_drag: Option<usize>,
 }
@@ -53,7 +99,11 @@ impl Sidebar {
                         vec2(62., 54.).max(Vec2::new(size.x.min(76.), 54.)),
                         Sense::click(),
                     );
-                    let hovered = response.hovered();
+                    if *kind == Kind::Text {
+                        super::tour::mark(ui, "tour-text", rect);
+                    }
+                    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, *tip));
+                    let hovered = response.hovered() || response.has_focus();
                     if hovered {
                         ui.painter()
                             .rect_filled(rect, CornerRadius::same(8), pal.accent_soft);
@@ -180,28 +230,29 @@ impl Sidebar {
                     } else if e.content.trim().is_empty() {
                         e.kind.label().to_string()
                     } else {
-                        // Data fields read as their names: "{{Product}}" shows as "Product".
-                        e.content
-                            .lines()
-                            .next()
-                            .unwrap_or("")
-                            .replace("{{", "")
-                            .replace("}}", "")
-                            .chars()
-                            .take(40)
-                            .collect()
+                        plain_fields(e.content.lines().next().unwrap_or("")).chars().take(40).collect()
                     };
+                    response.widget_info(|| {
+                        let state = match (e.visible, e.locked) {
+                            (true, false) => "",
+                            (true, true) => ", locked",
+                            (false, false) => ", hidden",
+                            (false, true) => ", hidden, locked",
+                        };
+                        egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, format!("{} {title}{state}", e.kind.label()))
+                    });
+                    if response.has_focus() {
+                        ui.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.5_f32, pal.accent), egui::StrokeKind::Inside);
+                    }
                     let text_color = if e.visible { pal.text } else { pal.muted };
                     let text_rect = egui::Rect::from_min_max(
                         pos2(x + 22., rect.top()),
                         pos2(rect.right() - 52., rect.bottom()),
                     );
-                    let galley = ui.painter().layout(
-                        title,
-                        egui::FontId::proportional(13.),
-                        text_color,
-                        text_rect.width(),
-                    );
+                    // One line, with dots where it is cut.
+                    let mut line = egui::text::LayoutJob::simple_singleline(title, egui::FontId::proportional(13.), text_color);
+                    line.wrap = egui::text::TextWrapping::truncate_at_width(text_rect.width());
+                    let galley = ui.painter().layout_job(line);
                     ui.painter().with_clip_rect(text_rect).galley(
                         pos2(text_rect.left(), rect.center().y - galley.size().y / 2.),
                         galley,

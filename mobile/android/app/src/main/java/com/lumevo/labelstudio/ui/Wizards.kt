@@ -7,6 +7,8 @@ import android.graphics.Color as AColor
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.Canvas
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -89,7 +91,7 @@ import kotlin.math.roundToInt
 
 val SizePresets = listOf(50f to 25f, 50f to 30f, 50f to 50f, 50f to 75f, 50f to 15f, 40f to 30f, 60f to 40f, 100f to 100f, 100f to 150f)
 
-private fun num(v: Float) = if (v % 1f == 0f) v.toInt().toString() else "%.1f".format(v)
+internal fun num(v: Float) = if (v % 1f == 0f) v.toInt().toString() else "%.1f".format(v)
 
 @Composable
 private fun <T> Choice(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
@@ -126,8 +128,8 @@ class SizeState(w: Float = 50f, h: Float = 30f) {
 @Composable
 fun SizeFields(size: SizeState, round: Boolean = false) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        NumberBox(if (round) "Diameter mm" else "Width mm", size.w, Modifier.weight(1f), error = (size.width ?: 0f) !in 8f..310f) { size.w = it; if (round) size.h = it }
-        if (!round) NumberBox("Height mm", size.h, Modifier.weight(1f), error = (size.height ?: 0f) !in 8f..1000f) { size.h = it }
+        NumberBox(T(if (round) "Diameter mm" else "Width mm"), size.w, Modifier.weight(1f), error = (size.width ?: 0f) !in 8f..310f) { size.w = it; if (round) size.h = it }
+        if (!round) NumberBox(T("Height mm"), size.h, Modifier.weight(1f), error = (size.height ?: 0f) !in 8f..1000f) { size.h = it }
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         (if (round) listOf(20f, 25f, 30f, 40f, 50f, 60f).map { it to it } else SizePresets).forEach { (w, h) ->
@@ -139,8 +141,8 @@ fun SizeFields(size: SizeState, round: Boolean = false) {
 /** A drawing of the stock being set up, to scale. */
 @Composable
 private fun StockPreview(w: Float, h: Float, round: Boolean, columns: Int, gap: Float) {
-    Box(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(12.dp)).background(pal.canvas), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize().padding(18.dp)) {
+    Column(Modifier.fillMaxWidth().heightIn(min = 160.dp).clip(RoundedCornerShape(12.dp)).background(pal.canvas).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(Modifier.fillMaxWidth().height(116.dp).padding(horizontal = 6.dp)) {
             val total = w * columns + gap * (columns - 1)
             val k = minOf(size.width / total, size.height / h)
             val left = (size.width - total * k) / 2
@@ -155,7 +157,7 @@ private fun StockPreview(w: Float, h: Float, round: Boolean, columns: Int, gap: 
             if (columns > 1) "$columns × ${num(w)} + ${columns - 1} × ${num(gap)} = ${num(w * columns + gap * (columns - 1))} mm wide" else if (round) "⌀ ${num(w)} mm" else "${num(w)} × ${num(h)} mm",
             color = pal.muted,
             style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
+            modifier = Modifier.padding(top = 8.dp),
         )
     }
 }
@@ -181,16 +183,16 @@ fun NewLabelScreen(s: AppState) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             StockPreview(size.width ?: 50f, (if (round) size.width else size.height) ?: 30f, round, cols, gap.toFloatOrNull() ?: 0f)
             SectionTitle("Shape")
-            Choice(listOf(false to "Rectangle", true to "Circle"), round) { round = it; if (it) size.h = size.w }
+            Choice(listOf(false to T("Rectangle"), true to T("Circle")), round) { round = it; if (it) size.h = size.w }
             SectionTitle("Size of one label")
-            SizeFields(size, round)
+            Column(Modifier.tour(s, "sizes")) { SizeFields(size, round) }
             if (!round) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.toggleable(across, role = Role.Switch) { across = it }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Labels across", fontWeight = FontWeight.Medium)
                         Text("For rolls with two or more labels side by side", color = pal.muted, style = MaterialTheme.typography.bodySmall)
                     }
-                    Switch(across, { across = it })
+                    Switch(across, null)
                 }
                 if (across) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -217,12 +219,12 @@ fun NewLabelScreen(s: AppState) {
             if (serial) {
                 SectionTitle("Series")
                 NumberBox("How many labels (1 – 5000)", count, Modifier.fillMaxWidth(), error = (count.toIntOrNull() ?: 0) !in 1..5000) { count = it.filter(Char::isDigit) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.toggleable(withBarcode, role = Role.Switch) { withBarcode = it }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Add a matching barcode", fontWeight = FontWeight.Medium)
                         Text("The number as text and as a barcode that always agree", color = pal.muted, style = MaterialTheme.typography.bodySmall)
                     }
-                    Switch(withBarcode, { withBarcode = it })
+                    Switch(withBarcode, null)
                 }
             }
             SectionTitle("Name")
@@ -231,8 +233,8 @@ fun NewLabelScreen(s: AppState) {
                 Text("Wider than ${s.printer?.name} prints (${num(limit)} mm): the edges will be cut off.", color = pal.warning, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Button(
-            onClick = {
+        val ready = size.valid && (!serial || (count.toIntOrNull() ?: 0) in 1..5000)
+        val create = {
                 val args = JSONObject().put("width", size.width!!.toDouble()).put("height", (if (round) size.width!! else size.height!!).toDouble())
                     .put("round", round).put("columns", cols).put("gap_x", (gap.toFloatOrNull() ?: 0f).toDouble())
                     .put("edit_each", cols > 1 && each)
@@ -241,24 +243,32 @@ fun NewLabelScreen(s: AppState) {
                 s.create(args) {
                     if (serial) {
                         // The number on top, its barcode underneath.
-                        if (withBarcode) Engine.call("add", JSONObject().put("kind", "serial_barcode")).getOrNull()?.let { i ->
+                        if (withBarcode) Engine.call("add", JSONObject().put("kind", "serial_barcode").put("keep_series", true)).getOrNull()?.let { i ->
                             val h = (if (round) size.width!! else size.height!!).toDouble()
                             Engine.update(i.trim().toInt(), JSONObject().put("y", h * 0.42).put("height", h * 0.5))
                         }
-                        Engine.call("add", JSONObject().put("kind", "serial")).getOrNull()?.let { i ->
+                        Engine.call("add", JSONObject().put("kind", "serial").put("keep_series", true)).getOrNull()?.let { i ->
                             if (withBarcode) Engine.update(i.trim().toInt(), JSONObject().put("y", 1.0))
                             s.selected = i.trim().toIntOrNull()
                         }
-                    } else {
+                        // Every label across takes the next number: an empty one would skip it.
+                        if (cols > 1) Engine.call("fill_across", JSONObject())
+                    } else if (!s.tour.running) {
+                        // The guide adds the first text together with the user.
                         Engine.call("add", JSONObject().put("kind", "text")).getOrNull()?.let { s.selected = it.trim().toIntOrNull() }
                     }
                 }
-            },
-            enabled = size.valid && (!serial || (count.toIntOrNull() ?: 0) in 1..5000),
+                Unit
+        }
+        androidx.compose.runtime.SideEffect { s.createLabel = if (ready) create else null }
+        androidx.compose.runtime.DisposableEffect(Unit) { onDispose { s.createLabel = null } }
+        Button(
+            onClick = create,
+            enabled = ready,
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp).height(52.dp),
             shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = pal.accent),
-        ) { Text(if (serial) "Open on canvas" else "Create label", fontWeight = FontWeight.SemiBold) }
+            colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill),
+        ) { Text(if (serial) "Open on canvas" else T("Create label"), fontWeight = FontWeight.SemiBold) }
     }
 }
 
@@ -332,12 +342,12 @@ fun ExcelScreen(s: AppState) {
                         }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.toggleable(perRow, role = Role.Switch) { perRow = it }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("A different number of copies for each label", fontWeight = FontWeight.Medium)
                         Text("A column holds the number. Blank or 0 skips that row.", color = pal.muted, style = MaterialTheme.typography.bodySmall)
                     }
-                    Switch(perRow, { perRow = it })
+                    Switch(perRow, null)
                 }
                 if (perRow) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -370,7 +380,7 @@ fun ExcelScreen(s: AppState) {
             enabled = size.valid && chosen.isNotEmpty() && (!perRow || copies.isNotEmpty()),
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp).height(52.dp),
             shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = pal.accent),
+            colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill),
         ) { Text(if (perRow) "Confirm" else "Confirm · $records label" + if (records == 1) "" else "s", fontWeight = FontWeight.SemiBold) }
     }
 }
@@ -431,7 +441,7 @@ fun ImagePrintScreen(s: AppState) {
             enabled = size.valid && file != null,
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp).height(52.dp),
             shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = pal.accent),
+            colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill),
         ) { Text("Preview and print", fontWeight = FontWeight.SemiBold) }
     }
 }
@@ -741,7 +751,7 @@ fun PdfScreen(s: AppState) {
             enabled = size.valid && bitmap != null && !busy,
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp).height(52.dp),
             shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = pal.accent),
+            colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill),
         ) { Text(if (busy) "Preparing…" else "Preview and print", fontWeight = FontWeight.SemiBold) }
     }
     if (marking) WatermarkDialog(mark, onPicture = { markPicture.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, onDone = { mark = it; marking = false }) { marking = false }

@@ -209,12 +209,7 @@ private fun Nearby(onAdd: (Printer) -> Unit) {
                 Tip("Scan again") { TextButton({ if (allowed) scanning = true else ask.launch(btPermissions()) }) { Text("Scan") } }
             }
         }
-        Tip("Also list devices that do not advertise a name") {
-            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Show unnamed devices", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                Switch(showAll, { showAll = it })
-            }
-        }
+        SwitchRow("Show unnamed devices", "Also list devices that do not advertise a name", showAll, Modifier.padding(horizontal = 12.dp)) { showAll = it }
         error?.let { Text(it, color = pal.danger, modifier = Modifier.padding(12.dp)) }
         shown.forEach { f ->
             val name = f.name ?: f.address
@@ -323,7 +318,8 @@ private fun Network(onAdd: (Printer) -> Unit) {
 }
 
 @Composable
-fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRemove: () -> Unit, onTest: ((Printer) -> Unit)?, onDismiss: () -> Unit) {
+fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRemove: () -> Unit, onTest: ((Printer) -> Unit)?, sharing: Pair<Boolean, (Boolean) -> Unit>? = null, inTeam: Boolean = false, onDismiss: () -> Unit) {
+    var share by remember { mutableStateOf(sharing?.first ?: false) }
     var name by remember { mutableStateOf(p.name) }
     var language by remember { mutableStateOf(p.language) }
     var dpi by remember { mutableStateOf(p.dpi) }
@@ -363,6 +359,9 @@ fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRem
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
                 Text("${p.link.label} · ${p.address}", color = pal.muted, style = MaterialTheme.typography.bodySmall)
+                if (sharing != null) {
+                    SwitchRow("Share this phone's printers", "While LL Studio is open here, others can print on this phone's printers", share, hint = if (inTeam) "With your team, while LL Studio is open here" else "With your other devices, while LL Studio is open here") { share = it }
+                }
                 SectionTitle("Printer language")
                 Language.entries.forEach { l ->
                     Row(Modifier.fillMaxWidth().clickable { language = l }, verticalAlignment = Alignment.CenterVertically) {
@@ -419,15 +418,11 @@ fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRem
                         }
                     }
                 }
-                Tip("Turns every label 180° on this printer; a label set to upside down then prints the right way") {
-                    Row(verticalAlignment = Alignment.CenterVertically) { Text("Feeds labels upside down", Modifier.weight(1f)); Switch(flip, { flip = it }) }
-                }
-                Tip("Smaller, slower packets for printers that skip or garble data") {
-                    Row(verticalAlignment = Alignment.CenterVertically) { Text("Reliable sending (slower)", Modifier.weight(1f)); Switch(safe, { safe = it }) }
-                }
+                SwitchRow("Feeds labels upside down", "Turns every label 180° on this printer; a label set to upside down then prints the right way", flip) { flip = it }
+                SwitchRow("Reliable sending (slower)", "Smaller, slower packets for printers that skip or garble data", safe) { safe = it }
                 if (onTest != null) {
                     Tip("Print a numbered ruler on the open label to check settings") {
-                        TextButton({ onTest(build()) }) { Text("Print alignment sheet") }
+                        TextButton({ sharing?.second?.invoke(share); onTest(build()) }) { Text("Print alignment sheet") }
                     }
                 }
                 if (p.link == Link.Ble) {
@@ -446,7 +441,7 @@ fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRem
                 }
             }
         },
-        confirmButton = { TextButton({ onSave(build()) }) { Text(if (isNew) "Add" else "Save") } },
+        confirmButton = { TextButton({ sharing?.second?.invoke(share); onSave(build()) }) { Text(if (isNew) "Add" else "Save") } },
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
     )
     report?.let { text ->
@@ -607,17 +602,13 @@ fun PrintersScreen(s: AppState, snackbar: SnackbarHostState) {
                     }
                 }
             }
-            if (s.signedIn) {
+            if (s.signedIn && saved.isNotEmpty()) {
                 item {
-                    Tip("While LL Studio is open here, your PC and other phones on this account can print on this phone's printers") {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Share this phone's printers")
-                                Text(if (s.plan.inTeam) "With your team, while LL Studio is open here" else "With your other devices, while LL Studio is open here", color = pal.muted, style = MaterialTheme.typography.bodySmall)
-                            }
-                            androidx.compose.material3.Switch(s.sharePrinters, { s.shareMyPrinters(it) })
-                        }
-                    }
+                    SwitchRow(
+                        "Share this phone's printers", "While LL Studio is open here, your PC and other phones on this account can print on this phone's printers",
+                        s.sharePrinters, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        hint = if (s.plan.inTeam) "With your team, while LL Studio is open here" else "With your other devices, while LL Studio is open here",
+                    ) { s.shareMyPrinters(it) }
                 }
             }
             item { SectionTitle("Add a printer", Modifier.padding(horizontal = 16.dp)) }
@@ -664,6 +655,9 @@ fun PrintersScreen(s: AppState, snackbar: SnackbarHostState) {
                 editing = null
                 s.print(alignment = true)
             } else null,
+            // Asked with the first printer; the switch in the list changes it later.
+            inTeam = s.plan.inTeam,
+            sharing = if (isNew && s.signedIn && saved.isEmpty()) s.sharePrinters to s::shareMyPrinters else null,
             onDismiss = { editing = null },
         )
     }

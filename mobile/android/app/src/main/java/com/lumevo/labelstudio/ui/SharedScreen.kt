@@ -248,7 +248,7 @@ private fun AccessSheet(s: AppState, item: JSONObject, people: List<JSONObject>,
                         }
                     },
                     enabled = !saving && (who != Who.Chosen || chosen.isNotEmpty()),
-                    colors = ButtonDefaults.buttonColors(containerColor = pal.accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill),
                 ) { Text("Save") }
             }
         }

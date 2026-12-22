@@ -157,9 +157,31 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         scope.launch { Engine.cloud("put", JSONObject().put("kind", "settings").put("id", "app").put("body", settingsJson())) }
     }
 
+    /** The first-run guide (Tour.kt), left at this step last time. */
+    val tour = Tour(this, prefs.getInt("tour_step", 0))
+    /** Prints finished while the app is open: the guide's last step waits for one. */
+    var tourPrints by mutableStateOf(0)
+        private set
+    /** What "Create label" does on the New label screen, so the guide's Next can do it too. */
+    var createLabel by mutableStateOf<(() -> Unit)?>(null)
+    /** The label screen should ask whether to save before leaving. */
+    var askLeave by mutableStateOf(false)
+
+    fun keepTourStep(step: Int) = prefs.edit().putInt("tour_step", step).apply()
+
     fun finishTour() {
         toured = true
-        prefs.edit().putBoolean("toured", true).apply()
+        prefs.edit().putBoolean("toured", true).putInt("tour_step", 0).apply()
+    }
+
+    fun restartTour() {
+        if (label?.dirty == true) {
+            screen = Screen.Label
+        } else {
+            if (label != null) closeLabel()
+            screen = Screen.Home
+        }
+        tour.restart()
     }
 
     // ---------------- library and catalogue ----------------
@@ -727,41 +749,39 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     fun resize(index: Int, w: Float, h: Float) =
         update(index, JSONObject().put("width", w.toDouble()).put("height", h.toDouble()))
 
+    /** The label new objects go on: the one being edited on a roll with several across. */
+    private fun addsTo() = if (label?.let { it.editEach && it.columns * it.rows > 1 } == true) section else 0
+
     /** Adds an object; `args` may carry content, rows, columns. Opens its properties when `inspect`. */
     /** The label being edited when labels across are edited one at a time. */
     var section by mutableIntStateOf(0)
 
     fun add(kind: String, args: JSONObject = JSONObject(), inspect: Boolean = false) = scope.launch {
-        if (label?.let { it.editEach && it.columns * it.rows > 1 } == true && !args.has("section")) args.put("section", section)
+        if (!args.has("section")) args.put("section", addsTo())
         Engine.call("add", args.put("kind", kind)).orSay()?.let {
+            // The object is on the page before its properties open, or they would close again.
+            reload()
             selected = it.trim().toIntOrNull()
-            if (inspect) showInspector = true
+            // The guide lights up the button that opens them.
+            if (inspect && !tour.running) showInspector = true
         }
-        reload()
     }
 
     fun addImage(uri: Uri) = scope.launch {
-        Engine.addImage(context, uri).orSay()?.let {
+        Engine.addImage(context, uri, addsTo()).orSay()?.let {
+            reload()
             selected = it
             showInspector = true
         }
-        reload()
     }
 
     /** Adds a drawing made in the app (clipart, a signature) as a clean black-and-white picture. */
     fun addDrawing(file: File, name: String) = scope.launch {
-        Engine.run { com.lumevo.labelstudio.core.Core.addImage(file.path, name) }.orSay()?.let { i ->
+        // A drawing starts small, in free space on the label being edited.
+        Engine.call("add_image", JSONObject().put("path", file.path).put("name", name).put("section", addsTo()).put("size", 0.3)).orSay()?.let {
+            val i = it.trim().toInt()
             selected = i
-            val patch = JSONObject().put("image_look", JSONObject().put("mode", "Threshold").put("level", 128)).put("name", name)
-            // A drawing starts small, in the middle of the first label.
-            Engine.info().getOrNull()?.let { info ->
-                val o = info.objects.getOrNull(i) ?: return@let
-                val (w, h) = info.width / info.columns to info.height / info.rows
-                val k = minOf(w, h) * 0.45f / maxOf(o.width, o.height)
-                patch.put("width", (o.width * k).toDouble()).put("height", (o.height * k).toDouble())
-                    .put("x", ((w - o.width * k) / 2).toDouble()).put("y", ((h - o.height * k) / 2).toDouble())
-            }
-            Engine.update(i, patch)
+            Engine.update(i, JSONObject().put("image_look", JSONObject().put("mode", "Threshold").put("level", 128)).put("name", name))
         }
         file.delete()
         reload()
@@ -1359,6 +1379,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
 
     private suspend fun record(info: LabelInfo, printerName: String, labels: Int, kind: String) {
         usage.event("printed", kind, labels * copies)
+        tourPrints++
         val now = System.currentTimeMillis()
         val body = JSONObject().put("name", info.name).put("printer", printerName).put("labels", labels).put("copies", copies)
             .put("time", now).put("device", deviceName).put("template", info.id ?: "")

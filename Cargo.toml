@@ -1,6 +1,6 @@
 [package]
 name = "label-studio"
-version = "0.9.7"
+version = "0.9.8"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Windows label designer and printing tool with native BarTender, Weida and printer-language support"
@@ -13,7 +13,8 @@ desktop = ["lan", "dep:pdfium-render", "dep:raw-window-handle", "dep:eframe", "d
 lan = ["dep:mdns-sd", "dep:chacha20poly1305", "dep:getrandom"]
 
 [dependencies]
-eframe = { version = "0.31.1", optional = true, default-features = false, features = ["glow", "default_fonts", "persistence"] }
+# accesskit: screen readers (Narrator, NVDA, Orca) can read and use the window.
+eframe = { version = "0.31.1", optional = true, default-features = false, features = ["accesskit", "glow", "default_fonts", "persistence"] }
 egui_extras = { version = "0.31.1", optional = true, default-features = false, features = ["svg"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"

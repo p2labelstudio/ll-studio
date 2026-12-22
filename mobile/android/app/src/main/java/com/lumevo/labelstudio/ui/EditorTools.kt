@@ -257,7 +257,7 @@ fun EditBar(s: AppState, info: LabelInfo) {
         if (sel != null) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(sel.display, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp))
-                IconAction(R.drawable.ic_sliders, "Edit properties") { s.showInspector = true }
+                Box(Modifier.tour(s, "properties")) { IconAction(R.drawable.ic_sliders, "Edit properties") { s.showInspector = true } }
                 IconAction(R.drawable.ic_copy, "Duplicate") { s.duplicateSelected() }
                 IconAction(R.drawable.ic_bring_front, "Bring to front") { s.arrange(true) }
                 IconAction(R.drawable.ic_send_back, "Send to back") { s.arrange(false) }
@@ -269,8 +269,8 @@ fun EditBar(s: AppState, info: LabelInfo) {
         // Every tool in view at once, six to a row (no sideways scrolling).
         androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), maxItemsInEachRow = 6) {
             @Composable
-            fun tool(icon: Int, label: String, tip: String, menu: @Composable () -> Unit = {}, onClick: () -> Unit) {
-                Box(Modifier.weight(1f)) {
+            fun tool(icon: Int, label: String, tip: String, menu: @Composable () -> Unit = {}, mark: Modifier = Modifier, onClick: () -> Unit) {
+                Box(Modifier.weight(1f).then(mark)) {
                     Tip(tip) {
                         TextButton(onClick, Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -282,7 +282,7 @@ fun EditBar(s: AppState, info: LabelInfo) {
                     menu()
                 }
             }
-            tool(R.drawable.ic_type, T("Text"), "Add text") { s.add("text", inspect = true) }
+            tool(R.drawable.ic_type, T("Text"), "Add text", mark = Modifier.tour(s, "text")) { s.add("text", inspect = true) }
             tool(R.drawable.ic_barcode, T("Barcode"), "Add a barcode") { s.add("barcode", inspect = true) }
             tool(R.drawable.ic_qr_code, T("QR code"), "Add a QR code") { s.add("qr", inspect = true) }
             tool(R.drawable.ic_image, T("Image"), "Add a picture from the gallery") { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
@@ -297,11 +297,11 @@ fun EditBar(s: AppState, info: LabelInfo) {
             tool(R.drawable.ic_minus, T("Line"), "Add a line") { s.add("line") }
             tool(R.drawable.ic_table, T("Table"), "Add a table") { table = true }
             tool(R.drawable.ic_frame, T("Border"), "Add a border around the label") { borders = true }
-            tool(R.drawable.ic_smile, "Line Emoji", "Add a black-and-white emoji") { emoji = true }
+            tool(R.drawable.ic_smile, T("Line Emoji"), "Add a black-and-white emoji") { emoji = true }
             tool(R.drawable.ic_calendar_days, T("Date"), "Add today’s date") { s.add("date", inspect = true) }
-            tool(R.drawable.ic_clock, "Time", "Add the current time") { s.add("time", inspect = true) }
-            tool(R.drawable.ic_spline, "Arc text", "Add text on a curve") { s.add("arc", inspect = true) }
-            tool(R.drawable.ic_hash, "Counter", "Add a number that counts up on each label") { s.add("serial", inspect = true) }
+            tool(R.drawable.ic_clock, T("Time"), "Add the current time") { s.add("time", inspect = true) }
+            tool(R.drawable.ic_spline, T("Arc text"), "Add text on a curve") { s.add("arc", inspect = true) }
+            tool(R.drawable.ic_hash, T("Counter"), "Add a number that counts up on each label") { s.add("serial", inspect = true) }
             tool(R.drawable.ic_signature, T("Signature"), "Draw your signature") { signing = true }
             tool(R.drawable.ic_scan_barcode, T("Scan"), "Copy a barcode or QR code with the camera") {
                 GmsBarcodeScanning.getClient(context).startScan()
@@ -311,7 +311,7 @@ fun EditBar(s: AppState, info: LabelInfo) {
                     }
                     .addOnFailureListener { s.say(it.message ?: "The scanner is not available on this phone", true) }
             }
-            tool(R.drawable.ic_scan_text, "Scan text", "Read text from a photo", menu = {
+            tool(R.drawable.ic_scan_text, T("Scan text"), "Read text from a photo", menu = {
                 DropdownMenu(reading, { reading = false }) {
                     DropdownMenuItem({ Text("Take a photo") }, {
                         reading = false
@@ -322,7 +322,7 @@ fun EditBar(s: AppState, info: LabelInfo) {
                     DropdownMenuItem({ Text("Choose a picture") }, { reading = false; ocrPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, leadingIcon = { Ic(R.drawable.ic_image, null) })
                 }
             }) { reading = true }
-            tool(R.drawable.ic_mic, "Voice", "Say the text instead of typing it") {
+            tool(R.drawable.ic_mic, T("Voice"), "Say the text instead of typing it") {
                 val ask = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 runCatching { voice.launch(ask) }.onFailure { s.say("Voice typing is not available on this phone", true) }
             }

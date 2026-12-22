@@ -5,17 +5,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.drag
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.material3.FilterChip
-import org.json.JSONObject
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,6 +38,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -77,21 +76,23 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.lumevo.labelstudio.R
-import com.lumevo.labelstudio.core.LabelInfo
 import com.lumevo.labelstudio.core.Engine
+import com.lumevo.labelstudio.core.LabelInfo
+import com.lumevo.labelstudio.core.Obj
 import com.lumevo.labelstudio.print.Language
 import com.lumevo.labelstudio.print.Link
 import com.lumevo.labelstudio.print.Printer
-import com.lumevo.labelstudio.core.Obj
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 private fun snap(v: Float) = (v * 2f).roundToInt() / 2f
 
@@ -200,6 +201,9 @@ private fun LabelCanvas(s: AppState, info: LabelInfo, modifier: Modifier, object
                 .fillMaxSize()
                 .then(if (s.editing) Modifier.semantics {
                     contentDescription = "Label canvas"
+                    // Read out: what is selected, or how much there is to select.
+                    stateDescription = info.objects.firstOrNull { it.index == s.selected }?.let { "${it.kindLabel} selected: ${it.content.take(60)}" }
+                        ?: "${info.objects.size} objects"
                     onClick(label = "Select object") { onObjectsOpenChange(true); true }
                 } else Modifier)
                 .pointerInput(info.id, info.width, info.height) {
@@ -419,8 +423,8 @@ private fun SectionBar(s: AppState, info: LabelInfo) {
 private fun RecordBar(s: AppState, info: LabelInfo) {
     if (info.pages <= 1) return
     var jump by remember { mutableStateOf(false) }
-    // Data labels have records; a numbered series has labels.
-    val unit = if (info.dataName != null) "Record" else "Label"
+    // Data labels have records; a numbered series has labels; several across make rows.
+    val unit = if (info.columns * info.rows > 1) "Row" else if (info.dataName != null) "Record" else "Label"
     Row(
         Modifier.fillMaxWidth().background(pal.panel).padding(horizontal = 8.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -525,6 +529,8 @@ fun LabelScreen(s: AppState, snackbar: SnackbarHostState) {
     var settings by remember { mutableStateOf(false) }
     var objectsOpen by remember(info.id, s.editing) { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
+    LaunchedEffect(s.askLeave) { if (s.askLeave) leaving = true }
+    LaunchedEffect(leaving) { if (!leaving) s.askLeave = false }
     val dataPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(s::attachData) }
     BackHandler {
         when {
@@ -540,7 +546,7 @@ fun LabelScreen(s: AppState, snackbar: SnackbarHostState) {
                 IconAction(R.drawable.ic_arrow_left, T("Back")) { if (info.dirty) leaving = true else s.closeLabel() }
                 Column(Modifier.weight(1f)) {
                     Text(info.name.ifBlank { "Untitled label" } + if (info.dirty) " •" else "", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("%.1f × %.1f mm".format(info.width, info.height) + (info.dataName?.let { " · $it" } ?: ""), color = pal.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${num(info.width)} × ${num(info.height)} mm" + (info.dataName?.let { " · $it" } ?: ""), color = pal.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 // Undo and redo only while editing, leaving room for the name.
                 if (s.editing) {
@@ -552,7 +558,7 @@ fun LabelScreen(s: AppState, snackbar: SnackbarHostState) {
                     IconAction(R.drawable.ic_pencil, "Edit label") { s.editing = true }
                 }
                 if (info.dirty || info.id == null) {
-                    IconAction(R.drawable.ic_save, T("Save")) { s.save() }
+                    Box(Modifier.tour(s, "save")) { IconAction(R.drawable.ic_save, T("Save")) { s.save() } }
                 }
                 Box {
                     IconAction(R.drawable.ic_more, "More") { menu = true }
@@ -592,6 +598,7 @@ fun LabelScreen(s: AppState, snackbar: SnackbarHostState) {
         if (s.editing && info.columns * info.rows > 1) SectionBar(s, info)
         Box(Modifier.weight(1f)) {
             LabelCanvas(s, info, Modifier.fillMaxSize(), objectsOpen) { objectsOpen = it }
+            ContinueGuide(s, Modifier.align(Alignment.TopCenter).padding(top = 4.dp))
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
         }
         RecordBar(s, info)

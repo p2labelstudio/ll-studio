@@ -123,6 +123,7 @@ class MainActivity : ComponentActivity() {
                             else -> MainTabs(s, snackbar)
                         }
                     }
+                    com.lumevo.labelstudio.ui.TourOverlay(s)
                     // A print stopped at the plan's printer limit, wherever it was started.
                     com.lumevo.labelstudio.ui.PrinterLimitDialog(s)
                     // Messages on screens without their own place for them (account, plan, team…).

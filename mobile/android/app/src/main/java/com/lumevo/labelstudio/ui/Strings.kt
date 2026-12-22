@@ -33,7 +33,7 @@ fun T(english: String): String = translate(LocalLang.current, english)
 
 fun translate(lang: String, english: String): String {
     if (lang == "en") return english
-    val row = Phrases[english] ?: return english
+    val row = Phrases[english] ?: PathPhrases[english] ?: return english
     val i = Order.indexOf(lang)
     return row.getOrNull(i)?.takeIf { it.isNotEmpty() } ?: english
 }

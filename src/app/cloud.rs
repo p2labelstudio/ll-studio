@@ -169,6 +169,19 @@ fn local_address(body: &Value) -> Option<String> {
     }
 }
 
+/// One field of the sign-in form under its name.
+fn field(ui: &mut egui::Ui, name: &str, value: &mut String, example: &str, secret: bool) -> egui::Response {
+    let label = ui.label(RichText::new(name).color(theme::palette(ui.ctx()).muted));
+    ui.add(
+        egui::TextEdit::singleline(value)
+            .password(secret)
+            .hint_text(theme::hint(ui, example))
+            .margin(egui::Margin::symmetric(8, 6))
+            .desired_width(f32::INFINITY),
+    )
+    .labelled_by(label.id)
+}
+
 impl CloudPanel {
     pub fn new() -> Self {
         let mut panel = Self {
@@ -290,7 +303,7 @@ impl CloudPanel {
         let community = crate::sync::default_service().is_empty();
         if !self.own_server {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("Signing in to LL Studio Cloud ·").color(pal.muted).small());
+                ui.label(RichText::new("Your account is on LL Studio Cloud.").color(pal.muted).small());
                 if ui.link(RichText::new("Use your own server").small()).clicked() {
                     self.own_server = true;
                 }
@@ -324,7 +337,7 @@ impl CloudPanel {
         }
         let current = &self.service;
         let note = if current.is_empty() || current.trim_end_matches('/') == crate::sync::CLOUD_SERVICE {
-            "Your own LL Studio server (see server/README.md), then Use.".to_string()
+            "The address of the LL Studio server your company runs. Type it, then press Use.".to_string()
         } else {
             format!("Signing in to {current}")
         };
@@ -805,9 +818,11 @@ impl CloudPanel {
     /// The same, with an edition's other sign-in methods drawn under the password form
     /// (`more` gets the address typed so far).
     pub fn ui_with(&mut self, ui: &mut egui::Ui, library: &Library, more: &mut dyn FnMut(&mut egui::Ui, &str)) {
+        // On the first screen the card is as tall as the form, not as the window.
+        let shrink = self.in_gate;
         egui::ScrollArea::vertical()
             .id_salt("account")
-            .auto_shrink([false, false])
+            .auto_shrink([false, shrink])
             .show(ui, |ui| self.page(ui, library, more));
     }
 
@@ -837,33 +852,12 @@ impl CloudPanel {
             return;
         }
         if self.creating {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.name)
-                    .hint_text(theme::hint(ui, "Your name"))
-                    .desired_width(f32::INFINITY),
-            );
+            field(ui, "Your name", &mut self.name, "", false);
         }
-        ui.add(
-            egui::TextEdit::singleline(&mut self.email)
-                .hint_text(theme::hint(ui, "Email"))
-                .desired_width(f32::INFINITY),
-        );
-        let entered = ui.add(
-            egui::TextEdit::singleline(&mut self.password)
-                .password(true)
-                .hint_text(theme::hint(ui, if self.creating {
-                    "Password (at least 8 characters)"
-                } else {
-                    "Password"
-                }))
-                .desired_width(f32::INFINITY),
-        );
+        field(ui, "Email", &mut self.email, "name@company.com", false);
+        let entered = field(ui, "Password", &mut self.password, if self.creating { "At least 8 characters" } else { "" }, true);
         if self.creating {
-            ui.add(
-                egui::TextEdit::singleline(&mut self.company)
-                    .hint_text(theme::hint(ui, "Company (optional)"))
-                    .desired_width(f32::INFINITY),
-            );
+            field(ui, "Company (optional)", &mut self.company, "", false);
         }
         ui.add_space(4.);
         let ready = self.email.contains('@')
@@ -872,16 +866,7 @@ impl CloudPanel {
             && !self.busy();
         let go = ui
             .add_enabled_ui(ready, |ui| {
-                theme::primary_button(
-                    ui,
-                    Some("user"),
-                    if self.creating {
-                        "Create account"
-                    } else {
-                        "Sign in"
-                    },
-                )
-                .on_hover_text("Connect this PC to your account")
+                theme::wide_button(ui, "user", if self.creating { "Create account" } else { "Sign in" })
             })
             .inner;
         if (go.clicked()
@@ -927,7 +912,19 @@ impl CloudPanel {
         }
         ui.add_space(6.);
         ui.separator();
-        self.server_choice(ui);
+        // Which server this is, always said. Its address and the other choice are folded away
+        // until someone needs them; without a server yet (community edition) they are open.
+        let shown = if !self.own_server {
+            "LL Studio Cloud".to_string()
+        } else if self.service.is_empty() {
+            "your own, not set up yet".to_string()
+        } else {
+            self.service.trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_string()
+        };
+        egui::CollapsingHeader::new(RichText::new(format!("Server: {shown}")).small())
+            .id_salt("server")
+            .default_open(self.own_server && self.service.is_empty())
+            .show(ui, |ui| self.server_choice(ui));
     }
 
     fn settings(&mut self, ui: &mut egui::Ui) {
@@ -935,7 +932,7 @@ impl CloudPanel {
         ui.separator();
         ui.horizontal(|ui| {
             ui.strong("Settings");
-            if ui.button("Restart the guide").clicked() { self.usage.restart_guide(); }
+            if ui.button("Show the guide again").on_hover_text("A short walk through the real pages: new label, text, save, print").clicked() { self.usage.restart_guide = true; }
         });
         egui::CollapsingHeader::new("Privacy and usage data").id_salt("usage").show(ui, |ui| self.usage.settings_ui(ui));
         ui.horizontal(|ui| {

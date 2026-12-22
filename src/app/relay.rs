@@ -260,6 +260,11 @@ impl RemoteList {
         self.fetched = Some(Instant::now() + Duration::from_secs(3600));
     }
 
+    /// Whether a device was online when last asked; None when it is not in the list.
+    pub fn known(&self, host: &str) -> Option<bool> {
+        self.devices.lock().ok()?.iter().find(|d| d.host == host).map(|d| d.online)
+    }
+
     /// The devices last fetched; fetches again every few seconds when asked for.
     pub fn devices(&mut self, ctx: &eframe::egui::Context) -> Vec<RemoteDevice> {
         let due = self

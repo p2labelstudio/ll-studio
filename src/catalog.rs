@@ -210,12 +210,13 @@ impl Sheet {
         // The largest size up to `font` at which the wrapped lines fit the box.
         let mut size = font.clamp(1.2, 30.);
         while size > 1.2 {
-            let per_line = (w / (size * 0.5)).floor().max(1.);
+            // Wide enough for the letters of any system: Linux has wider ones than Windows.
+            let per_line = (w / (size * 0.56)).floor().max(1.);
             let lines: f32 = s
                 .lines()
                 .map(|l| (letters(l) / per_line).ceil().max(1.))
                 .sum();
-            if lines * size * 1.3 <= h {
+            if lines * size * 1.36 <= h {
                 break;
             }
             size -= 0.1;
@@ -2135,6 +2136,43 @@ mod tests {
         }
         let popular = all.iter().filter(|e| e.popular).count();
         assert!((8..=20).contains(&popular), "{popular} popular");
+    }
+
+    /// Rows of the text that carry ink.
+    fn ink_rows(e: &Element, font: &ab_glyph::FontArc) -> usize {
+        let mut image = crate::render::draw_element(e, &e.content, 300., font).unwrap().image;
+        if matches!(e.rotation % 360, 90 | 270) {
+            image = image::imageops::rotate90(&image);
+        }
+        image.rows().filter(|row| row.clone().any(|p| p[3] > 100)).count()
+    }
+
+    #[test]
+    fn no_letter_of_a_template_is_cut_off() {
+        let mut fonts = vec![crate::render::load_font().unwrap()];
+        // As wide as the usual letters of a Linux system.
+        fonts.extend(crate::fonts::resolve("Verdana", false, false));
+        let mut cut = Vec::new();
+        for (entry, font) in entries().into_iter().flat_map(|e| fonts.iter().map(move |f| (e.clone(), f))) {
+            for e in entry.build().elements {
+                if e.kind != Kind::Text || e.style.inverse || e.content.is_empty() {
+                    continue;
+                }
+                let mut roomy = e.clone();
+                // Turned text has its lines across the width.
+                if matches!(e.rotation % 360, 90 | 270) {
+                    roomy.width *= 2.;
+                } else {
+                    roomy.height *= 2.;
+                }
+                let (is, should) = (ink_rows(&e, font), ink_rows(&roomy, font));
+                // One row may differ: the soft edge falls on other dots after the move.
+                if is + 1 < should {
+                    cut.push(format!("{}: “{}” {is} of {should} rows", entry.id, e.content));
+                }
+            }
+        }
+        assert!(cut.is_empty(), "{} cut:\n{}", cut.len(), cut.join("\n"));
     }
 
     #[test]

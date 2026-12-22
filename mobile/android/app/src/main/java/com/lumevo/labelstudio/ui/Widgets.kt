@@ -4,8 +4,6 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -14,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -24,8 +23,11 @@ import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +36,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 
 @Composable
 fun Ic(@DrawableRes id: Int, contentDescription: String?, modifier: Modifier = Modifier, tint: Color = Color.Unspecified) {
@@ -97,7 +100,7 @@ fun Chip(text: String, color: Color, modifier: Modifier = Modifier) {
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
     Text(
-        text.uppercase(),
+        T(text).uppercase(),
         style = MaterialTheme.typography.labelSmall,
         color = pal.muted,
         fontWeight = FontWeight.SemiBold,
@@ -124,6 +127,8 @@ fun Stepper(
     range: IntRange,
     label: String,
     suffix: String = "",
+    /** The value counts tenths of a millimetre: 22 reads and is typed as 2.2 mm. */
+    tenths: Boolean = false,
     onChange: (Int) -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -133,23 +138,23 @@ fun Stepper(
         // Tap the number to type one (500 is a long way by plus).
         var typing by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
         Text(
-            "$value$suffix",
+            if (tenths) "${value / 10f} mm" else "$value$suffix",
             fontWeight = FontWeight.SemiBold,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.width(52.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, pal.border, RoundedCornerShape(8.dp))
+            modifier = Modifier.minimumInteractiveComponentSize().widthIn(min = if (tenths) 72.dp else 52.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, pal.border, RoundedCornerShape(8.dp))
                 .clickable(onClickLabel = "Type the $label") { typing = true }.padding(vertical = 6.dp),
         )
         if (typing) {
-            var text by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("$value") }
-            val typed = text.trim().toIntOrNull()?.takeIf { it in range }
+            var text by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(if (tenths) "${value / 10f}" else "$value") }
+            val typed = (if (tenths) text.trim().replace(',', '.').toFloatOrNull()?.let { (it * 10).roundToInt() } else text.trim().toIntOrNull())?.takeIf { it in range }
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { typing = false },
                 title = { Text(label.replaceFirstChar { it.uppercase() }) },
                 text = {
                     androidx.compose.material3.OutlinedTextField(
                         text, { text = it }, singleLine = true, isError = typed == null,
-                        supportingText = { Text("${range.first} – ${range.last}") },
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        supportingText = { Text(if (tenths) "${range.first / 10f} – ${range.last / 10f} mm" else "${range.first} – ${range.last}") },
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = if (tenths) androidx.compose.ui.text.input.KeyboardType.Decimal else androidx.compose.ui.text.input.KeyboardType.Number),
                     )
                 },
                 confirmButton = { androidx.compose.material3.TextButton({ typed?.let(onChange); typing = false }, enabled = typed != null) { Text("Set") } },

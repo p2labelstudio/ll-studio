@@ -243,7 +243,7 @@ impl PlanWindow {
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
-            .default_size(vec2(if signed_in { 880. } else { 520. }, 560.))
+            .default_size(if signed_in { vec2(880., 560.) } else { vec2(520., 720.) })
             .min_width(440.)
             .anchor(egui::Align2::RIGHT_TOP, vec2(-12., 56.))
             .show(ctx, |ui| {

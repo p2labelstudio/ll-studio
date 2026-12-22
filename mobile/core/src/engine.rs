@@ -423,6 +423,11 @@ impl Engine {
     /// Adds a picture from a file: embedded, kept in proportion within the label, with a
     /// black-and-white look suggested for thermal printing. Returns its index.
     pub fn add_image(&mut self, path: &Path, name: &str) -> Result<usize, String> {
+        self.place_image(path, name, 0, 0.6)
+    }
+
+    /// Adds a picture to the label `section`, in free space, at most `size` of its width.
+    pub fn place_image(&mut self, path: &Path, name: &str, section: usize, size: f32) -> Result<usize, String> {
         let p = &self.doc()?.project;
         if p.elements.len() >= MAX_ELEMENTS {
             return Err("This label already holds the maximum number of objects".into());
@@ -430,12 +435,16 @@ impl Engine {
         let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
         let img = image::load_from_memory(&bytes).map_err(|_| "That file is not a picture LL Studio can read".to_string())?;
         let ratio = img.height() as f32 / img.width().max(1) as f32;
-        let (mut w, mut h) = (p.width * 0.6, p.width * 0.6 * ratio);
-        if h > p.height * 0.9 {
-            h = p.height * 0.9;
+        let cell = p.grid.cell(p.width, p.height, section.min(p.grid.count().saturating_sub(1)));
+        let size = size.clamp(0.1, 0.9);
+        let (mut w, mut h) = (cell.width * size, cell.width * size * ratio);
+        let tallest = cell.height * (size * 1.5).min(0.9);
+        if h > tallest {
+            h = tallest;
             w = h / ratio.max(0.01);
         }
-        let mut e = Element::new(Kind::Image, name, (p.width - w) / 2., (p.height - h) / 2., w, h);
+        let e = Element::new(Kind::Image, name, cell.x + (cell.width - w) / 2., cell.y + (cell.height - h) / 2., w, h);
+        let mut e = crate::api::free_place(e, &p.elements, &cell);
         e.image = Some(label_studio::model::EmbeddedImage { source: name.to_string(), bytes });
         e.image_look = label_studio::model::ImageLook::suggest(&img);
         let p = self.edit()?;

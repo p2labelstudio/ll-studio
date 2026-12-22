@@ -1,6 +1,9 @@
 package com.lumevo.labelstudio.ui
 
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +26,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -42,6 +47,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
@@ -55,11 +64,15 @@ import org.json.JSONObject
 import kotlin.math.roundToInt
 
 @Composable
-fun SwitchRow(text: String, tip: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+fun SwitchRow(text: String, tip: String, checked: Boolean, modifier: Modifier = Modifier, hint: String? = null, onChange: (Boolean) -> Unit) {
     Tip(tip) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(text, Modifier.weight(1f))
-            Switch(checked, onChange)
+        // The whole row is the switch, so it has a name and a large target.
+        Row(modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange).heightIn(min = 48.dp).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(text)
+                if (hint != null) Text(hint, color = pal.muted, style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(checked, null)
         }
     }
 }
@@ -113,7 +126,9 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
         s.update(o.index, j)
     }
     fun style(key: String, v: Any) = s.update(o.index, JSONObject().put("style", JSONObject().put(key, v)))
-    ModalBottomSheet({ s.showInspector = false }, sheetState = state, containerColor = pal.panel) {
+    // Words typed but not applied yet: closing the sheet right after typing keeps them.
+    var waiting by remember(o.index) { mutableStateOf<String?>(null) }
+    ModalBottomSheet({ waiting?.let { patch("content" to it) }; s.showInspector = false }, sheetState = state, containerColor = pal.panel) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 24.dp).navigationBarsPadding(),
         ) {
@@ -122,8 +137,13 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
                 IconAction(R.drawable.ic_copy, "Duplicate") { s.duplicateSelected() }
                 IconAction(R.drawable.ic_trash, "Delete", tint = pal.danger) { s.showInspector = false; s.removeSelected() }
             }
+            val guided = s.tour.step == TourStep.Content && o.isText
             if (o.kind == "Table") TableEditor(o) { patch("content" to it) }
-            if ((o.isText || o.isCode) && o.kind != "Time" && o.content.contains("{{count:")) CounterEditor(s, info, o) { patch("content" to it) }
+            if ((o.isText || o.isCode) && o.kind != "Time" && o.content.contains("{{count:")) {
+                // While one is being typed there is no kind of counter to set yet.
+                if (counterType(o.content) != null) CounterEditor(s, info, o) { patch("content" to it) }
+                else Text("This counter is not complete. Write it like {{count:n,001}}, or remove it: the Counter button comes back below.", color = pal.warning, style = MaterialTheme.typography.bodySmall)
+            }
             if (o.kind == "Time") {
                 SectionTitle("Show")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -136,25 +156,37 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
                 // Typing is applied after a short pause so each key does not re-render.
                 var content by remember(o.index) { mutableStateOf(o.content) }
                 LaunchedEffect(content) {
+                    waiting = content.takeIf { it != o.content }
                     if (content != o.content) {
                         delay(350)
                         patch("content" to content)
+                        waiting = null
                     }
                 }
+                // In the guide the words are ready to be typed over.
+                val focus = remember { FocusRequester() }
+                var field by remember(o.index) { mutableStateOf(TextFieldValue(o.content, TextRange(0, o.content.length))) }
+                if (field.text != content) field = TextFieldValue(content, TextRange(content.length))
+                LaunchedEffect(guided) { if (guided) focus.requestFocus() }
                 OutlinedTextField(
-                    content,
-                    { content = it },
-                    modifier = Modifier.fillMaxWidth(),
+                    field,
+                    { field = it; content = it.text },
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
                     minLines = if (o.isText) 2 else 1,
                     supportingText = {
                         Text(
                             when (o.kind) {
                                 "Time" -> "e.g. %d.%m.%Y or %H:%M"
-                                else -> if (info.dataHeaders.isEmpty()) "Type what the label says" else "Tap a column below to fill it from your data"
+                                else -> if (info.dataHeaders.isEmpty()) T("Type what the label says") else "Tap a column below to fill it from your data"
                             },
                         )
                     },
                 )
+                if (guided) Button(
+                    { if (content != o.content) patch("content" to content); s.showInspector = false },
+                    Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill),
+                ) { Text(T("Done")) }
                 if (o.kind != "Time") {
                     Text("Insert", color = pal.muted, style = MaterialTheme.typography.bodySmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -169,8 +201,7 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
                 SectionTitle("Text")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Size", Modifier.weight(1f))
-                    Stepper((o.fontMm * 10).roundToInt(), 5..400, "text size") { patch("font_mm" to it / 10f) }
-                    Text("×0.1 mm", color = pal.muted, style = MaterialTheme.typography.bodySmall)
+                    Stepper((o.fontMm * 10).roundToInt(), 5..400, "text size", tenths = true) { patch("font_mm" to it / 10f) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(o.bold, { style("bold", !o.bold) }, { Text("Bold") }, leadingIcon = { Ic(R.drawable.ic_bold, null) })
@@ -197,8 +228,7 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
                 SectionTitle("Table text")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Size", Modifier.weight(1f))
-                    Stepper((o.fontMm * 10).roundToInt(), 5..150, "text size") { patch("font_mm" to it / 10f) }
-                    Text("×0.1 mm", color = pal.muted, style = MaterialTheme.typography.bodySmall)
+                    Stepper((o.fontMm * 10).roundToInt(), 5..150, "text size", tenths = true) { patch("font_mm" to it / 10f) }
                 }
                 Segments(listOf("Left" to "Left", "Center" to "Centre", "Right" to "Right"), o.align) { style("align", it) }
             }
@@ -251,8 +281,7 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
                 if (o.humanReadable) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Text size", Modifier.weight(1f))
-                        Stepper((o.fontMm * 10).roundToInt(), 5..100, "text size") { patch("font_mm" to it / 10f) }
-                        Text("×0.1 mm", color = pal.muted, style = MaterialTheme.typography.bodySmall)
+                        Stepper((o.fontMm * 10).roundToInt(), 5..100, "text size", tenths = true) { patch("font_mm" to it / 10f) }
                     }
                 }
             }
@@ -266,8 +295,7 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
                 if (o.humanReadable) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Text size", Modifier.weight(1f))
-                        Stepper((o.fontMm * 10).roundToInt(), 5..100, "text size") { patch("font_mm" to it / 10f) }
-                        Text("×0.1 mm", color = pal.muted, style = MaterialTheme.typography.bodySmall)
+                        Stepper((o.fontMm * 10).roundToInt(), 5..100, "text size", tenths = true) { patch("font_mm" to it / 10f) }
                     }
                 }
             }
@@ -287,8 +315,7 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
             if (o.kind == "Rectangle" || o.kind == "Line" || o.kind == "Table") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Line width", Modifier.weight(1f))
-                    Stepper((o.strokeMm * 10).roundToInt(), 1..50, "line width") { patch("stroke_mm" to it / 10f) }
-                    Text("×0.1 mm", color = pal.muted, style = MaterialTheme.typography.bodySmall)
+                    Stepper((o.strokeMm * 10).roundToInt(), 1..50, "line width", tenths = true) { patch("stroke_mm" to it / 10f) }
                 }
             }
             SectionTitle("Position and size (mm)")
@@ -348,11 +375,11 @@ fun LabelSettings(s: AppState, info: LabelInfo, onDismiss: () -> Unit) {
                 Text("Labels across and down (multi-up rolls)", color = pal.muted, style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Across", Modifier.width(60.dp))
-                    Stepper(cols, 1..20, "labels across") { cols = it }
+                    Stepper(cols, 1..10, "labels across") { cols = it }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Down", Modifier.width(60.dp))
-                    Stepper(rows, 1..20, "labels down") { rows = it }
+                    Stepper(rows, 1..10, "labels down") { rows = it }
                 }
                 if (cols > 1) MmField("Gap between labels across (mm)", gapX) { gapX = it }
                 MmField("Gap between labels along the roll (mm)", gap) { gap = it }
@@ -369,7 +396,7 @@ fun LabelSettings(s: AppState, info: LabelInfo, onDismiss: () -> Unit) {
                 s.updateLabel(
                     JSONObject().put("name", name.trim()).put("width", w.toDouble()).put("height", h.toDouble())
                         .put("columns", cols).put("rows", rows).put("gap", gap.toDouble()).put("gap_x", gapX.toDouble())
-                        .put("series", if (series > 1) series else 0).put("round", round)
+                        .put("series", if (series > 1 || info.series > 0) series else 0).put("round", round)
                         .apply { if (round) put("height", w.toDouble()) },
                 )
             }) { Text("Apply") }
@@ -428,6 +455,12 @@ private val CounterTypes = listOf(
     "c" to ("Custom" to "Your own characters"),
 )
 
+/** The kind of the counter in `content`, null while it is not one the app knows. */
+private fun counterType(content: String): String? {
+    val type = content.substringAfter("{{count:", "").substringBefore("}}", "").substringBefore(',')
+    return type.takeIf { t -> CounterTypes.any { it.first == t } }
+}
+
 /** Settings of the `{{count:…}}` counter inside an object's content. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -464,7 +497,7 @@ private fun CounterEditor(s: AppState, info: LabelInfo, o: Obj, onChange: (Strin
             }, { Text(text.first) })
         }
     }
-    Text(CounterTypes.first { it.first == type }.second.second, color = pal.muted, style = MaterialTheme.typography.bodySmall)
+    Text(CounterTypes.firstOrNull { it.first == type }?.second?.second.orEmpty(), color = pal.muted, style = MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(first, { first = it.take(20) }, label = { Text("Start") }, singleLine = true, modifier = Modifier.weight(1f))
         OutlinedTextField(step, { step = it.take(8) }, label = { Text("Step") }, singleLine = true, modifier = Modifier.weight(1f), supportingText = { Text("−1 counts down") })

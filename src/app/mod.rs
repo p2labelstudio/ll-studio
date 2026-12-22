@@ -19,6 +19,7 @@ mod sidebar;
 mod start;
 mod templates;
 pub mod theme;
+mod tour;
 mod tray;
 mod update_ui;
 #[cfg(test)]
@@ -190,6 +191,9 @@ pub struct App {
     close_remember: bool,
     /// The "keep running in the tray?" question is showing.
     asking_close: bool,
+    /// The first-run guide, and whether it still has to start in this run.
+    tour: tour::Tour,
+    tour_due: bool,
     /// Prints other devices sent to this PC's printers, as they finish.
     hosted: Option<std::sync::mpsc::Receiver<relay::Printed>>,
     /// New versions: checked in the background, installed on request.
@@ -286,6 +290,8 @@ impl App {
                 .and_then(|v| v.parse().ok()),
             asking_close: false,
             close_remember: false,
+            tour: tour::Tour::default(),
+            tour_due: false,
             hosted: None,
             updates: update_ui::Updates::new(),
             restart_on_exit: false,
@@ -324,6 +330,13 @@ impl App {
             dialogs_shown: (false, false, false),
             settle_frames: 0,
         };
+        // A numbered series from last time still prints all its labels.
+        app.print.new_document(&app.doc.project);
+        if !cfg!(test) && (!app.cloud.usage.t.guide_done || app.cloud.usage.t.guide_step > 0) {
+            // Left in the middle last time: it waits in the status bar instead of popping up.
+            app.tour.restore(app.cloud.usage.t.guide_step);
+            app.tour_due = !app.tour.paused();
+        }
         // This PC's printers serve the account's other devices while the app is open.
         app.print
             .share
@@ -905,7 +918,6 @@ impl App {
                                 );
                                 ui.add_space(4.);
                                 ui.heading(egui::RichText::new("Sign in to LL Studio").strong());
-                                self.updates.link(ui);
                                 ui.label(
                                     egui::RichText::new(
                                         "Sign in to start designing and printing labels.",
@@ -947,6 +959,8 @@ impl App {
                                 }
                             });
                         });
+                    ui.add_space(12.);
+                    self.updates.link(ui);
                 });
             });
     }
@@ -1129,6 +1143,10 @@ impl App {
 
     fn top_bar(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         let pal = theme::palette(ctx);
+        // New, open, save, undo, redo, sync and print always stay. First the zoom buttons go
+        // (the canvas has its own), then the view switches move into one menu.
+        let width = ctx.screen_rect().width();
+        let (tight, narrow) = (width < 1280., width < 1100.);
         egui::TopBottomPanel::top("top")
             .frame(
                 egui::Frame::new()
@@ -1159,12 +1177,16 @@ impl App {
                         let plan = self.cloud.plan();
                         let (text, color) = match plan.source.as_str() {
                             "trial" => (
-                                format!(
-                                    "{} trial · {} day{} left",
-                                    plan.name,
-                                    plan.trial_days_left,
-                                    if plan.trial_days_left == 1 { "" } else { "s" }
-                                ),
+                                if tight {
+                                    format!("Trial · {} d", plan.trial_days_left)
+                                } else {
+                                    format!(
+                                        "{} trial · {} day{} left",
+                                        plan.name,
+                                        plan.trial_days_left,
+                                        if plan.trial_days_left == 1 { "" } else { "s" }
+                                    )
+                                },
                                 if plan.trial_days_left <= 3 {
                                     pal.warning
                                 } else {
@@ -1202,57 +1224,71 @@ impl App {
                         };
                         self.ext.top_bar(ui, &cx);
                     }
-                    let theme_icon = if self.dark { "sun" } else { "moon" };
-                    if theme::icon_button(ui, theme_icon, "Light / dark").clicked() {
-                        self.dark = !self.dark;
-                        theme::apply(ctx, self.dark);
-                        self.cloud.set_theme(self.dark);
-                    }
-                    ui.separator();
-                    if theme::icon_button(ui, "fit", "Fit to window (Ctrl+0)").clicked() {
-                        actions.push(Action::Fit);
-                    }
-                    if theme::icon_button(ui, "zoom-in", "Zoom in (Ctrl+=)").clicked() {
-                        actions.push(Action::ZoomIn);
-                    }
-                    let pct = self.canvas.zoom_percent();
-                    ui.menu_button(format!("{pct:.0}%"), |ui| {
-                        for z in [50., 100., 200., 400., 800.] {
-                            if ui
-                                .button(format!("{z:.0}%"))
-                                .on_hover_text("Zoom to this level")
-                                .clicked()
-                            {
-                                let factor = z / pct;
-                                self.canvas.zoom_by(factor, None, &self.doc.project);
+                    if narrow {
+                        ui.menu_image_button(theme::icon_image(ui, "more", 16., pal.text), |ui| {
+                            ui.set_min_width(200.);
+                            if ui.button(if self.dark { "Light theme" } else { "Dark theme" }).clicked() {
+                                self.set_dark(ctx, !self.dark);
                                 ui.close_menu();
                             }
+                            ui.checkbox(&mut self.canvas.rulers, "Rulers");
+                            ui.checkbox(&mut self.canvas.snap, "Snap to objects and label").on_hover_text("Hold Alt to bypass");
+                        })
+                        .response
+                        .on_hover_text("Theme, rulers and snapping");
+                    } else {
+                        let theme_icon = if self.dark { "sun" } else { "moon" };
+                        if theme::icon_button(ui, theme_icon, "Light / dark").clicked() {
+                            self.set_dark(ctx, !self.dark);
                         }
-                        if ui
-                            .button("Fit")
-                            .on_hover_text("Fit the label to the window (Ctrl+0)")
-                            .clicked()
+                        if !tight {
+                            ui.separator();
+                            if theme::icon_button(ui, "fit", "Fit to window (Ctrl+0)").clicked() {
+                                actions.push(Action::Fit);
+                            }
+                            if theme::icon_button(ui, "zoom-in", "Zoom in (Ctrl+=)").clicked() {
+                                actions.push(Action::ZoomIn);
+                            }
+                            let pct = self.canvas.zoom_percent();
+                            ui.menu_button(format!("{pct:.0}%"), |ui| {
+                                for z in [50., 100., 200., 400., 800.] {
+                                    if ui
+                                        .button(format!("{z:.0}%"))
+                                        .on_hover_text("Zoom to this level")
+                                        .clicked()
+                                    {
+                                        let factor = z / pct;
+                                        self.canvas.zoom_by(factor, None, &self.doc.project);
+                                        ui.close_menu();
+                                    }
+                                }
+                                if ui
+                                    .button("Fit")
+                                    .on_hover_text("Fit the label to the window (Ctrl+0)")
+                                    .clicked()
+                                {
+                                    actions.push(Action::Fit);
+                                    ui.close_menu();
+                                }
+                            });
+                            if theme::icon_button(ui, "zoom-out", "Zoom out (Ctrl+-)").clicked() {
+                                actions.push(Action::ZoomOut);
+                            }
+                        }
+                        ui.separator();
+                        if theme::icon_toggle(
+                            ui,
+                            "magnet",
+                            "Snap to objects and label (hold Alt to bypass)",
+                            self.canvas.snap,
+                        )
+                        .clicked()
                         {
-                            actions.push(Action::Fit);
-                            ui.close_menu();
+                            self.canvas.snap = !self.canvas.snap;
                         }
-                    });
-                    if theme::icon_button(ui, "zoom-out", "Zoom out (Ctrl+-)").clicked() {
-                        actions.push(Action::ZoomOut);
-                    }
-                    ui.separator();
-                    if theme::icon_toggle(
-                        ui,
-                        "magnet",
-                        "Snap to objects and label (hold Alt to bypass)",
-                        self.canvas.snap,
-                    )
-                    .clicked()
-                    {
-                        self.canvas.snap = !self.canvas.snap;
-                    }
-                    if theme::icon_toggle(ui, "grid", "Rulers", self.canvas.rulers).clicked() {
-                        self.canvas.rulers = !self.canvas.rulers;
+                        if theme::icon_toggle(ui, "grid", "Rulers", self.canvas.rulers).clicked() {
+                            self.canvas.rulers = !self.canvas.rulers;
+                        }
                     }
                     ui.separator();
                     let signed_in = self.cloud.signed_in();
@@ -1294,6 +1330,7 @@ impl App {
                             actions.push(Action::Open);
                         }
                         let save = theme::icon_button(ui, "save", "Save (Ctrl+S)");
+                        tour::mark(ui, "tour-save", save.rect);
                         if save.clicked() {
                             actions.push(Action::Save);
                         }
@@ -1400,6 +1437,12 @@ impl App {
             });
     }
 
+    fn set_dark(&mut self, ctx: &egui::Context, dark: bool) {
+        self.dark = dark;
+        theme::apply(ctx, dark);
+        self.cloud.set_theme(dark);
+    }
+
     fn status_bar(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         let pal = theme::palette(ctx);
         egui::TopBottomPanel::bottom("status")
@@ -1498,21 +1541,15 @@ impl App {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         self.updates.link(ui);
+                        if self.tour.paused() && ui.small_button("Continue the guide").on_hover_text("Go on with the short walk through the app").clicked() {
+                            let facts = self.tour_facts(ui.ctx());
+                            self.tour.begin(&facts);
+                        }
                         ui.separator();
-                        let printer = self.print.printer.clone();
-                        let status = self
-                            .print
-                            .info()
-                            .and_then(|i| crate::print::spool::status_text(i.status));
-                        let color = if status.is_some() {
-                            pal.warning
-                        } else {
-                            pal.muted
-                        };
-                        let text = if printer.is_empty() {
-                            "No printer".to_string()
-                        } else {
-                            format!("{printer} · {}", status.unwrap_or("Ready"))
+                        // The same words as the chip in the Print panel.
+                        let (text, color) = match self.print.status() {
+                            None => ("No printer".to_string(), pal.muted),
+                            Some((status, ready)) => (format!("{} · {status}", self.print.printer_label()), if ready { pal.muted } else { pal.warning }),
                         };
                         let r = ui.add(
                             egui::Button::image_and_text(
@@ -1784,7 +1821,7 @@ impl eframe::App for App {
         self.print.share_profiles();
         if !hidden {
             let handle = self.cloud.handle();
-            self.cloud.usage.windows(ctx, &handle);
+            self.cloud.usage.windows(ctx, &handle, self.tour.running() || self.tour_due);
         }
         while let Some(done) = self.hosted.as_ref().and_then(|rx| rx.try_recv().ok()) {
             if done.ok {
@@ -1892,9 +1929,18 @@ impl eframe::App for App {
             self.pending = Some(Pending::Close);
         }
 
-        if self.cloud.usage.guide.is_none() { actions.extend(self.shortcuts(ctx)); }
-        if self.cloud.usage.guide.is_none() && ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.start.open = false;
+        if let Some(event) = self.tour.keys(ctx) {
+            self.tour_event(event);
+        } else if self.tour.running() {
+            // Under the dimmed page only saving works from the keyboard: it is one of the steps.
+            if shortcut(ctx, Modifiers::COMMAND, Key::S) {
+                actions.push(Action::Save);
+            }
+        } else {
+            actions.extend(self.shortcuts(ctx));
+            if ctx.input(|i| i.key_pressed(Key::Escape)) {
+                self.start.open = false;
+            }
         }
 
         self.top_bar(ctx, &mut actions);
@@ -2131,9 +2177,16 @@ impl eframe::App for App {
                 self.say(text, error);
             }
         }
-        self.cloud.usage.show_guide(ctx);
-        let choice = if self.cloud.usage.guide.is_none() { self.start.show(ctx, &self.library) } else { None };
+        let choice = self.start.show(ctx, &self.library);
         if let Some(choice) = choice {
+            // Another way in than a new label leads somewhere else: the guide waits.
+            if self.tour.running() && !matches!(choice, StartChoice::New { .. }) {
+                self.tour.pause();
+                self.tour_event(tour::Event::Paused);
+            }
+            if matches!(choice, StartChoice::New { .. }) {
+                self.start.made += 1;
+            }
             match choice {
                 StartChoice::New {
                     width,
@@ -2171,6 +2224,7 @@ impl eframe::App for App {
         for action in actions {
             self.apply(ctx, action);
         }
+        self.run_tour(ctx);
 
         // Selecting an object means looking at or changing it: show its properties.
         if self
@@ -2247,6 +2301,88 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// What the guide looks at to see that a step was done by hand.
+    fn tour_facts(&self, ctx: &egui::Context) -> tour::Facts {
+        let chosen = (self.selection.len() == 1).then(|| self.selection.iter().next().and_then(|i| self.doc.project.elements.get(*i))).flatten();
+        let kept = self.doc.library_id.is_some() || self.doc.path.is_some();
+        tour::Facts {
+            start_open: self.start.open,
+            made: self.start.made,
+            // The sample label a new window shows is nobody's work.
+            has_work: kept || self.doc.is_dirty(),
+            objects: self.doc.project.elements.len(),
+            blank: self.doc.project.elements.iter().all(|e| e.kind == Kind::Text && e.content.trim().is_empty()),
+            has_text: self.doc.project.elements.iter().any(|e| e.kind == Kind::Text),
+            content: chosen.map(|e| e.content.clone()).unwrap_or_default(),
+            typing: ctx.wants_keyboard_input(),
+            saved: kept && !self.doc.is_dirty(),
+            printer: self.print.printer_label(),
+            prints: self.cloud.usage.t.prints,
+            data: self.doc.project.data.is_some(),
+        }
+    }
+
+    /// The first-run guide, drawn over the finished page. Any dialog or window goes first.
+    fn run_tour(&mut self, ctx: &egui::Context) {
+        if std::mem::take(&mut self.cloud.usage.restart_guide) {
+            self.plans.open = false;
+            let facts = self.tour_facts(ctx);
+            self.tour.restart(&facts);
+        }
+        if self.tour_due && !self.cloud.usage.asking() {
+            self.tour_due = false;
+            let facts = self.tour_facts(ctx);
+            self.tour.begin(&facts);
+        }
+        let busy = self.pending.is_some() || self.differs.is_some() || self.plans.open || self.fonts.open || self.pdf.open || self.print.adding() || self.asking_close;
+        if !self.tour.running() || busy {
+            return;
+        }
+        let facts = self.tour_facts(ctx);
+        if let Some(event) = self.tour.show(ctx, &facts) {
+            self.tour_event(event);
+        }
+    }
+
+    fn tour_event(&mut self, event: tour::Event) {
+        use tour::{Event, Step};
+        let usage = &mut self.cloud.usage;
+        match event {
+            Event::Enter(step) => {
+                let at = self.tour.saved();
+                if at > 0 {
+                    usage.event("guide_step", "", at.into());
+                    usage.guide_at(at, false);
+                }
+                self.start.open = step == Step::Size;
+                match step {
+                    Step::Content => {
+                        self.tab = RightTab::Properties;
+                        let text = |i: &usize| self.doc.project.elements.get(*i).is_some_and(|e| e.kind == Kind::Text);
+                        if !(self.selection.len() == 1 && self.selection.iter().all(text)) {
+                            self.selection = (0..self.doc.project.elements.len()).find(text).into_iter().collect();
+                            self.seen_selection = self.selection.clone();
+                        }
+                        self.inspector.focus_content = !self.selection.is_empty();
+                    }
+                    Step::Printer | Step::Print => self.tab = RightTab::Print,
+                    Step::Data => self.tab = RightTab::Data,
+                    Step::Size | Step::Text | Step::Save | Step::End => {}
+                }
+            }
+            Event::Create => self.start.create = true,
+            Event::Paused => usage.guide_at(self.tour.saved(), false),
+            Event::Skipped => {
+                usage.event("guide_skipped", "", 0);
+                usage.guide_at(0, true);
+            }
+            Event::Finished => {
+                usage.event("guide_finished", "", 0);
+                usage.guide_at(0, true);
+            }
+        }
+    }
+
     /// The tray: give it the window, handle its menu, keep its checkmarks current.
     fn tray(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let Some(tray) = &self.tray else { return };

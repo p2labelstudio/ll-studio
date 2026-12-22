@@ -262,10 +262,10 @@ object Engine {
     }
 
     /** Adds a picture from the gallery or files to the open label; returns its index. */
-    suspend fun addImage(context: Context, uri: Uri): Result<Int> = run {
+    suspend fun addImage(context: Context, uri: Uri, section: Int = 0): Result<Int> = run {
         val file = stage(context, uri, "images")
         try {
-            Core.addImage(file.path, file.name)
+            Core.call("add_image", JSONObject().put("path", file.path).put("name", file.name).put("section", section).toString()).trim().toInt()
         } finally {
             file.delete()
         }
