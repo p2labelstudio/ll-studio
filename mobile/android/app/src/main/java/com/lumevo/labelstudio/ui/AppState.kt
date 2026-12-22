@@ -1517,13 +1517,13 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             var done = 0 to 1
             val result = sendInParts(p, options) { n, of -> done = n to of }
             printing = false
+            // Cut short: only what went out is written down as printed.
+            val part = labels * done.first / done.second
+            if (done.first > 0) markReached(p)
+            if (result.getOrNull() != true && part > 0 && !alignment) record(info, p.name, part, p.link.name.lowercase())
             result.onSuccess { complete ->
-                if (done.first > 0) markReached(p)
                 if (!complete) {
-                    // Only what went out is written down as printed.
-                    val part = labels * done.first / done.second
                     say(if (done.first == 0) "Stopped. Nothing was sent" else "Stopped. About $part of $labels labels were sent; those still print")
-                    if (part > 0 && !alignment) record(info, p.name, part, p.link.name.lowercase())
                     return@onSuccess
                 }
                 val what = when {
@@ -1537,7 +1537,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
                 if (!alignment) record(info, p.name, labels, p.link.name.lowercase())
                 // One by one: move to the next record after printing the current one.
                 if (!alignment && range == Range.Current && advance && page + 1 < info.pages) goTo(page + 1)
-            }.onFailure { say(it.message ?: "Printing failed", true) }
+            }.onFailure { say((it.message ?: "Printing failed") + if (part > 0) ". About $part of $labels labels were sent before that" else "", true) }
         }
     }
 }

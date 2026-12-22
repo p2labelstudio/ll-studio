@@ -869,6 +869,36 @@ mod tests {
     }
 
     #[test]
+    fn a_long_run_in_parts_prints_the_same_labels() {
+        let (mut e, _dir) = engine("parts");
+        e.call("create", &json!({ "width": 40, "height": 20, "series": 230, "name": "Run" })).unwrap();
+        e.call("add", &json!({ "kind": "serial", "keep_series": true })).unwrap();
+        for (language, parts) in [("tspl", 3), ("zpl", 3)] {
+            let mut job = json!({ "language": language, "dpi": 203, "pages": (0..230).collect::<Vec<_>>(), "copies": 2 });
+            assert_eq!(e.call("print_parts", &job).unwrap(), parts, "{language}");
+            let whole = e.encode(&job).unwrap();
+            let mut sent = Vec::new();
+            for part in 0..parts {
+                job["part"] = json!(part);
+                sent.extend(e.encode(&job).unwrap());
+            }
+            // Each part starts with the printer's settings; the pictures are the same, in order.
+            let count = |bytes: &[u8], mark: &[u8]| bytes.windows(mark.len()).filter(|w| w == &mark).count();
+            let mark: &[u8] = if language == "tspl" { b"PRINT 1,2" } else { b"^PQ2" };
+            assert_eq!((count(&whole, mark), count(&sent, mark)), (230, 230), "{language}");
+            job["part"] = json!(parts);
+            assert!(e.encode(&job).is_err(), "there is no part after the last");
+        }
+        // A record that cannot print stops the whole run before its first part.
+        e.call("create", &json!({ "width": 40, "height": 20, "name": "Codes" })).unwrap();
+        let rows: Vec<Value> = (0..150).map(|i| json!([if i == 140 { "é".into() } else { format!("{i:03}") }])).collect();
+        e.call("data_attach_value", &json!({ "data": { "name": "S", "headers": ["Code"], "rows": rows } })).unwrap();
+        e.call("data_fields", &json!({ "barcode": "Code" })).unwrap();
+        let why = e.call("print_parts", &json!({ "language": "tspl", "dpi": 203, "pages": (0..150).collect::<Vec<_>>() })).unwrap_err();
+        assert!(why.contains("141"), "{why}");
+    }
+
+    #[test]
     fn new_labels_series_and_every_object_kind() {
         let (mut e, _dir) = engine("create");
         let info = e.call("create", &json!({ "width": 25, "height": 15, "columns": 2, "gap_x": 3, "name": "Tags" })).unwrap();

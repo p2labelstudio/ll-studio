@@ -819,8 +819,11 @@ mod tests {
     fn zpl_uses_hex_graphic_and_darkness() {
         let job = String::from_utf8(zpl(&[page()], 2, &media())).unwrap();
         assert!(job.starts_with("~SD18\n^XA"));
-        assert!(job.contains("^GFA,4,4,2,80000040^FS"));
+        assert!(job.contains("^GFA,4,4,2,8,004,^FS"));
         assert!(job.contains("^PQ2"));
+        let mut long = media();
+        long.output.plain = true;
+        assert!(String::from_utf8(zpl(&[page()], 2, &long)).unwrap().contains("^GFA,4,4,2,80000040^FS"));
     }
     #[test]
     fn escpos_raster_header() {

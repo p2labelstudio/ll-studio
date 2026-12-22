@@ -6,6 +6,13 @@ Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` tur
 section into the release.
 
 ## Unreleased
+Long runs print steadily and can be stopped, and the app warns before a label is wasted.
+
+- **A look before you print.** The print panel says when text runs off the label, a code is too close to the edge or to something else, or its bars are too fine to scan. Click the warning to go to the object. It never stops a print.
+- **Long runs go out in parts,** on the PC and the phone. Thousands of labels need no more memory than a few dozen, and the whole run is checked before the first label prints.
+- **Stop on the phone.** A long print can be stopped between parts. The app says how many labels were sent, and only those are counted.
+- **Zebra printers get much smaller jobs,** so labels start sooner over Bluetooth and slow networks. If a printer prints rubbish from them, turn on “Plain picture data” in its settings, or “Reliable sending” on the phone.
+- **Printer files** hold as many labels as you like, and picture exports no longer fill the memory.
 
 ## 0.9.8 (2026-12-23)
 A guide that walks you through the real screens, and a clearer app on small windows and with large text.
