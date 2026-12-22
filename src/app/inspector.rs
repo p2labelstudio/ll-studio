@@ -610,6 +610,13 @@ impl Inspector {
         super::tour::mark(ui, "tour-content", r.rect);
         if self.focus_content {
             r.request_focus();
+            // The words a new text starts with are ready to be typed over.
+            if content == "Text" {
+                use egui::text::{CCursor, CCursorRange};
+                let mut state = egui::TextEdit::load_state(ui.ctx(), r.id).unwrap_or_default();
+                state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(content.chars().count()))));
+                state.store(ui.ctx(), r.id);
+            }
             self.focus_content = false;
         }
         if r.changed() {

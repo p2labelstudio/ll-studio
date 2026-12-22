@@ -29,7 +29,7 @@ pub fn has_quantities(project: &Project) -> bool {
 pub fn totals(project: &Project, pages: &[usize]) -> (usize, usize) {
     let per_page = project.grid.count().max(1);
     if project.data.is_none() {
-        let end = if project.series > 1 { project.records() } else { usize::MAX };
+        let end = project.series_end().unwrap_or(usize::MAX);
         let labels = pages.iter().map(|p| end.saturating_sub(p * per_page).min(per_page)).sum();
         return (pages.len(), labels);
     }

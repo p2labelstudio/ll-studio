@@ -772,7 +772,7 @@ pub fn resolved_content(p: &Project, e: &Element, row: usize) -> Result<Option<S
         return data.resolve(&e.content, data_row).map(Some);
     }
     // Past the end of a numbered series the place stays empty, like a sheet's last row.
-    if p.series > 1 && data_row >= p.records() {
+    if p.series_end().is_some_and(|end| data_row >= end) {
         return Ok(None);
     }
     if e.content.contains("{{") {

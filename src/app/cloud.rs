@@ -932,7 +932,7 @@ impl CloudPanel {
         ui.separator();
         ui.horizontal(|ui| {
             ui.strong("Settings");
-            if ui.button("Take the tour again").on_hover_text("A short walk through the real pages: new label, text, save, print").clicked() { self.usage.restart_guide = true; }
+            if ui.button("Show the guide again").on_hover_text("A short walk through the real pages: new label, text, save, print").clicked() { self.usage.restart_guide = true; }
         });
         egui::CollapsingHeader::new("Privacy and usage data").id_salt("usage").show(ui, |ui| self.usage.settings_ui(ui));
         ui.horizontal(|ui| {

@@ -180,6 +180,8 @@ impl Engine {
 
             // ---------------- objects ----------------
             "add" => self.add_object(args).map(|i| json!(i)),
+            // A picture file, on the label `section`; `size` is its share of the label.
+            "add_image" => self.place_image(Path::new(text(args, "path")), text(args, "name"), number(args, "section", 0.) as usize, number(args, "size", 0.6) as f32).map(|i| json!(i)),
             // Copies the first label's objects into every other section of a multi-up label.
             "fill_across" => {
                 let p = &self.doc()?.project;
@@ -686,7 +688,7 @@ fn clear_space(content: &str, w: f32) -> f32 {
 /// Where a new object lands: in the middle when that is free, else in the free place nearest
 /// to it, below what is there rather than above, made smaller if it only fits so. On a full
 /// label it goes where it covers least.
-fn free_place(e: Element, others: &[Element], cell: &label_studio::model::GridCell) -> Element {
+pub(crate) fn free_place(e: Element, others: &[Element], cell: &label_studio::model::GridCell) -> Element {
     // A border or a background fills the label and leaves its inside free.
     let taken: Vec<&Element> = others.iter().filter(|o| o.width * o.height < cell.width * cell.height * 0.7).collect();
     // With a little air between objects.
@@ -821,6 +823,15 @@ mod tests {
         e.call("add", &json!({ "kind": "barcode" })).unwrap();
         let on = &e.doc().unwrap().project.elements;
         assert!(on[1].y >= on[0].y + on[0].height && on[1].y + on[1].height <= 29.5, "{} {}", on[1].y, on[1].height);
+        // A picture finds room too, on the label it is added to.
+        let file = e.cache.join("dot.png");
+        std::fs::create_dir_all(&e.cache).unwrap();
+        image::RgbaImage::from_pixel(40, 20, image::Rgba([0, 0, 0, 255])).save(&file).unwrap();
+        e.call("create", &json!({ "width": 50, "height": 30, "columns": 2, "gap_x": 2, "edit_each": true, "name": "Pictures" })).unwrap();
+        e.call("add", &json!({ "kind": "text", "section": 1 })).unwrap();
+        e.call("add_image", &json!({ "path": file.to_str().unwrap(), "name": "Dot", "section": 1, "size": 0.45 })).unwrap();
+        let on = &e.doc().unwrap().project.elements;
+        assert!(on[1].x >= 52. && on[1].x + on[1].width <= 102. && on[1].y >= on[0].y + on[0].height, "{} {} {}", on[1].x, on[1].y, on[0].y);
         e.call("create", &json!({ "width": 60, "height": 40, "name": "Full" })).unwrap();
         for kind in ["qr", "text", "text"] {
             e.call("add", &json!({ "kind": kind })).unwrap();
@@ -861,6 +872,9 @@ mod tests {
         // The wizard's series: its own number stays, and no number is left out across.
         e.call("create", &json!({ "width": 25, "height": 15, "columns": 2, "gap_x": 3, "series": 1, "name": "One" })).unwrap();
         e.call("add", &json!({ "kind": "serial", "keep_series": true })).unwrap();
+        e.call("fill_across", &json!({})).unwrap();
+        assert_eq!(e.call("print_totals", &json!({ "pages": [0] })).unwrap()["labels"], 1, "one number, not a row of them");
+        assert_eq!(e.call("resolved", &json!({ "index": 1, "page": 0 })).unwrap(), Value::Null);
         assert_eq!((e.info().unwrap()["series"].as_u64(), e.info().unwrap()["pages"].as_u64()), (Some(1), Some(1)));
 
         let round = e.call("create", &json!({ "width": 40, "round": true })).unwrap();

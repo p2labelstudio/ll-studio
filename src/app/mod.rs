@@ -330,7 +330,7 @@ impl App {
             dialogs_shown: (false, false, false),
             settle_frames: 0,
         };
-        if !cfg!(test) && !app.cloud.usage.t.guide_done {
+        if !cfg!(test) && (!app.cloud.usage.t.guide_done || app.cloud.usage.t.guide_step > 0) {
             // Left in the middle last time: it waits in the status bar instead of popping up.
             app.tour.restore(app.cloud.usage.t.guide_step);
             app.tour_due = !app.tour.paused();
@@ -1539,7 +1539,7 @@ impl App {
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         self.updates.link(ui);
-                        if self.tour.paused() && ui.small_button("Continue the tour").on_hover_text("Go on with the short walk through the app").clicked() {
+                        if self.tour.paused() && ui.small_button("Continue the guide").on_hover_text("Go on with the short walk through the app").clicked() {
                             let facts = self.tour_facts(ui.ctx());
                             self.tour.begin(&facts);
                         }
@@ -2305,6 +2305,7 @@ impl App {
             // The sample label a new window shows is nobody's work.
             has_work: kept || self.doc.is_dirty(),
             objects: self.doc.project.elements.len(),
+            has_text: self.doc.project.elements.iter().any(|e| e.kind == Kind::Text),
             content: chosen.map(|e| e.content.clone()).unwrap_or_default(),
             typing: ctx.wants_keyboard_input(),
             saved: kept && !self.doc.is_dirty(),

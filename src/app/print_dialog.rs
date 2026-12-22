@@ -230,27 +230,18 @@ fn status_of(p: &PrinterInfo) -> (&'static str, bool) {
     }
 }
 
-/// Whether labels differ from one another without data (counters).
-fn uses_counters(project: &Project) -> bool {
-    project.elements.iter().any(|e| {
-        e.content.contains("{{#}}")
-            || e.content.contains("{{serial:")
-            || e.content.contains("{{count:")
-    })
-}
-
-/// Pages and copies for a print run; without data, counters need one page per label.
 /// The numbered series of a run of `rows` rows: its own length when all of it prints (the
 /// last row may then hold fewer labels), else 0 for every place filled.
 fn run_series(project: &Project, rows: u32) -> u32 {
-    let length = project.series.min(crate::model::MAX_SERIES);
-    if project.data.is_none() && length > 1 && rows as usize == (length as usize).div_ceil(project.grid.count().max(1)) { length } else { 0 }
+    project.series_end().filter(|end| rows as usize == end.div_ceil(project.grid.count().max(1))).unwrap_or(0) as u32
 }
+
+/// Pages and copies for a print run; without data, counters need one page per label.
 
 fn plan(project: &Project, pages: Vec<usize>, copies: u32, repeat: u32) -> (Vec<usize>, u32) {
     if project.data.is_some() {
         (pages, copies)
-    } else if uses_counters(project) || project.series > 1 {
+    } else if project.has_counters() || project.series > 1 {
         ((0..repeat as usize).collect(), copies)
     } else {
         (pages, copies * repeat)
@@ -607,7 +598,7 @@ impl PrintDialog {
             crate::print_plan::totals(&subset, &pages)
         } else {
             let rows = self.repeat as usize;
-            (rows, if subset.series > 1 { subset.series as usize } else { rows * per_page })
+            (rows, subset.series_end().unwrap_or(rows * per_page))
         };
         let (sheets, labels) = (sheets * self.copies as usize, labels * self.copies as usize);
         let quantities = crate::print_plan::has_quantities(project);
@@ -1678,6 +1669,14 @@ mod tests {
         let shown = |page: usize| p.elements.iter().filter(|e| render::resolved_content(&p, e, page).unwrap().is_some()).count();
         assert_eq!((shown(0), shown(1)), (2, 1));
         assert_eq!(crate::print_plan::totals(&p, &[0, 1]), (2, 3));
+        // One numbered label on such a roll is one label, not a row of them.
+        p.series = 1;
+        for e in &mut p.elements {
+            e.content = "{{count:n,001}}".into();
+        }
+        assert_eq!((run_series(&p, 1), crate::print_plan::totals(&p, &[0])), (1, (1, 1)));
+        let shown = p.elements.iter().filter(|e| render::resolved_content(&p, e, 0).unwrap().is_some()).count();
+        assert_eq!(shown, 1);
         let mut plain = Project::default();
         plain.elements = vec![Element::new(Kind::Text, "Same", 1., 1., 20., 5.)];
         assert_eq!(plan(&plain, vec![0], 2, 3), (vec![0], 6));

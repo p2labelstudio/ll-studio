@@ -342,12 +342,12 @@ fun ExcelScreen(s: AppState) {
                         }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.toggleable(perRow, role = Role.Switch) { perRow = it }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("A different number of copies for each label", fontWeight = FontWeight.Medium)
                         Text("A column holds the number. Blank or 0 skips that row.", color = pal.muted, style = MaterialTheme.typography.bodySmall)
                     }
-                    Switch(perRow, { perRow = it })
+                    Switch(perRow, null)
                 }
                 if (perRow) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

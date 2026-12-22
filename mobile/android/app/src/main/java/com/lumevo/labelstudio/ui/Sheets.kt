@@ -64,11 +64,14 @@ import org.json.JSONObject
 import kotlin.math.roundToInt
 
 @Composable
-fun SwitchRow(text: String, tip: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+fun SwitchRow(text: String, tip: String, checked: Boolean, modifier: Modifier = Modifier, hint: String? = null, onChange: (Boolean) -> Unit) {
     Tip(tip) {
         // The whole row is the switch, so it has a name and a large target.
-        Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange).heightIn(min = 48.dp).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(text, Modifier.weight(1f))
+        Row(modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = onChange).heightIn(min = 48.dp).padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(text)
+                if (hint != null) Text(hint, color = pal.muted, style = MaterialTheme.typography.bodySmall)
+            }
             Switch(checked, null)
         }
     }
@@ -134,7 +137,11 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
             }
             val guided = s.tour.step == TourStep.Content && o.isText
             if (o.kind == "Table") TableEditor(o) { patch("content" to it) }
-            if ((o.isText || o.isCode) && o.kind != "Time" && o.content.contains("{{count:")) CounterEditor(s, info, o) { patch("content" to it) }
+            if ((o.isText || o.isCode) && o.kind != "Time" && o.content.contains("{{count:")) {
+                // While one is being typed there is no kind of counter to set yet.
+                if (counterType(o.content) != null) CounterEditor(s, info, o) { patch("content" to it) }
+                else Text("This counter is not complete. Write it like {{count:n,001}}, or remove it and tap Counter below.", color = pal.warning, style = MaterialTheme.typography.bodySmall)
+            }
             if (o.kind == "Time") {
                 SectionTitle("Show")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -385,7 +392,7 @@ fun LabelSettings(s: AppState, info: LabelInfo, onDismiss: () -> Unit) {
                 s.updateLabel(
                     JSONObject().put("name", name.trim()).put("width", w.toDouble()).put("height", h.toDouble())
                         .put("columns", cols).put("rows", rows).put("gap", gap.toDouble()).put("gap_x", gapX.toDouble())
-                        .put("series", if (series > 1) series else 0).put("round", round)
+                        .put("series", if (series > 1 || info.series > 0) series else 0).put("round", round)
                         .apply { if (round) put("height", w.toDouble()) },
                 )
             }) { Text("Apply") }
@@ -444,6 +451,12 @@ private val CounterTypes = listOf(
     "c" to ("Custom" to "Your own characters"),
 )
 
+/** The kind of the counter in `content`, null while it is not one the app knows. */
+private fun counterType(content: String): String? {
+    val type = content.substringAfter("{{count:", "").substringBefore("}}", "").substringBefore(',')
+    return type.takeIf { t -> CounterTypes.any { it.first == t } }
+}
+
 /** Settings of the `{{count:…}}` counter inside an object's content. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -480,7 +493,7 @@ private fun CounterEditor(s: AppState, info: LabelInfo, o: Obj, onChange: (Strin
             }, { Text(text.first) })
         }
     }
-    Text(CounterTypes.first { it.first == type }.second.second, color = pal.muted, style = MaterialTheme.typography.bodySmall)
+    Text(CounterTypes.firstOrNull { it.first == type }?.second?.second.orEmpty(), color = pal.muted, style = MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(first, { first = it.take(20) }, label = { Text("Start") }, singleLine = true, modifier = Modifier.weight(1f))
         OutlinedTextField(step, { step = it.take(8) }, label = { Text("Step") }, singleLine = true, modifier = Modifier.weight(1f), supportingText = { Text("−1 counts down") })

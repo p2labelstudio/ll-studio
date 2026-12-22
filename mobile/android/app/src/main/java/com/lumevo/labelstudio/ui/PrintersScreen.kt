@@ -209,12 +209,7 @@ private fun Nearby(onAdd: (Printer) -> Unit) {
                 Tip("Scan again") { TextButton({ if (allowed) scanning = true else ask.launch(btPermissions()) }) { Text("Scan") } }
             }
         }
-        Tip("Also list devices that do not advertise a name") {
-            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Show unnamed devices", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                Switch(showAll, { showAll = it })
-            }
-        }
+        SwitchRow("Show unnamed devices", "Also list devices that do not advertise a name", showAll, Modifier.padding(horizontal = 12.dp)) { showAll = it }
         error?.let { Text(it, color = pal.danger, modifier = Modifier.padding(12.dp)) }
         shown.forEach { f ->
             val name = f.name ?: f.address
@@ -365,13 +360,7 @@ fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRem
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
                 Text("${p.link.label} · ${p.address}", color = pal.muted, style = MaterialTheme.typography.bodySmall)
                 if (sharing != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Let my other devices print here")
-                            Text("While LL Studio is open on this phone", color = pal.muted, style = MaterialTheme.typography.bodySmall)
-                        }
-                        Switch(share, { share = it })
-                    }
+                    SwitchRow("Let my other devices print here", "Your PC and other phones on this account can print on this printer", share, hint = "While LL Studio is open on this phone") { share = it }
                 }
                 SectionTitle("Printer language")
                 Language.entries.forEach { l ->
@@ -429,12 +418,8 @@ fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRem
                         }
                     }
                 }
-                Tip("Turns every label 180° on this printer; a label set to upside down then prints the right way") {
-                    Row(verticalAlignment = Alignment.CenterVertically) { Text("Feeds labels upside down", Modifier.weight(1f)); Switch(flip, { flip = it }) }
-                }
-                Tip("Smaller, slower packets for printers that skip or garble data") {
-                    Row(verticalAlignment = Alignment.CenterVertically) { Text("Reliable sending (slower)", Modifier.weight(1f)); Switch(safe, { safe = it }) }
-                }
+                SwitchRow("Feeds labels upside down", "Turns every label 180° on this printer; a label set to upside down then prints the right way", flip) { flip = it }
+                SwitchRow("Reliable sending (slower)", "Smaller, slower packets for printers that skip or garble data", safe) { safe = it }
                 if (onTest != null) {
                     Tip("Print a numbered ruler on the open label to check settings") {
                         TextButton({ sharing?.second?.invoke(share); onTest(build()) }) { Text("Print alignment sheet") }
@@ -619,15 +604,11 @@ fun PrintersScreen(s: AppState, snackbar: SnackbarHostState) {
             }
             if (s.signedIn && saved.isNotEmpty()) {
                 item {
-                    Tip("While LL Studio is open here, your PC and other phones on this account can print on this phone's printers") {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("Share this phone's printers")
-                                Text(if (s.plan.inTeam) "With your team, while LL Studio is open here" else "With your other devices, while LL Studio is open here", color = pal.muted, style = MaterialTheme.typography.bodySmall)
-                            }
-                            androidx.compose.material3.Switch(s.sharePrinters, { s.shareMyPrinters(it) })
-                        }
-                    }
+                    SwitchRow(
+                        "Share this phone's printers", "While LL Studio is open here, your PC and other phones on this account can print on this phone's printers",
+                        s.sharePrinters, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        hint = if (s.plan.inTeam) "With your team, while LL Studio is open here" else "With your other devices, while LL Studio is open here",
+                    ) { s.shareMyPrinters(it) }
                 }
             }
             item { SectionTitle("Add a printer", Modifier.padding(horizontal = 16.dp)) }

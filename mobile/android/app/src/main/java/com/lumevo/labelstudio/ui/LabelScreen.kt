@@ -423,8 +423,8 @@ private fun SectionBar(s: AppState, info: LabelInfo) {
 private fun RecordBar(s: AppState, info: LabelInfo) {
     if (info.pages <= 1) return
     var jump by remember { mutableStateOf(false) }
-    // Data labels have records; a numbered series has labels.
-    val unit = if (info.dataName != null) "Record" else "Label"
+    // Data labels have records; a numbered series has labels; several across make rows.
+    val unit = if (info.columns * info.rows > 1) "Row" else if (info.dataName != null) "Record" else "Label"
     Row(
         Modifier.fillMaxWidth().background(pal.panel).padding(horizontal = 8.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,

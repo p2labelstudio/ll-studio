@@ -290,7 +290,7 @@ private fun HomeTab(s: AppState) {
         PlanBanner(s)
         UpdateBanner(s)
         if (s.tour.paused != null) {
-            androidx.compose.material3.AssistChip({ s.tour.begin() }, { Text(T("Continue the tour")) }, leadingIcon = { Ic(R.drawable.ic_wand_sparkles, null) })
+            androidx.compose.material3.AssistChip({ s.tour.begin() }, { Text(T("Continue the guide")) }, leadingIcon = { Ic(R.drawable.ic_wand_sparkles, null) })
         }
         Spacer(Modifier.height(8.dp))
         // The big way in.

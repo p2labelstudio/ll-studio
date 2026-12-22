@@ -14,8 +14,9 @@ A guide that walks you through the real screens, and a clearer app on small wind
 - **Data tab:** the record list has column headers, with amounts lined up on the right.
 - **Sign-in** has labelled fields and fits its card. Your own server is under “Server”.
 - **Easier to read and to use without a mouse:** stronger colours, a clear frame around what the keyboard is on, and names for screen readers.
-- **On Android,** a new object lands in free space instead of on top of another, sizes read “2.2 mm”, tiles never cut off their text, and printing without a printer takes you to adding one. The guide, Home, the editor’s tools and the main print settings are in all 11 Indian languages the app offers.
-- **Numbered labels side by side, made on the phone,** number every label. Before, only the first of each row carried a number and the others were skipped.
+- **On Android,** a new object or picture lands in free space instead of on top of another, sizes read “2.2 mm”, tiles never cut off their text, and printing without a printer takes you to adding one. The guide, Home, the editor’s tools and the main print settings are in all 11 Indian languages the app offers.
+- **Numbered labels side by side, made on the phone,** number every label. Before, only the first of each row carried a number and the others were skipped. A series of one prints one label, not a whole row.
+- **Typing a counter by hand on the phone** no longer closes the app while it is half written.
 - **On the phone, a new object always opens its settings.** Sometimes they closed again at once.
 - **Barcodes made from a sheet on the phone** keep the clear space scanners need on both sides.
 - **Letters such as g, p and y are no longer cut off** at the bottom in ready-made labels and other low text boxes.

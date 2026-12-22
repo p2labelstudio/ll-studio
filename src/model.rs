@@ -638,7 +638,7 @@ pub struct Project {
     #[serde(default)]
     pub corner_radius_mm: f32,
     pub elements: Vec<Element>,
-    /// Labels in a numbered series (counters advance on each); 0 or 1 is a single label.
+    /// Labels in a numbered series (counters advance on each); 0 is no series.
     /// Ignored when data is attached: then every record is a label.
     #[serde(default)]
     pub series: u32,
@@ -838,6 +838,18 @@ impl Project {
             Some(d) => d.count().max(1),
             None => self.series.clamp(1, MAX_SERIES) as usize,
         }
+    }
+
+    /// Whether labels differ from one another without data (counters).
+    pub fn has_counters(&self) -> bool {
+        self.elements.iter().any(|e| ["{{#}}", "{{serial:", "{{count:"].iter().any(|c| e.content.contains(c)))
+    }
+
+    /// Where a numbered series ends: places after it stay empty. None when every place of a
+    /// row is filled. A series of one counts only with a number on the label.
+    pub fn series_end(&self) -> Option<usize> {
+        let ends = self.data.is_none() && (self.series > 1 || self.series == 1 && self.has_counters());
+        ends.then(|| self.records())
     }
 
     /// Copies to print of record `row`, from the copies column (1 without one). The cell's

@@ -77,7 +77,7 @@ enum class TourStep(val title: String, val text: String) {
 /**
  * The first-run guide. It opens the real screens, lights up one real control at a time and
  * moves on when that control is used. It never prints, saves, signs in or replaces an open
- * label by itself. Back pauses it (Home shows "Continue the tour"), Skip ends it.
+ * label by itself. Back pauses it (Home shows "Continue the guide"), Skip ends it.
  */
 class Tour(private val s: AppState, saved: Int) {
     private val numbered = TourStep.entries.filter { it.ordinal < TourStep.End.ordinal }
@@ -174,7 +174,7 @@ class Tour(private val s: AppState, saved: Int) {
             step == TourStep.End || step == TourStep.Sheet -> finish("guide_finished")
             // Without a label there is nothing to point at in the editor.
             step == TourStep.Size && s.screen != Screen.Label -> if (s.screen == Screen.NewLabel) s.createLabel?.invoke() else { s.start = Start.Blank; s.screen = Screen.NewLabel }
-            // No text was added: there is none to change either.
+            // Only a barcode or a picture was added: there is no text to change.
             step == TourStep.AddText && s.label?.objects?.none { it.isText } == true -> go(TourStep.Save)
             i + 1 < steps.size -> go(steps[i + 1])
             else -> go(TourStep.End)
@@ -184,11 +184,21 @@ class Tour(private val s: AppState, saved: Int) {
     /** A new size would replace the label, so not once there is something on it. */
     val mayGoBack get() = at > 0 && !(steps[at - 1] == TourStep.Size && s.label?.objects?.isNotEmpty() == true)
 
-    /** On the size page it goes on with a size that can be made. */
-    val mayGoOn get() = !(step == TourStep.Size && s.screen == Screen.NewLabel && s.createLabel == null)
+    /** On the size page it goes on with a size that can be made, then with something on it. */
+    val mayGoOn get() = when (step) {
+        TourStep.Size -> s.screen != Screen.NewLabel || s.createLabel != null
+        // An empty label is not worth saving or printing: something goes on it first.
+        TourStep.AddText -> s.label?.objects?.isNotEmpty() == true
+        else -> true
+    }
 
     fun back() {
-        if (mayGoBack) go(steps[at - 1])
+        if (!mayGoBack) return
+        // A saved label has no Save button to light up.
+        val saved = s.label?.let { it.id != null && !it.dirty } == true
+        val to = steps[at - 1].let { if (it == TourStep.Save && saved && at > 1) steps[at - 2] else it }
+        go(to)
+        if (to == TourStep.Size) { s.start = Start.Blank; s.screen = Screen.NewLabel }
     }
 
     fun sheet() = go(TourStep.Sheet)

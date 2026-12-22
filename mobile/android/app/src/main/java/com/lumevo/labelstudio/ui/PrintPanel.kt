@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -100,8 +102,8 @@ private fun PrintCard(
 
 /** One setting: its name and a short explanation, the control on the right. */
 @Composable
-private fun SettingRow(title: String, hint: String?, control: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun SettingRow(title: String, hint: String?, modifier: Modifier = Modifier, control: @Composable () -> Unit) {
+    Row(modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(T(title), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             if (hint != null) Text(hint, color = pal.muted, style = MaterialTheme.typography.bodySmall)
@@ -158,7 +160,8 @@ private fun ValueStepper(
  */
 @Composable
 fun PrintPanel(s: AppState, info: LabelInfo) {
-    val unit = if (info.dataName != null) "record" else "label"
+    // On a roll with labels side by side a page is a row of them.
+    val unit = if (info.columns * info.rows > 1) "row" else if (info.dataName != null) "record" else "label"
     val p = s.printer
     // The settings scroll; the label stays in view above them.
     val tall = LocalConfiguration.current.screenHeightDp
@@ -190,7 +193,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
             // ---------------- what to print ----------------
             PrintCard("What to print", R.drawable.ic_list_ordered) {
                 if (info.pages > 1) {
-                    Text(if (info.dataName != null) "Which records (rows of your data)" else "Which labels of the series", color = pal.muted, style = MaterialTheme.typography.labelMedium)
+                    Text(if (unit == "row") "Which rows (${info.columns * info.rows} labels each)" else if (info.dataName != null) "Which records (rows of your data)" else "Which labels of the series", color = pal.muted, style = MaterialTheme.typography.labelMedium)
                     Spacer(Modifier.height(4.dp))
                     Segments(listOf(Range.Current to T("This one"), Range.All to T("All") + " ${info.pages}", Range.From to T("Choose range")), s.range) {
                         s.range = it
@@ -204,8 +207,8 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                             Text("to", color = pal.muted)
                             Stepper(s.to.coerceIn(s.from, info.pages), s.from..info.pages, "last $unit") { s.to = it }
                         }
-                        Range.Current -> SettingRow("Then move to the next $unit", "Print them one by one") {
-                            Switch(s.advance, { s.advance = it }, Modifier.height(36.dp))
+                        Range.Current -> SettingRow("Then move to the next $unit", "Print them one by one", Modifier.toggleable(s.advance, role = Role.Switch) { s.advance = it }) {
+                            Switch(s.advance, null, Modifier.height(36.dp))
                         }
                         Range.All -> {}
                     }
@@ -284,8 +287,8 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                 }
                 offset("Move right", "Shifts the print across (− is left)", "offset_x", info.offsetX)
                 offset("Move down", "Shifts the print along (− is up)", "offset_y", info.offsetY)
-                SettingRow("Upside down", "Stock loaded the other way round") {
-                    Switch(info.flip, { s.updateLabel(JSONObject().put("flip", it)) }, Modifier.height(36.dp))
+                SettingRow("Upside down", "Stock loaded the other way round", Modifier.toggleable(info.flip, role = Role.Switch) { s.updateLabel(JSONObject().put("flip", it)) }) {
+                    Switch(info.flip, null, Modifier.height(36.dp))
                 }
                 Text("These belong to this label and are saved with it. A printer that always prints a little off has its own correction under Settings > Printers.", color = pal.muted, style = MaterialTheme.typography.bodySmall)
                 Tip("Prints a numbered mm ruler to check position and width") {

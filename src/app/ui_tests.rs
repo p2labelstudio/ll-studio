@@ -792,7 +792,7 @@ fn plan_window_team_and_printer_limit() {
     h.get_by_label("Account and settings").simulate_click();
     h.run_steps(8);
     h.get_by_label("Sync now");
-    h.get_by_label("Take the tour again");
+    h.get_by_label("Show the guide again");
     h.get_by_label("Cloud totals are unavailable until sync completes.");
     shot(&mut h, "16-profile-account");
     h.get_by_label("Plan & usage").simulate_click();
@@ -1408,8 +1408,12 @@ fn the_guide_pauses_resumes_and_leaves_open_work_alone() {
     h.state_mut().cloud.usage.restart_guide = true;
     h.run_steps(8);
     assert_eq!((h.state().tour.step(), h.state().start.open), (Some(Step::Text), false), "an open label is not replaced");
+    // An empty label is not taken on to saving and printing.
     h.get_by_label("Next").simulate_click();
-    h.run_steps(60);
+    h.run_steps(10);
+    assert_eq!(h.state().tour.step(), Some(Step::Text));
+    h.state_mut().doc.apply(|p| p.elements.push(crate::model::Element::new(Kind::Rectangle, "", 2., 2., 20., 6.)));
+    h.run_steps(10);
     // Nothing to type in without a text: that step is left out.
     assert_eq!(h.state().tour.step(), Some(Step::Save));
     h.press_key(egui::Key::Escape);
@@ -1417,10 +1421,10 @@ fn the_guide_pauses_resumes_and_leaves_open_work_alone() {
     assert!(h.state().tour.paused());
     assert_eq!(crate::telemetry::Telemetry::load_in(&dir).guide_step, Step::Save as u8 + 1);
     shot(&mut h, "34-guide-paused");
-    h.get_by_label("Continue the tour").simulate_click();
+    h.get_by_label("Continue the guide").simulate_click();
     h.run_steps(8);
     assert_eq!(h.state().tour.step(), Some(Step::Save));
-    h.get_by_label("Skip the tour").simulate_click();
+    h.get_by_label("Skip the guide").simulate_click();
     h.run_steps(4);
     assert!(!h.state().tour.running() && !h.state().tour.paused());
     assert!(crate::telemetry::Telemetry::load_in(&dir).guide_done);

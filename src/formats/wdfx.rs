@@ -368,7 +368,7 @@ pub fn to_xml(project: &Project, label_name: &str) -> Result<String, String> {
         set(&mut root, "labelStudioGridGapY", mm(project.grid.gap_y));
     }
     set(&mut root, "labelStudioShowGrid", project.grid.show_guides);
-    if project.series > 1 {
+    if project.series > 0 {
         set(&mut root, "labelStudioSeries", project.series);
     }
     if let Some(column) = &project.copies_column {

@@ -1,7 +1,7 @@
 //! The first-run guide: it opens the real pages, lights up one real control at a time and
 //! moves on when that control is used. The rest of the window is dimmed and does not react;
 //! the lit control works as always. The guide never prints, saves, signs in or replaces an
-//! open label by itself. Esc or closing the app pauses it ("Continue the tour" in the status
+//! open label by itself. Esc or closing the app pauses it ("Continue the guide" in the status
 //! bar), Skip ends it, and Profile › Account starts it again.
 use super::theme;
 use eframe::egui::{self, pos2, vec2, Align, Color32, CornerRadius, Id, Key, Modifiers, Order, Pos2, Rect, RichText, Sense, Stroke, Vec2};
@@ -58,6 +58,8 @@ pub struct Facts {
     /// An open label that is not a new, empty one: the size step would replace it.
     pub has_work: bool,
     pub objects: usize,
+    /// There is a text to type in.
+    pub has_text: bool,
     pub content: String,
     /// A text box has the keyboard.
     pub typing: bool,
@@ -254,7 +256,9 @@ impl Tour {
     fn forward(&mut self, facts: &Facts) -> Option<Event> {
         let at = self.at?;
         if at + 1 < self.steps.len() {
-            self.go(at + 1, facts);
+            // Only a barcode or a picture was added: there is no text to change.
+            let past = self.steps[at + 1] == Step::Content && !facts.has_text && at + 2 < self.steps.len();
+            self.go(at + if past { 2 } else { 1 }, facts);
         } else if self.steps[at] == Step::Data || self.steps[at] == Step::End {
             self.stop();
             return Some(Event::Finished);
@@ -329,7 +333,7 @@ impl Tour {
                 ui.label(text);
                 ui.add_space(12.);
                 ui.horizontal(|ui| {
-                    if at < numbered && ui.button("Skip the tour").on_hover_text("Start it again under Profile, Account").clicked() {
+                    if at < numbered && ui.button("Skip the guide").on_hover_text("Start it again under Profile, Account").clicked() {
                         event = Some(Event::Skipped);
                     }
                     ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
@@ -337,7 +341,9 @@ impl Tour {
                             Step::End | Step::Data => "Finish",
                             _ => "Next",
                         };
-                        let r = theme::primary_button(ui, None, next);
+                        // An empty label is not worth saving or printing: something goes on it first.
+                        let empty = step == Step::Text && facts.objects == 0;
+                        let r = ui.add_enabled_ui(!empty, |ui| theme::primary_button(ui, None, next)).inner;
                         // The keyboard starts on Next, except where the step is about typing.
                         if self.missing == 4 && step != Step::Content {
                             r.request_focus();
