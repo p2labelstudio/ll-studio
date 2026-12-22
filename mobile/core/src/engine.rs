@@ -20,11 +20,13 @@ pub struct Doc {
     undo: Vec<Project>,
     redo: Vec<Project>,
     pub dirty: bool,
+    /// The saved label's revision these edits began from: a sync may bring a newer one.
+    base: Option<u64>,
 }
 
 impl Doc {
     pub fn new(project: Project, id: Option<String>, dirty: bool) -> Self {
-        Self { project, id, undo: Vec::new(), redo: Vec::new(), dirty }
+        Self { project, id, undo: Vec::new(), redo: Vec::new(), dirty, base: None }
     }
 }
 
@@ -34,6 +36,8 @@ pub struct Engine {
     pub(crate) doc: Option<Doc>,
     /// Folder for thumbnails and files made to share.
     pub(crate) cache: PathBuf,
+    /// Unsaved work, written while editing: the system may close the app at any time.
+    draft: PathBuf,
 }
 
 fn meta_json(m: &Meta, library: &Library) -> Value {
@@ -90,6 +94,7 @@ impl Engine {
             library,
             doc: None,
             cache: cache.to_path_buf(),
+            draft: files.join("draft.json"),
         })
     }
 
@@ -109,7 +114,12 @@ impl Engine {
     /// Imports a .btw, .wdfx or .lsp file; returns its template id.
     pub fn import(&mut self, path: &Path) -> Result<String, String> {
         let (project, _) = formats::open(path, &self.font)?;
-        self.library.store(&project, None, Some(path), &self.font)
+        // The phone hands files over under their name only, so another "label.lsp" is
+        // another label. The very same file, untouched since, is the entry it made.
+        if let Some(same) = self.library.find_same_file(path) {
+            return Ok(same.id.clone());
+        }
+        self.library.store_copy(&project, path, &self.font)
     }
 
     pub fn rename(&mut self, id: &str, name: &str, tag: &str) -> Result<(), String> {
@@ -122,22 +132,73 @@ impl Engine {
 
     pub fn delete_template(&mut self, id: &str) -> Result<(), String> {
         if self.doc.as_ref().and_then(|d| d.id.as_deref()) == Some(id) {
-            self.doc = None;
+            // Its unsaved changes go with it, or they would come back as a new label.
+            self.close();
         }
         self.library.delete(id)
+    }
+
+    // ---------------- unsaved work ----------------
+
+    /// Writes the open label's unsaved changes down (`place`: where the person was, given
+    /// back by [`Engine::resume`]). A saved label needs no draft.
+    pub fn keep_draft(&mut self, place: &Value) -> Result<(), String> {
+        let Some(doc) = self.doc.as_ref().filter(|d| d.dirty) else {
+            self.drop_draft();
+            return Ok(());
+        };
+        let draft = json!({ "project": doc.project, "id": doc.id, "revision": doc.base, "place": place });
+        formats::write_atomic(&self.draft, draft.to_string().as_bytes())
+    }
+
+    fn revision(&self, id: &str) -> Option<u64> {
+        self.library.get(id).map(|m| m.revision)
+    }
+
+    fn drop_draft(&self) {
+        let _ = std::fs::remove_file(&self.draft);
+    }
+
+    /// Closes the open label, saved or not.
+    pub fn close(&mut self) {
+        self.doc = None;
+        self.drop_draft();
+    }
+
+    /// The label that was open before the screen or the whole app went away: still open here,
+    /// else its draft. Null when there is none.
+    pub fn resume(&mut self) -> Result<Value, String> {
+        let mut place = Value::Null;
+        let kept = std::fs::read(&self.draft).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+        if let Some(draft) = &kept {
+            place = draft["place"].clone();
+        }
+        let restored = self.doc.is_none();
+        if restored {
+            let Some(mut draft) = kept else { return Ok(Value::Null) };
+            let mut project: Project = match serde_json::from_value(draft["project"].take()) {
+                Ok(p) => p,
+                Err(_) => {
+                    self.drop_draft();
+                    return Ok(Value::Null);
+                }
+            };
+            project.normalize();
+            project.validate()?;
+            // The saved label changed or went meanwhile: the draft is then a label of its own.
+            let id = draft["id"].as_str().filter(|id| self.library.get(id).map(|m| m.revision) == draft["revision"].as_u64()).map(str::to_string);
+            let base = id.as_deref().and_then(|id| self.revision(id));
+            self.doc = Some(Doc { base, ..Doc::new(project, id, true) });
+        }
+        Ok(json!({ "info": self.info()?, "restored": restored, "place": place }))
     }
 
     // ---------------- the open label ----------------
 
     pub fn open(&mut self, id: &str) -> Result<Value, String> {
         let project = self.library.load(id)?;
-        self.doc = Some(Doc {
-            project,
-            id: Some(id.to_string()),
-            undo: Vec::new(),
-            redo: Vec::new(),
-            dirty: false,
-        });
+        let base = self.revision(id);
+        self.doc = Some(Doc { base, ..Doc::new(project, Some(id.to_string()), false) });
         self.info()
     }
 
@@ -149,13 +210,7 @@ impl Engine {
             elements: Vec::new(),
             ..Default::default()
         };
-        self.doc = Some(Doc {
-            project,
-            id: None,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            dirty: true,
-        });
+        self.doc = Some(Doc::new(project, None, true));
         self.info()
     }
 
@@ -441,11 +496,20 @@ impl Engine {
 
     /// Saves the open label to the library; returns its id.
     pub fn save(&mut self) -> Result<String, String> {
-        let doc = self.doc.as_ref().ok_or("No label is open")?;
+        let doc = self.doc.as_mut().ok_or("No label is open")?;
+        // Another device saved this label while it was edited here: both versions stay, this
+        // one as a label of its own.
+        if let Some(newer) = doc.id.as_deref().and_then(|id| self.library.get(id)).filter(|m| Some(m.revision) != doc.base) {
+            doc.project.name = format!("{} (this phone)", newer.name);
+            doc.id = None;
+        }
         let id = self.library.store(&doc.project, doc.id.as_deref(), None, &self.font)?;
-        let doc = self.doc.as_mut().unwrap();
+        let base = self.revision(&id);
+        let doc = self.doc.as_mut().ok_or("No label is open")?;
+        doc.base = base;
         doc.id = Some(id.clone());
         doc.dirty = false;
+        self.drop_draft();
         Ok(id)
     }
 
@@ -518,12 +582,15 @@ impl Engine {
             (list, num("copies", 1.).clamp(1., 999.) as u32, alignment)
         };
         // A copies column prints each record its own number of times (0 skips it).
-        if p.copies_column.is_some() && p.grid.count() == 1 && !alignment {
-            list = list.into_iter().flat_map(|row| std::iter::repeat(row).take(p.copies_of(row) as usize)).collect();
-            if list.is_empty() {
-                return Err("The copies column is 0 or blank for every selected label".into());
-            }
-        }
+        let expanded;
+        let p = if alignment {
+            p
+        } else {
+            let (filled, pages) = label_studio::print_plan::expand(p, &list)?;
+            list = pages;
+            expanded = filled;
+            &expanded
+        };
         let cal = Calibration {
             // The label's own offsets (from Weida files) plus the printer's adjustment.
             x: p.offset_x + num("offset_x", 0.) as f32,
@@ -744,6 +811,62 @@ mod tests {
         assert!(e.encode(&opts).is_err());
         assert!(e.encode(&json!({ "pages": [] })).is_err());
         assert!(e.encode(&json!({})).unwrap().starts_with(b"SIZE "));
+    }
+
+    #[test]
+    fn unsaved_work_comes_back_after_the_app_was_closed() {
+        let (mut e, dir) = engine("draft");
+        e.create(50., 30., "Jam").unwrap();
+        let id = e.save().unwrap();
+        e.add("text").unwrap();
+        e.keep_draft(&json!({ "editing": true })).unwrap();
+        // The screen was rebuilt: the label is still open.
+        let same = e.resume().unwrap();
+        assert_eq!((same["restored"].as_bool(), same["place"]["editing"].as_bool()), (Some(false), Some(true)));
+        drop(e);
+        let again = || Engine::new(&dir, &dir, None).unwrap();
+        let mut e = again();
+        let back = e.resume().unwrap();
+        assert_eq!(back["restored"], true);
+        assert_eq!(back["info"]["elements"].as_array().unwrap().len(), 1);
+        assert_eq!((back["info"]["id"].as_str(), back["info"]["dirty"].as_bool()), (Some(id.as_str()), Some(true)));
+        // The label changed elsewhere, before the draft was written: neither version is lost.
+        e.library.rename(&id, "Renamed elsewhere", "").unwrap();
+        e.keep_draft(&Value::Null).unwrap();
+        drop(e);
+        let mut e = again();
+        assert!(e.resume().unwrap()["info"]["id"].is_null());
+        assert_ne!(e.save().unwrap(), id);
+        // Changed elsewhere while it was open here: saving keeps both.
+        e.open(&id).unwrap();
+        e.call("add", &json!({ "kind": "text" })).unwrap();
+        e.library.rename(&id, "Newer", "").unwrap();
+        let copy = e.save().unwrap();
+        assert!(copy != id && e.library.get(&id).unwrap().name == "Newer");
+        assert_eq!(e.library.get(&copy).unwrap().name, "Newer (this phone)");
+        assert_eq!(e.save().unwrap(), copy, "then it is a label like any other");
+        // Saved or closed: nothing to bring back.
+        drop(e);
+        let mut e = again();
+        assert!(e.resume().unwrap().is_null());
+        e.create(50., 30., "Gone").unwrap();
+        e.keep_draft(&Value::Null).unwrap();
+        e.close();
+        assert!(e.resume().unwrap().is_null());
+    }
+
+    #[test]
+    fn importing_another_file_with_the_same_name_keeps_both() {
+        let (mut e, dir) = engine("same-name");
+        let path = dir.join("label.lsp");
+        let write = |name: &str| std::fs::write(&path, serde_json::to_vec(&Project { name: name.into(), ..Default::default() }).unwrap()).unwrap();
+        write("One");
+        let one = e.import(&path).unwrap();
+        assert_eq!(e.import(&path).unwrap(), one, "the same file again");
+        write("Two");
+        let two = e.import(&path).unwrap();
+        assert_ne!(one, two);
+        assert_eq!(e.library.load(&one).unwrap().name, "One");
     }
 
     #[test]

@@ -100,8 +100,8 @@ pub struct PrintDialog {
     pub history: Vec<String>,
     job: Option<Job>,
     pub last: Option<(bool, String)>,
-    /// Render check of the first page to print, keyed by document state.
-    validated: Option<(Option<String>, (u64, usize, String))>,
+    /// Render check of the first page to print, keyed by everything that decides it.
+    validated: Option<(Option<String>, u64)>,
     /// Move to the next record after a successful one-by-one print.
     pub advance: bool,
     advance_on_success: bool,
@@ -125,7 +125,27 @@ pub struct PrintDialog {
     pub can_bill: bool,
     /// Values typed for the label's {{ask:…}} fields, by name.
     pub answers: BTreeMap<String, String>,
+    /// The run a first key press offered: pressing again prints it. Printing one record
+    /// after another keeps it, so the same key goes on.
+    offered: Option<Offered>,
 }
+
+/// A run named by a first key press, or just printed.
+#[derive(Clone, Copy)]
+struct Offered {
+    run: u64,
+    /// The first page of it: another record asks again.
+    first: usize,
+    at: std::time::Instant,
+    /// Printed already: only the next record may follow on one key press.
+    printed: bool,
+}
+
+/// How long a first key press waits for the second.
+const OFFER: std::time::Duration = std::time::Duration::from_secs(6);
+/// How long printing record after record goes on with one key press each. Later than this the
+/// first press only says what will print, as before the first.
+const ONE_BY_ONE: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// One unit of output: which data page of which (possibly filtered) project.
 fn pages_for(
@@ -275,6 +295,7 @@ impl PrintDialog {
             remote_allowed: true,
             can_bill: true,
             answers: BTreeMap::new(),
+            offered: None,
         }
     }
 
@@ -303,12 +324,14 @@ impl PrintDialog {
     }
 
     /// Printer settings are persistent, customer values and record choices are not.
-    pub fn new_document(&mut self) {
+    pub fn new_document(&mut self, project: &Project) {
+        self.offered = None;
         self.answers.clear();
         self.validated = None;
         self.copies = 1;
-        self.repeat = 1;
-        self.range = Range::Current;
+        // A numbered series keeps its length (set here or on the phone).
+        self.repeat = if project.data.is_none() { project.series.clamp(1, crate::model::MAX_SERIES) } else { 1 };
+        self.range = if crate::print_plan::has_quantities(project) { Range::All } else { Range::Current };
         self.from = 1;
         self.to = 0;
         self.advance_on_success = false;
@@ -412,8 +435,8 @@ impl PrintDialog {
         font: FontArc,
         calibration_sheet: bool,
     ) {
-        let per_page = if calibration_sheet { 1 } else { project.grid.count().max(1) };
-        self.job_labels = pages.len() as u64 * per_page as u64 * copies as u64;
+        let labels = if calibration_sheet { 1 } else { crate::print_plan::totals(&project, &pages).1 };
+        self.job_labels = labels as u64 * copies as u64;
         self.job_kind = if self.remote.is_some() { "remote".into() } else { format!("{:?}", self.language()).to_lowercase() };
         if let Some(choice) = self.remote.clone() {
             self.start_remote(choice, project, pages, copies, calibration_sheet);
@@ -432,12 +455,6 @@ impl PrintDialog {
         self.limit = None;
         std::thread::spawn(move || {
             let _ = tx.send(Msg::Progress(0, total, "Checking the plan"));
-            let labels = pages.len()
-                * if calibration_sheet {
-                    1
-                } else {
-                    project.grid.count().max(1)
-                };
             if let Err((used, limit)) = plan_allows(&info, &project.name, labels, copies, None) {
                 let message = if limit == 0 {
                     format!("{} was removed from your plan in the last 30 days, so it cannot print on it yet. Nothing was sent.", info.name)
@@ -492,6 +509,7 @@ impl PrintDialog {
                         "Waiting for LL Studio to open on"
                     }
                     super::relay::Step::Printing => "Printing on",
+                    super::relay::Step::Lost => "No connection. Still trying to reach",
                 };
                 let _ = tx.send(Msg::Progress(0, 1, stage));
             };
@@ -550,12 +568,15 @@ impl PrintDialog {
             .filter(|(name, default)| self.answers.get(name).map_or(default.is_empty(), |v| v.trim().is_empty()))
             .map(|(name, _)| name.as_str())
             .collect();
-        let sheets = if has_data {
-            pages.len()
+        // Every label counted once: quantities from the sheet, empty places on the last sheet.
+        let (sheets, labels) = if has_data {
+            crate::print_plan::totals(&subset, &pages)
         } else {
-            self.repeat as usize
-        } * self.copies as usize;
-        let labels = sheets * per_page;
+            (self.repeat as usize, self.repeat as usize * per_page)
+        };
+        let (sheets, labels) = (sheets * self.copies as usize, labels * self.copies as usize);
+        let quantities = crate::print_plan::has_quantities(project);
+        let unreadable = crate::print_plan::problem(&subset, &pages);
         let length_mm = sheets as f32 * (project.height + project.gap_mm);
         let stock = if length_mm < 1000. {
             format!("{length_mm:.0} mm")
@@ -564,14 +585,20 @@ impl PrintDialog {
         };
         // Validate the first page to print (the canvas shows what it looks like).
         let first = pages.first().copied().unwrap_or(0);
-        let key = (
-            generation ^ (self.range as u64) << 40,
-            first,
-            self.printer.clone(),
-        );
-        if self.validated.as_ref().map(|(_, k)| k) != Some(&key) {
-            let problem =
-                render::render_row(&subset, Calibration::default(), 203., font, false, first).err();
+        let key = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (generation, self.range as u8, first, &self.printer, &self.answers).hash(&mut h);
+            (picked, self.from, self.to, self.printer_label()).hash(&mut h);
+            h.finish()
+        };
+        if self.validated.as_ref().map(|(_, k)| *k) != Some(key) {
+            // The first label that really prints: a record with 0 copies may hold anything.
+            let (shown, page) = match crate::print_plan::expand(&subset, &pages) {
+                Ok((filled, pages)) if quantities => (std::borrow::Cow::Owned(filled), pages.first().copied().unwrap_or(0)),
+                _ => (std::borrow::Cow::Borrowed(&subset), first),
+            };
+            let problem = render::render_row(&shown, Calibration::default(), 203., font, false, page).err();
             self.validated = Some((problem, key));
         }
         let problem = self.validated.as_ref().and_then(|(p, _)| p.clone());
@@ -626,30 +653,50 @@ impl PrintDialog {
                     });
                 } else {
                     let (pages, copies) = plan(project, pages.clone(), self.copies, self.repeat);
-                    let enabled = self.has_printer() && !pages.is_empty() && problem.is_none() && missing.is_empty();
-                    let label = if has_data && self.range == Range::Current {
+                    let enabled = self.has_printer() && labels > 0 && unreadable.is_none() && !pages.is_empty() && problem.is_none() && missing.is_empty();
+                    let label = if has_data && self.range == Range::Current && !quantities {
                         format!("Print record {}", current + 1)
                     } else {
                         format!("Print {labels} label{}", if labels == 1 { "" } else { "s" })
                     };
                     let button = ui
                         .add_enabled_ui(enabled, |ui| {
-                            ui.add_sized(
-                                [ui.available_width(), 42.],
-                                egui::Button::image_and_text(
-                                    theme::icon_image(ui, "printer", 18., pal.on_accent),
-                                    RichText::new(label).color(pal.on_accent).strong().size(15.),
-                                )
-                                .fill(pal.accent)
-                                .stroke(egui::Stroke::NONE)
-                                .corner_radius(egui::CornerRadius::same(10)),
-                            )
+                            theme::wide_button(ui, "printer", &label)
                         })
                         .inner
-                        .on_hover_text("Ctrl+P or Enter");
-                    if (button.clicked() || print_now) && enabled {
+                        .on_hover_text("Ctrl+P or Enter, twice");
+                    // From the keyboard the first press only says what will print, so a stray
+                    // Enter never starts a job. Going through records one by one, it goes on.
+                    let one_by_one = {
+                        use std::hash::{Hash, Hasher};
+                        let mut h = std::collections::hash_map::DefaultHasher::new();
+                        // Another quantity in the sheet is another run: it is shown before it prints.
+                        (self.copies, generation, self.printer_label(), &self.answers, if quantities { labels } else { 0 }).hash(&mut h);
+                        h.finish()
+                    };
+                    let run = if has_data && self.range == Range::Current { one_by_one } else { key ^ u64::from(copies) ^ ((pages.len() as u64) << 32) };
+                    let now = std::time::Instant::now();
+                    // The question was about this very label; another record asks again.
+                    let waiting = self.offered.is_some_and(|o| !o.printed && o.run == run && o.first == first && o.at.elapsed() < OFFER);
+                    // One record after another (the panel moved on to the next by itself): the same key goes on.
+                    let again = self.offered.is_some_and(|o| o.printed && o.run == run && first == o.first + 1 && o.at.elapsed() < ONE_BY_ONE)
+                        && has_data
+                        && self.range == Range::Current
+                        && self.advance
+                        && matches!(self.last, Some((false, _)));
+                    // Enter or Space on the focused button is a key press like any other.
+                    let by_key = button.clicked() && !button.clicked_by(egui::PointerButton::Primary) && ui.input(|i| i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Space));
+                    let print_now = print_now || by_key && super::fresh_press(ui.ctx());
+                    if print_now && enabled && !waiting && !again {
+                        self.offered = Some(Offered { run, first, at: now, printed: false });
+                        self.last = None;
+                    } else if (button.clicked() && !by_key || print_now) && enabled {
+                        self.offered = Some(Offered { run, first, at: now, printed: true });
                         self.advance_on_success = has_data && self.range == Range::Current && self.advance;
                         self.start(subset.clone(), pages, copies, font.clone(), false);
+                    } else if waiting && enabled && self.last.is_none() {
+                        ui.label(RichText::new(format!("Press Enter again to print on {}", self.printer_label())).color(pal.accent));
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
                     }
                 }
                 if !self.has_printer() {
@@ -657,6 +704,11 @@ impl PrintDialog {
                 }
                 if let Some(problem) = &problem {
                     ui.colored_label(pal.danger, format!("Cannot print yet: {problem}"));
+                }
+                if let Some(problem) = &unreadable {
+                    ui.colored_label(pal.danger, problem);
+                } else if quantities && labels == 0 {
+                    ui.colored_label(pal.warning, "The copies column is 0 or blank for these records");
                 }
                 if !missing.is_empty() {
                     ui.colored_label(pal.warning, format!("Fill in {} above to print", missing.join(", ")));
@@ -833,11 +885,12 @@ impl PrintDialog {
                     });
                     match self.range {
                         Range::Current => {
-                            ui.label(RichText::new(format!("Record {} of {total}", current + 1)).color(pal.muted));
+                            ui.label(RichText::new(format!("{} {} of {total}", if per_page > 1 { "Sheet" } else { "Record" }, current + 1)).color(pal.muted));
                             ui.checkbox(&mut self.advance, "Then go to the next record").on_hover_text("Print one by one: each Print moves on to the next record");
                         }
                         Range::All => {
-                            ui.label(RichText::new(format!("All {total} records")).color(pal.muted));
+                            let records = project.data.as_ref().map_or(0, |d| d.count());
+                            ui.label(RichText::new(format!("All {records} record{}", if records == 1 { "" } else { "s" })).color(pal.muted));
                         }
                         Range::From => {
                             row(ui, "From", |ui| stepper(ui, &mut self.from, 1, total, 1., |v| format!("{v:.0}")));
@@ -857,6 +910,9 @@ impl PrintDialog {
                 }
                 row(ui, "Copies", |ui| stepper(ui, &mut self.copies, 1, 999, 1., |v| format!("{v:.0}")))
                     .on_hover_text(if has_data { "Copies of each record" } else { "Copies of each label" });
+                if let Some(column) = project.copies_column.as_ref().filter(|_| quantities) {
+                    ui.label(RichText::new(format!("Each record prints as often as “{column}” says. Change this in the Data tab.")).color(pal.muted).small());
+                }
             });
 
             // Values the label asks for at every print ({{ask:Name}} fields).
@@ -868,7 +924,7 @@ impl PrintDialog {
                         let empty = value.trim().is_empty();
                         row(ui, name, |ui| {
                             let mut edit = egui::TextEdit::singleline(value)
-                                .hint_text("Type a value")
+                                .hint_text(theme::hint(ui, "Type a value"))
                                 .min_size(Vec2::new(0., 24.))
                                 .desired_width(f32::INFINITY);
                             if empty {
@@ -1054,24 +1110,30 @@ impl PrintDialog {
             }
 
             // ---------------- export and history ----------------
+            // The same labels the Print button makes: a series exports all its numbers.
+            let (export_pages, export_copies) = plan(project, pages.clone(), self.copies, self.repeat);
+            let ready = missing.is_empty() && !export_pages.is_empty();
             fold(ui, "print-export", "file-down", "Export", "PDF, PNG, JPG or printer file", |ui| {
-                ui.horizontal_wrapped(|ui| {
+                if !missing.is_empty() {
+                    ui.colored_label(pal.warning, format!("Fill in {} above first", missing.join(", ")));
+                }
+                ui.add_enabled_ui(ready, |ui| ui.horizontal_wrapped(|ui| {
                     if theme::secondary_button(ui, Some("file-down"), "Save as PDF…").on_hover_text("Save the pages as a PDF instead of printing").clicked() {
-                        message = Some(export_pdf(&subset, &pages, self.calibration(project), font));
+                        message = Some(export_pdf(&subset, &export_pages, self.calibration(project), font));
                     }
                     for (label, ext) in [("PNG…", "png"), ("JPG…", "jpg")] {
                         if theme::secondary_button(ui, Some("image"), label).on_hover_text("Save the pages as 300 dpi images, one file per page").clicked() {
-                            message = Some(export_images(&subset, &pages, self.calibration(project), font, ext));
+                            message = Some(export_images(&subset, &export_pages, self.calibration(project), font, ext));
                         }
                     }
                     if language != Language::Gdi
                         && theme::secondary_button(ui, Some("save"), "Save printer file…").on_hover_text("Writes the exact bytes sent to the printer (.prn)").clicked()
                     {
                         if let Some(info) = self.info().cloned() {
-                            message = Some(save_prn(&info, &self.profile(), &subset, &pages, self.copies, self.calibration(project), font));
+                            message = Some(save_prn(&info, &self.profile(), &subset, &export_pages, export_copies, self.calibration(project), font));
                         }
                     }
-                });
+                }));
             });
             let n = self.history.len();
             fold(ui, "print-history", "history", "History", &format!("{n} print{}", if n == 1 { "" } else { "s" }), |ui| {
@@ -1332,6 +1394,13 @@ pub(super) fn run_job(
 ) -> Result<String, String> {
     let language = print::effective_language(profile, info);
     let dpi = print::render_dpi(profile, info, project.width, project.height, 600.);
+    let made;
+    let (project, pages) = if calibration_sheet {
+        (project, pages)
+    } else {
+        made = crate::print_plan::expand(project, pages).map_err(|e| format!("{e}. Nothing was sent."))?;
+        (&made.0, &made.1[..])
+    };
     let total = pages.len();
     // Render (and so validate) everything before the first byte goes to the printer.
     let _ = tx.send(Msg::Progress(0, total, "Preparing"));
@@ -1378,13 +1447,7 @@ pub(super) fn run_job(
         }
     }
     let _ = tx.send(Msg::Progress(total, total, "Done"));
-    let labels = total
-        * copies as usize
-        * if calibration_sheet {
-            1
-        } else {
-            project.grid.count()
-        };
+    let labels = copies as usize * if calibration_sheet { 1 } else { crate::print_plan::totals(project, pages).1 };
     Ok(format!(
         "Sent {labels} label{} to {} ({}, {dpi} dpi)",
         if labels == 1 { "" } else { "s" },
@@ -1402,6 +1465,10 @@ fn export_pdf(
     if pages.is_empty() {
         return (true, "Nothing to export".into());
     }
+    let (project, pages) = match crate::print_plan::export(project, pages, false) {
+        Ok(run) => run,
+        Err(e) => return (true, e),
+    };
     let Some(path) = rfd::FileDialog::new()
         .add_filter("PDF", &["pdf"])
         .set_file_name(format!("{}.pdf", project.name))
@@ -1418,7 +1485,7 @@ fn export_pdf(
     }
     match crate::pdf_export::export(
         &path,
-        project,
+        &project,
         calibration,
         font,
         pages[0] + 1,
@@ -1440,6 +1507,10 @@ fn export_images(
     if pages.is_empty() {
         return (true, "Nothing to export".into());
     }
+    let (project, pages) = match crate::print_plan::export(project, pages, true) {
+        Ok(run) => run,
+        Err(e) => return (true, e),
+    };
     if pages.len() > 500 {
         return (true, "Image export takes up to 500 pages at a time".into());
     }
@@ -1451,7 +1522,7 @@ fn export_images(
     else {
         return (false, String::new());
     };
-    let images = match render::render_pages(project, calibration, 300., font, false, pages, &|_| {}) {
+    let images = match render::render_pages(&project, calibration, 300., font, false, &pages, &|_| {}) {
         Ok(images) => images,
         Err(e) => return (true, e),
     };
@@ -1488,9 +1559,15 @@ fn save_prn(
     };
     let language = print::effective_language(profile, info);
     let dpi = print::render_dpi(profile, info, project.width, project.height, 600.);
-    let pages: Vec<usize> = pages.iter().copied().take(1000).collect();
+    let (project, pages) = match crate::print_plan::expand(project, pages) {
+        Ok(run) => run,
+        Err(e) => return (true, e),
+    };
+    if pages.len() > 1000 {
+        return (true, format!("A printer file holds up to 1,000 labels; this run has {}. Choose a smaller range", pages.len()));
+    }
     let images = match render::render_pages(
-        project,
+        &project,
         calibration,
         dpi as f32,
         font,
@@ -1501,7 +1578,7 @@ fn save_prn(
         Ok(images) => images,
         Err(e) => return (true, e),
     };
-    match print::encode(language, &images, copies, &media(project, dpi, profile)) {
+    match print::encode(language, &images, copies, &media(&project, dpi, profile)) {
         Some(bytes) => match std::fs::write(&path, bytes) {
             Ok(()) => (
                 false,

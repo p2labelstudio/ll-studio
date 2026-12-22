@@ -7,6 +7,20 @@ section into the release.
 
 ## Unreleased
 
+## 0.9.7 (2026-12-22)
+Spreadsheets print exactly as they look, and your work is safer on the phone and the PC.
+
+- **Excel dates, prices and codes** print as the sheet shows them: 31/03/2027, 12.50 and 00123, with any words the cell’s format adds. On the PC and the phone.
+- **CSV files from any program** open: semicolons, tabs, accents and "Unicode text". Blank rows no longer print blank labels, and a column without a name no longer stops the import. A column named “date” prints the sheet’s date, not today’s.
+- **How many of each:** choose a column of the sheet under Data › Copies on the PC, as on the phone. Labels side by side work too, the Print button counts the real number of labels, and PDF and picture exports follow the same numbers. A quantity such as 1,200 is read correctly, and one that is not a number is pointed out instead of skipped.
+- **Opening an old file never replaces a newer saved label.** You see the newer one, or choose which you want.
+- **On Android, unsaved work comes back** after the system closed the app. Importing two different files with the same name keeps both.
+- **Zebra printers** go back to the right way up after a label printed upside down.
+- **Printing by keyboard** asks for a second press first, so a stray Enter never starts a print.
+- A corrected barcode answer can be printed at once. Ticked rows no longer carry over to another sheet. Exporting a numbered series saves every number.
+- **A rare crash is gone** on PCs with a saved Bluetooth printer: it could happen while the app checked whether the printer was nearby.
+- Signing in no longer freezes the window, and Stop works when the connection drops while another device prints.
+
 ## 0.9.6 (2026-12-19)
 Open Account from the profile icon and recover saved labels more safely.
 

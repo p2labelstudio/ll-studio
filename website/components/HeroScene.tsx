@@ -109,16 +109,15 @@ function makeTexture(variant: number) {
     font(54);
     ctx.fillText("Orange jam", 44, 40);
     font(30, 500);
-    ctx.fillText("250 g · best before 03/2027", 44, 108);
+    ctx.fillText("Best before 03/2027", 44, 108);
     bars(ctx, 44, 170, 330, 150, 11);
     font(26, 600);
     ctx.fillText("8 901234 567890", 44, 332);
-    ctx.fillRect(420, 40, 176, 176);
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(432, 52, 152, 152);
-    ctx.fillStyle = "#000";
+    qr(ctx, 424, 44, 172, 3);
+    font(30, 500);
+    ctx.fillText("250 g", 424, 236);
     font(78);
-    ctx.fillText("$1.80", 424, 270);
+    ctx.fillText("$1.80", 420, 272);
   } else if (variant === 1) {
     qr(ctx, 44, 44, 250, 7);
     font(42);

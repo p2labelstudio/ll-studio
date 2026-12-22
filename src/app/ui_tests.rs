@@ -1419,3 +1419,200 @@ fn cached_draft_only_restores_matching_valid_identity() {
     let stale = restore_document(Some(&cache), &library);
     assert!(stale.path.is_none() && stale.library_id.is_none() && stale.is_dirty());
 }
+
+/// Faults found in the December 2026 audit, kept fixed.
+mod audit_2026_12 {
+    use super::*;
+    use std::sync::Arc;
+
+    fn table(headers: &[&str], rows: &[&[&str]]) -> crate::data::DataSource {
+        let texts = |r: &[&str]| r.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        crate::data::DataSource { source_rows: vec![], name: "t.xlsx".into(), sheet: "S".into(), headers: texts(headers), rows: rows.iter().map(|r| texts(r)).collect() }
+    }
+
+    fn printing(p: Project) -> Harness<'static, App> {
+        let mut h = harness(None);
+        h.state_mut().start.open = false;
+        h.state_mut().replace_document(Document::new(p));
+        h.state_mut().tab = RightTab::Print;
+        h.run_steps(8);
+        h
+    }
+
+    fn stock() -> Project {
+        let mut p = Project { width: 60., height: 40., elements: vec![Element::new(Kind::Text, "{{Name}}", 3., 3., 20., 8.)], ..Default::default() };
+        p.data = Some(Arc::new(table(&["Name", "Qty"], &[&["A", "0"], &["B", "2"], &["C", "3"]])));
+        p
+    }
+
+    #[test]
+    fn a_corrected_answer_can_be_printed() {
+        let _gpu = gpu();
+        let mut p = Project { width: 60., height: 40., elements: vec![], ..Default::default() };
+        let mut code = Element::new(Kind::Barcode, "{{ask:Code}}", 3., 5., 54., 25.);
+        code.barcode_format = crate::model::BarcodeFormat::Ean13;
+        p.elements.push(code);
+        let mut h = printing(p);
+        h.state_mut().print.answers.insert("Code".into(), "ABC".into());
+        h.run_steps(6);
+        assert!(h.query_by_label_contains("Cannot print yet").is_some());
+        h.state_mut().print.answers.insert("Code".into(), "5901234123457".into());
+        h.run_steps(6);
+        assert!(h.query_by_label_contains("Cannot print yet").is_none());
+    }
+
+    #[test]
+    fn the_print_button_counts_real_labels() {
+        let _gpu = gpu();
+        let mut p = stock();
+        p.copies_column = Some("Qty".into());
+        let mut h = printing(p.clone());
+        // Quantities start on "All": the whole sheet is one order.
+        assert!(h.query_by_label_contains("Print 5 labels").is_some());
+        shot(&mut h, "23-print-quantities");
+        p.copies_column = None;
+        p.grid = LabelGrid { columns: 2, rows: 1, gap_x: 2., gap_y: 0., show_guides: true };
+        h.state_mut().replace_document(Document::new(p));
+        h.state_mut().print.range = print_dialog::Range::All;
+        h.run_steps(8);
+        assert!(h.query_by_label_contains("All 3 records").is_some());
+        assert!(h.query_by_label_contains("Print 3 labels").is_some());
+    }
+
+    #[test]
+    fn a_series_from_the_phone_keeps_its_length() {
+        let _gpu = gpu();
+        let mut p = Project { series: 50, ..Default::default() };
+        p.elements = vec![Element::new(Kind::Text, "{{count:n,001}}", 1., 1., 20., 5.)];
+        let h = printing(p);
+        assert!(h.query_by_label_contains("Print 50 labels").is_some());
+    }
+
+    #[test]
+    fn one_key_press_never_starts_a_print() {
+        let _gpu = gpu();
+        let mut h = printing(stock());
+        h.state_mut().print.printers = vec![crate::print::PrinterInfo { name: "Demo".into(), port: "tcp://127.0.0.1:9".into(), ..Default::default() }];
+        h.state_mut().print.printer = "Demo".into();
+        h.run_steps(2);
+        h.state_mut().print_now = true;
+        h.run_steps(2);
+        assert!(!h.state().print.busy());
+        assert!(h.query_by_label_contains("Press Enter again").is_some());
+        // The question was about the first record: another one asks again.
+        h.state_mut().record = 1;
+        h.run_steps(3);
+        assert!(h.query_by_label_contains("Press Enter again").is_none());
+        h.state_mut().print_now = true;
+        h.run_steps(2);
+        assert!(!h.state().print.busy());
+        assert!(h.query_by_label_contains("Press Enter again").is_some());
+        // Enter on the focused button is a key press like any other.
+        h.state_mut().record = 2;
+        h.run_steps(3);
+        h.get_by_label("Print record 3").focus();
+        h.run_steps(2);
+        h.press_key(egui::Key::Enter);
+        h.run_steps(3);
+        assert!(!h.state().print.busy());
+        assert!(h.query_by_label_contains("Press Enter again").is_some());
+    }
+
+    #[test]
+    fn typed_tables_have_only_real_columns() {
+        let mut p = Project::default();
+        p.elements = vec![Element::new(Kind::Text, "{{Name}} {{date+30d}} {{ask:Batch}} {{count:n,1}} {{time}} {{Date of birth}} {{dates}}", 1., 1., 20., 5.)];
+        let mut d = Document::new(p);
+        data_panel::create_manual(&mut d);
+        assert_eq!(d.project.data.as_ref().unwrap().headers, ["Date of birth", "Name", "dates"]);
+    }
+
+    #[test]
+    fn ticks_belong_to_one_sheet() {
+        let _gpu = gpu();
+        let mut h = harness(None);
+        h.state_mut().start.open = false;
+        h.state_mut().open_path(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/formats.xlsx"));
+        h.state_mut().tab = RightTab::Data;
+        h.state_mut().data.picked.extend([0, 1]);
+        h.run_steps(8);
+        shot(&mut h, "24-data-copies");
+        // The first list on the tab is the sheet, the second the copies column.
+        h.get_all_by_role(egui::accesskit::Role::ComboBox).next().unwrap().simulate_click();
+        h.run_steps(6);
+        h.get_by_label("Second").simulate_click();
+        h.run_steps(6);
+        assert_eq!(h.state().doc.project.data.as_ref().unwrap().headers, ["SKU"]);
+        assert!(h.state().data.picked.is_empty());
+        h.state_mut().data.picked.insert(0);
+        let ctx = h.ctx.clone();
+        h.state_mut().apply(&ctx, Action::Undo);
+        assert!(h.state().data.picked.is_empty(), "undo brought the other sheet back");
+    }
+
+    #[test]
+    fn opening_an_old_file_asks_and_keeps_the_saved_label() {
+        let _gpu = gpu();
+        let mut h = harness(None);
+        h.state_mut().start.open = false;
+        let path = std::env::temp_dir().join(format!("ll-differs-{}.lsp", std::process::id()));
+        let write = |name: &str| std::fs::write(&path, serde_json::to_vec(&Project { name: name.into(), ..Default::default() }).unwrap()).unwrap();
+        write("First");
+        h.state_mut().open_path(path.clone());
+        let id = h.state().doc.library_id.clone().unwrap();
+        // Changed on the phone: opening the old file shows the newer label.
+        let phone = Project { name: "From the phone".into(), ..Default::default() };
+        let font = crate::render::load_font().unwrap();
+        h.state_mut().library.apply_remote(&id, &serde_json::to_vec(&phone).unwrap(), 4_000_000_000_000, &font).unwrap();
+        h.state_mut().open_path(path.clone());
+        assert_eq!(h.state().doc.project.name, "From the phone");
+        // The file changed as well: ask.
+        write("Second");
+        h.state_mut().open_path(path.clone());
+        h.run_steps(6);
+        assert!(h.query_by_label("Which version do you want?").is_some());
+        shot(&mut h, "25-file-differs");
+        h.get_by_label("Open the file as a copy").simulate_click();
+        h.run_steps(4);
+        assert_eq!(h.state().doc.project.name, "Second (from file)");
+        assert!(h.state().doc.library_id.is_none() && h.state().doc.is_dirty());
+        assert_eq!(h.state().library.load(&id).unwrap().name, "From the phone");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn signing_in_never_freezes_the_window() {
+        let _gpu = gpu();
+        let slow = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = slow.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in slow.incoming() {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                drop(stream);
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("ls-freeze-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        unsafe {
+            std::env::set_var("LABEL_STUDIO_CLOUD", &dir);
+            std::env::set_var("LABEL_STUDIO_SYNC_URL", format!("http://127.0.0.1:{port}"));
+        }
+        let mut h = harness(None);
+        h.state_mut().start.open = false;
+        h.state_mut().plans.show_tab(plan_ui::Tab::Account);
+        h.run_steps(4);
+        let account = h.state().cloud.handle();
+        let (held, wait) = std::sync::mpsc::channel();
+        let request = std::thread::spawn(move || {
+            let mut cloud = account.lock().unwrap();
+            held.send(()).unwrap();
+            let _ = cloud.sign_in(&crate::sync::UreqHttp, "a@b.test", "password1", "pc", false);
+        });
+        wait.recv().unwrap();
+        let started = std::time::Instant::now();
+        h.run_steps(3);
+        assert!(started.elapsed() < std::time::Duration::from_millis(1500), "{:?}", started.elapsed());
+        request.join().unwrap();
+        unsafe { std::env::remove_var("LABEL_STUDIO_SYNC_URL") };
+    }
+}

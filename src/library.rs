@@ -56,6 +56,25 @@ pub struct Meta {
     /// Starred, to find it quickly.
     #[serde(default)]
     pub favourite: bool,
+    /// SHA-256 of the source file when it and this entry last held the same label.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source_hash: String,
+    /// This entry's revision at that moment.
+    #[serde(default)]
+    pub source_revision: u64,
+}
+
+/// How a label file relates to the entry kept from it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileState {
+    /// No entry was made from this file.
+    New,
+    /// Both hold the same label.
+    Same(String),
+    /// The entry was changed since (here or on another device); the file was not.
+    SavedIsNewer(String),
+    /// The file holds something else now: a newer version, or another label under its name.
+    Differ(String),
 }
 
 impl Meta {
@@ -149,6 +168,21 @@ fn new_id() -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     format!("t{nanos:x}")
+}
+
+fn file_hash(path: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    std::fs::read(path).map_or_else(|_| String::new(), |b| format!("{:x}", Sha256::digest(&b)))
+}
+
+/// The label itself, without what a file format adds for its own use.
+fn same_label(a: &Project, b: &Project) -> bool {
+    let plain = |p: &Project| {
+        let mut p = p.clone();
+        p.wdfx_meta.retain(|k, _| !k.starts_with("bt"));
+        serde_json::to_value(&p).ok()
+    };
+    plain(a) == plain(b)
 }
 
 fn same_path(a: &str, b: &Path) -> bool {
@@ -259,6 +293,63 @@ impl Library {
             .find(|m| !m.deleted && m.source.as_deref().is_some_and(|s| same_path(s, path)))
     }
 
+    /// Compares a label file (opened as `project`) with the entry kept from it.
+    pub fn file_state(&self, path: &Path, project: &Project) -> FileState {
+        let Some(m) = self.find_by_source(path) else { return FileState::New };
+        let id = m.id.clone();
+        if !m.source_hash.is_empty() {
+            let file_changed = file_hash(path) != m.source_hash;
+            match (file_changed, m.revision != m.source_revision) {
+                (false, false) => return FileState::Same(id),
+                (false, true) => return FileState::SavedIsNewer(id),
+                // Another file may use the same place and name now, so contents decide.
+                (true, _) => {}
+            }
+        }
+        match self.load(&id) {
+            Ok(saved) if same_label(&saved, project) => FileState::Same(id),
+            _ => FileState::Differ(id),
+        }
+    }
+
+    /// Before a label of its own is saved to `path`: the entry made from that file keeps its
+    /// contents and stands alone from now on, instead of being replaced.
+    pub fn release_source(&mut self, path: &Path, keep: Option<&str>) -> Result<(), String> {
+        let other = |m: &Meta| Some(m.id.as_str()) != keep && m.source.as_deref().is_some_and(|s| same_path(s, path));
+        if !self.index.templates.iter().any(other) {
+            return Ok(());
+        }
+        let mut next = self.index.clone();
+        for m in next.templates.iter_mut().filter(|m| other(m)) {
+            m.source = None;
+            m.source_hash.clear();
+        }
+        self.commit(next, None)
+    }
+
+    /// Keeps a label as a new entry of its own, not tied to the file it came from.
+    pub fn store_copy(&mut self, project: &Project, path: &Path, font: &FontArc) -> Result<String, String> {
+        let mut meta = Self::metadata(new_id(), project, Some(path), self.share_new);
+        let id = meta.id.clone();
+        meta.source = None;
+        meta.source_hash = file_hash(path);
+        meta.source_revision = meta.revision;
+        let mut copy = project.clone();
+        copy.wdfx_meta.retain(|k, _| !k.starts_with("bt"));
+        let json = serde_json::to_vec(&copy).map_err(|e| e.to_string())?;
+        self.put(meta, Some(&json))?;
+        let _ = self.write_thumbnail(&id, project, font);
+        Ok(id)
+    }
+
+    /// The unchanged entry made from a file with exactly these contents, wherever it was.
+    pub fn find_same_file(&self, path: &Path) -> Option<&Meta> {
+        let hash = file_hash(path);
+        self.index.templates.iter().find(|m| {
+            !m.deleted && !hash.is_empty() && m.source_hash == hash && m.source_revision == m.revision
+        })
+    }
+
     pub fn project_path(&self, id: &str) -> PathBuf {
         self.dir.join(format!("{id}.lsp"))
     }
@@ -284,8 +375,11 @@ impl Library {
         let mut copy = project.clone();
         copy.wdfx_meta.retain(|k, _| !k.starts_with("bt"));
         let json = serde_json::to_vec(&copy).map_err(|e| e.to_string())?;
-        let meta = Self::metadata(id.clone(), project, source, self.share_new);
-        let meta = if let Some(old) = self.get(&id) {
+        let mut meta = Self::metadata(id.clone(), project, source, self.share_new);
+        if let Some(path) = source {
+            meta.source_hash = file_hash(path);
+        }
+        let mut meta = if let Some(old) = self.get(&id) {
             Meta {
                 created: old.created,
                 revision: old.revision + 1,
@@ -298,11 +392,16 @@ impl Library {
                 cloud: old.cloud,
                 synced: old.synced,
                 favourite: old.favourite,
+                source_hash: if source.is_some() { meta.source_hash.clone() } else { old.source_hash.clone() },
+                source_revision: old.source_revision,
                 ..meta
             }
         } else {
             meta
         };
+        if source.is_some() {
+            meta.source_revision = meta.revision;
+        }
         self.put(meta, Some(&json))?;
         let _ = self.write_thumbnail(&id, project, font);
         Ok(id)
@@ -344,6 +443,8 @@ impl Library {
             synced: 0,
             stamp: now_ms(),
             favourite: false,
+            source_hash: String::new(),
+            source_revision: 0,
         }
     }
 
@@ -532,6 +633,8 @@ impl Library {
             synced: revision,
             stamp,
             favourite: old.as_ref().is_some_and(|m| m.favourite),
+            source_hash: old.as_ref().map(|m| m.source_hash.clone()).unwrap_or_default(),
+            source_revision: old.as_ref().map_or(0, |m| m.source_revision),
         };
         self.put(meta, Some(bytes))?;
         let _ = self.write_thumbnail(id, &project, font);
@@ -556,14 +659,21 @@ impl Library {
         self.put(m, None)
     }
 
-    /// Imports files into the library; returns (imported, errors).
+    /// Imports files into the library; returns (imported, errors). A file never replaces a
+    /// label that was changed since: it is then kept as a label of its own.
     pub fn import_files(&mut self, paths: &[PathBuf], font: &FontArc) -> (usize, Vec<String>) {
         let mut ok = 0;
         let mut errors = Vec::new();
         for path in paths {
-            match formats::open(path, font)
-                .and_then(|(p, _)| self.store(&p, None, Some(path), font))
-            {
+            let imported = formats::open(path, font).and_then(|(mut p, _)| match self.file_state(path, &p) {
+                FileState::Same(id) | FileState::SavedIsNewer(id) => Ok(id),
+                FileState::New => self.store(&p, None, Some(path), font),
+                FileState::Differ(_) => {
+                    p.name = format!("{} (from file)", p.name);
+                    self.store_copy(&p, path, font)
+                }
+            });
+            match imported {
                 Ok(_) => ok += 1,
                 Err(e) => errors.push(format!("{}: {e}", formats::file_stem(path))),
             }
@@ -772,8 +882,61 @@ mod tests {
         let list = lib.list();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].format, "btw");
-        assert_eq!(list[0].revision, 2);
+        assert_eq!(list[0].revision, 1);
         assert!(lib.find_by_source(&sample).is_some());
         let _ = std::fs::remove_dir_all(lib.dir());
+    }
+
+    #[test]
+    fn opening_a_file_again_never_loses_the_newer_label() {
+        let font = crate::render::load_font().unwrap();
+        let mut lib = temp_library("file-state");
+        let path = lib.dir.join("..").join(format!("shelf-{}.lsp", std::process::id()));
+        let label = |name: &str| Project { name: name.into(), ..Default::default() };
+        let write = |name: &str| std::fs::write(&path, serde_json::to_vec(&label(name)).unwrap()).unwrap();
+
+        write("v1");
+        assert_eq!(lib.file_state(&path, &label("v1")), FileState::New);
+        let id = lib.store(&label("v1"), None, Some(&path), &font).unwrap();
+        assert_eq!(lib.file_state(&path, &label("v1")), FileState::Same(id.clone()));
+
+        // Changed on the phone, then the old file is opened here.
+        lib.apply_remote(&id, &serde_json::to_vec(&label("phone")).unwrap(), now_ms(), &font).unwrap();
+        assert_eq!(lib.file_state(&path, &label("v1")), FileState::SavedIsNewer(id.clone()));
+        let (ok, errors) = lib.import_files(std::slice::from_ref(&path), &font);
+        assert_eq!((ok, errors.len(), lib.list().len()), (1, 0, 1));
+        assert_eq!(lib.load(&id).unwrap().name, "phone");
+
+        // The file changed too: neither may win by itself.
+        write("v2");
+        assert_eq!(lib.file_state(&path, &label("v2")), FileState::Differ(id.clone()));
+        lib.import_files(std::slice::from_ref(&path), &font);
+        assert_eq!(lib.load(&id).unwrap().name, "phone");
+        assert!(lib.list().iter().any(|m| m.name == "v2 (from file)"));
+
+        // Saved to the file from here: the same again; then only the file changes.
+        lib.store(&label("v2"), Some(&id), Some(&path), &font).unwrap();
+        assert_eq!(lib.file_state(&path, &label("v2")), FileState::Same(id.clone()));
+        write("v3");
+        assert_eq!(lib.file_state(&path, &label("v3")), FileState::Differ(id.clone()), "another label may use the same name now");
+        lib.import_files(std::slice::from_ref(&path), &font);
+        assert_eq!(lib.load(&id).unwrap().name, "v2", "never replaced without asking");
+
+        // A copy saved over the file becomes its label; the saved one stays as it is.
+        lib.release_source(&path, None).unwrap();
+        let copy = lib.store(&label("copy"), None, Some(&path), &font).unwrap();
+        assert!(copy != id && lib.load(&id).unwrap().name == "v2");
+        lib.delete(&copy).unwrap();
+        lib.store(&label("v2"), Some(&id), Some(&path), &font).unwrap();
+        write("v3");
+
+        // Entries from before files were tracked are compared by their contents.
+        for m in &mut lib.index.templates {
+            m.source_hash.clear();
+        }
+        lib.commit(lib.index.clone(), None).unwrap();
+        assert_eq!(lib.file_state(&path, &label("v2")), FileState::Same(id.clone()));
+        assert_eq!(lib.file_state(&path, &label("v3")), FileState::Differ(id));
+        let _ = std::fs::remove_file(&path);
     }
 }

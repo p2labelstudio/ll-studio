@@ -371,7 +371,7 @@ fun ExcelScreen(s: AppState) {
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp).height(52.dp),
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(containerColor = pal.accent),
-        ) { Text("Confirm · $records labels", fontWeight = FontWeight.SemiBold) }
+        ) { Text(if (perRow) "Confirm" else "Confirm · $records label" + if (records == 1) "" else "s", fontWeight = FontWeight.SemiBold) }
     }
 }
 

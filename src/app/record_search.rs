@@ -65,9 +65,9 @@ impl RecordSearch {
                     ui.add(theme::icon_image(ui, "search", 16., pal.muted));
                     let edit = ui.add(
                         egui::TextEdit::singleline(&mut self.query)
-                            .hint_text(format!(
+                            .hint_text(theme::hint(ui, format!(
                                 "Search the data, type a {unit} number, or scan a code"
-                            ))
+                            )))
                             .desired_width(f32::INFINITY),
                     );
                     if std::mem::take(&mut self.focus) {

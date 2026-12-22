@@ -418,6 +418,8 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     fun start() = scope.launch {
         watchLink()
         Engine.start(context).orSay()
+        Engine.call("short_date", JSONObject().put("pattern", shortDate()))
+        resume()
         refreshTemplates()
         Engine.call("library_status").getOrNull()?.let { status ->
             (JSONObject(status).opt("warning") as? String)?.let { say(it, true) }
@@ -435,6 +437,47 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         hostLoop()
         lanLoop()
     }
+
+    /** Day, month and year in this phone's order. */
+    private fun shortDate() = String(android.text.format.DateFormat.getDateFormatOrder(context)).map {
+        when (it) { 'd' -> "dd"; 'M' -> "mm"; else -> "yyyy" }
+    }.let { it.joinToString(if (it.first() == "yyyy") "-" else "/") }
+
+    /** Opens the label that was open when the screen or the app was closed by the system. */
+    private suspend fun resume() {
+        val o = Engine.call("resume").getOrNull()?.takeIf { it != "null" }?.let(::JSONObject) ?: return
+        val place = o.optJSONObject("place") ?: JSONObject()
+        opened(Engine.parseInfo(o.getJSONObject("info").toString()), place.optBoolean("editing"))
+        goTo(place.optInt("page"))
+        if (o.optBoolean("restored")) say("Your unsaved label is back")
+    }
+
+    private var draftJob: Job? = null
+
+    /** Writes unsaved changes down, so nothing is lost when the system closes the app. */
+    fun keepDraft(soon: Boolean = false) {
+        if (label == null) return
+        draftJob?.cancel()
+        draftJob = scope.launch {
+            if (soon) delay(400)
+            writeDraft()
+        }
+    }
+
+    /** Before the screen goes away: written when this returns, since the app may be closed right after. */
+    fun keepDraftNow() {
+        if (label == null) return
+        draftJob?.cancel()
+        // If the engine is busy for longer, the write still follows as soon as it is free.
+        val place = place()
+        val write = scope.launch(kotlinx.coroutines.Dispatchers.Default) { writeDraft(place) }
+        kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(1500) { write.join() } }
+    }
+
+    /** Where the person is in the open label. */
+    private fun place() = JSONObject().put("editing", editing).put("page", page)
+
+    private suspend fun writeDraft(place: JSONObject = place()) = Engine.call("keep_draft", JSONObject().put("place", place))
 
     fun refreshTemplates() = scope.launch {
         Engine.templates(query).orSay()?.let { templates = it }
@@ -486,6 +529,11 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
      * their own screens; anything else is taken as a label file.
      */
     fun receive(uris: List<Uri>) {
+        if (label?.dirty == true) {
+            screen = Screen.Label
+            say("Save or close this label first, then open the file again", true)
+            return
+        }
         val uri = uris.singleOrNull() ?: return run { import(uris) }
         val type = context.contentResolver.getType(uri).orEmpty()
         val name = runCatching {
@@ -552,7 +600,9 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             usage.event("label_created")
             opened(Engine.parseInfo(it), true)
             then()
+            // A sheet joined meanwhile, perhaps with its own number of copies: print all of it.
             reload()
+            label?.let { l -> if (l.pages > 1 && l.copiesColumn != null) { range = Range.All; to = l.pages } }
         }
     }
 
@@ -642,6 +692,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             if (page >= info.pages) page = info.pages - 1
             if (selected != null && selected!! >= info.objects.size) selected = null
             if (to > info.pages || range != Range.From) to = info.pages
+            keepDraft(soon = true)
         }
         render(immediate = true)
     }
@@ -743,9 +794,10 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
 
     fun save() = scope.launch {
         if (!maySave(label?.id)) return@launch
+        val before = label?.id
         val id = Engine.save().orSay() ?: return@launch
         usage.event("label_saved")
-        say("Saved")
+        say(if (before == null || before == id) "Saved" else "This label was changed on another device meanwhile. Yours is saved beside it, marked “(this phone)”.")
         sync(quiet = true, labelId = id)
         reload()
         refreshTemplates()
@@ -753,9 +805,10 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
 
     fun saveAndClose() = scope.launch {
         if (!maySave(label?.id)) return@launch
+        val before = label?.id
         val id = Engine.save().orSay() ?: return@launch
         usage.event("label_saved")
-        say("Saved")
+        say(if (before == null || before == id) "Saved" else "This label was changed on another device meanwhile. Yours is saved beside it, marked “(this phone)”.")
         closeLabel()
         sync(quiet = true, labelId = id)
     }
@@ -800,6 +853,8 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     fun clearData() = edit { Engine.clearData() }
 
     fun closeLabel() {
+        draftJob?.cancel()
+        scope.launch { Engine.call("close") }
         label = null
         rendered = null
         selected = null
@@ -917,7 +972,10 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     private suspend fun printSent(job: JSONObject, finish: suspend (Boolean, String) -> Unit) {
         val p = printers.all().firstOrNull { it.id == job.getString("printer") }?.let { knowHead(it) }
         val from = job.optString("from")
-        val labels = job.getJSONArray("pages").length()
+        // What the label really makes: its copies column and the empty places on the last sheet count.
+        val pages = job.getJSONArray("pages")
+        val labels = if (job.optBoolean("alignment")) 1 else Engine.call("print_totals", JSONObject().put("project", job.getString("project")).put("pages", pages))
+            .getOrNull()?.let { JSONObject(it).optInt("labels") } ?: pages.length()
         val allowed = p == null || checkPrint(p, job.optString("name"), labels, job.optInt("copies", 1), via = from)
         val result: Result<String> = if (p == null) Result.failure(Exception("That printer is no longer set up on $deviceName"))
         else if (!allowed) Result.failure(Exception("All printers on the plan are in use, so ${p.name} cannot print. The plan's owner can add a printer in LL Studio > Settings > Plan."))
@@ -927,13 +985,13 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
                 .put("project", job.getString("project"))
             val bytes = Engine.encode(options).getOrThrow()
             if (p.link != Link.Ipp) Spooler.send(context, p, bytes) {}
-            val n = job.getJSONArray("pages").length() * job.optInt("copies", 1)
+            val n = labels * job.optInt("copies", 1)
             "Printed $n label${if (n == 1) "" else "s"} on ${p.name} ($deviceName)"
         }
         finish(result.isSuccess, result.fold({ it }, { it.message ?: "Printing failed" }))
         result.onSuccess {
             say("Printed “${job.optString("name")}” sent from $from")
-            val body = JSONObject().put("name", job.optString("name")).put("printer", "${p!!.name} (sent from $from)").put("labels", job.getJSONArray("pages").length())
+            val body = JSONObject().put("name", job.optString("name")).put("printer", "${p!!.name} (sent from $from)").put("labels", labels)
                 .put("copies", job.optInt("copies", 1)).put("time", System.currentTimeMillis()).put("device", deviceName).put("template", "")
             Engine.cloud("put", JSONObject().put("kind", "history").put("id", "h${System.currentTimeMillis()}").put("body", body))
             refreshHistory()
@@ -945,7 +1003,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         remoteStage = "Sending to ${p.via}…"
         // The engine answers in JSON: a quoted string.
         val project = org.json.JSONTokener(Engine.call("project_json", JSONObject().put("answers", answersJson())).getOrThrow()).nextValue() as String
-        val labels = if (alignment) 1 else pages.size * copies * (info.columns * info.rows).coerceAtLeast(1)
+        val labels = if (alignment) 1 else labelsToPrint(info).first * copies
         val options = JSONObject().put("pages", JSONArray(pages)).put("copies", copies).put("alignment", alignment)
         // On the same network: straight there, sealed with the account's key; else the cloud.
         val direct = Engine.cloud("lan_send", JSONObject().put("host", p.host).put("printer", p.address).put("project", project)
@@ -1300,7 +1358,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     }
 
     private suspend fun record(info: LabelInfo, printerName: String, labels: Int, kind: String) {
-        usage.event("printed", kind, labels * copies * (info.columns * info.rows).coerceAtLeast(1))
+        usage.event("printed", kind, labels * copies)
         val now = System.currentTimeMillis()
         val body = JSONObject().put("name", info.name).put("printer", printerName).put("labels", labels).put("copies", copies)
             .put("time", now).put("device", deviceName).put("template", info.id ?: "")
@@ -1316,6 +1374,11 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     }
 
     // ---------------- printing ----------------
+
+    /** How many labels the chosen pages make, and what stops them (a quantity nobody can read). */
+    suspend fun labelsToPrint(info: LabelInfo): Pair<Int, String?> =
+        Engine.call("print_totals", JSONObject().put("pages", JSONArray(pagesToPrint(info)))).getOrNull()
+            ?.let(::JSONObject)?.let { it.optInt("labels") to (if (it.isNull("problem")) null else it.optString("problem")) } ?: (1 to null)
 
     private fun pagesToPrint(info: LabelInfo): List<Int> = when (range) {
         Range.Current -> listOf(page)
@@ -1381,7 +1444,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
                     .onSuccess {
                         lastPrinted = it
                         say(it)
-                        if (!alignment) record(info, "${chosen.name} on ${chosen.via}", pages.size, "remote")
+                        if (!alignment) record(info, "${chosen.name} on ${chosen.via}", labelsToPrint(info).first, "remote")
                         if (!alignment && range == Range.Current && advance && page + 1 < info.pages) goTo(page + 1)
                     }
                     .onFailure { say(it.message ?: "Printing failed", true) }
@@ -1392,7 +1455,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         scope.launch {
             val p = knowHead(chosen)
             val pages = pagesToPrint(info)
-            val labels = if (alignment) 1 else pages.size * (info.columns * info.rows).coerceAtLeast(1)
+            val labels = if (alignment) 1 else labelsToPrint(info).first
             if (!checkPrint(p, info.name, labels, copies)) {
                 printing = false
                 return@launch
@@ -1408,12 +1471,12 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
                 val what = when {
                     alignment -> "Alignment sheet"
                     pages.size == 1 && info.pages > 1 -> "Label ${pages[0] + 1}"
-                    pages.size > 1 -> "${pages.size} labels"
+                    labels * copies > 1 -> "${labels * copies} labels"
                     else -> "Label"
                 }
                 lastPrinted = "$what sent to ${p.name}"
                 say(lastPrinted!!)
-                if (!alignment) record(info, p.name, pages.size, p.link.name.lowercase())
+                if (!alignment) record(info, p.name, labels, p.link.name.lowercase())
                 // One by one: move to the next record after printing the current one.
                 if (!alignment && range == Range.Current && advance && page + 1 < info.pages) goTo(page + 1)
             }.onFailure { say(it.message ?: "Printing failed", true) }

@@ -63,6 +63,12 @@ class MainActivity : ComponentActivity() {
                 "dark" -> true
                 else -> isSystemInDarkTheme()
             }
+            // The clock and battery follow the app's theme, also when it changes while open.
+            androidx.compose.runtime.LaunchedEffect(dark) {
+                val style = if (dark) androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                else androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                enableEdgeToEdge(style, style)
+            }
             LabelStudioTheme(dark) {
                 CompositionLocalProvider(LocalLang provides s.language) {
                 val snackbar = remember { SnackbarHostState() }
@@ -147,6 +153,12 @@ class MainActivity : ComponentActivity() {
                 it.shortcut = shortcut
             }
         }
+    }
+
+    override fun onStop() {
+        // The system may close the app from here on without a word.
+        state?.keepDraftNow()
+        super.onStop()
     }
 
     override fun onDestroy() {

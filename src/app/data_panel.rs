@@ -67,6 +67,7 @@ impl DataPanel {
                 self.sheet = 0;
                 self.path = Some(path);
                 self.picked.clear();
+                self.query.clear();
                 events.push(DataEvent::GoTo(0));
             }
             Err(e) => events.push(DataEvent::Message(
@@ -234,6 +235,9 @@ impl DataPanel {
                                 Ok(t) => {
                                     doc.apply(|p| p.data = Some(Arc::new(t)));
                                     self.sheet = sheet;
+                                    // The ticks were rows of the other sheet.
+                                    self.picked.clear();
+                                    self.query.clear();
                                     events.push(DataEvent::GoTo(0));
                                 }
                                 Err(e) => events.push(DataEvent::Message(e, true)),
@@ -257,10 +261,28 @@ impl DataPanel {
             self.loaded(doc, result, events);
         }
 
+        // How many of each record: a column of the sheet (0 or blank skips the record).
+        let column = doc.project.copies_column.clone().filter(|_| crate::print_plan::has_quantities(&doc.project));
+        theme::row(ui, "Copies", |ui| {
+            egui::ComboBox::from_id_salt("copies-column")
+                .selected_text(column.as_ref().map_or("One of each record".to_string(), |c| format!("From “{c}”")))
+                .width(ui.available_width())
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(column.is_none(), "One of each record").clicked() {
+                        doc.apply(|p| p.copies_column = None);
+                    }
+                    for h in &table.headers {
+                        if ui.selectable_label(column.as_ref() == Some(h), h).on_hover_text("Each record prints this many times; 0 or blank skips it").clicked() {
+                            doc.apply(|p| p.copies_column = Some(h.clone()));
+                        }
+                    }
+                });
+        });
+
         section(ui, "Records");
         ui.add(
             egui::TextEdit::singleline(&mut self.query)
-                .hint_text("Search all columns")
+                .hint_text(theme::hint(ui, "Search all columns"))
                 .desired_width(f32::INFINITY),
         );
         let query = self.query.to_lowercase();
@@ -411,7 +433,7 @@ pub fn create_manual(doc: &mut Document) {
         for tail in e.content.split("{{").skip(1) {
             if let Some((field, _)) = tail.split_once("}}") {
                 let field = field.trim();
-                if !field.is_empty() && field != "#" && !field.starts_with("serial:") {
+                if !field.is_empty() && !data::is_macro(field) {
                     headers.insert(field.to_string());
                 }
             }

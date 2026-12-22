@@ -49,6 +49,7 @@ fn cli(args: &[String], ext: &dyn crate::app::ext::Extension) -> Result<(), Stri
     if !matches!(args[1].as_str(), "--help" | "-h" | "help") {
         ext.cli_allowed()?;
     }
+    crate::numfmt::use_system_short_date();
     let font = render::load_font()?;
     let open = |p: &str| formats::open(Path::new(p), &font).map(|(project, _)| project);
     let need = |i: usize| args.get(i).cloned().ok_or_else(|| USAGE.to_string());
@@ -134,7 +135,7 @@ fn cli(args: &[String], ext: &dyn crate::app::ext::Extension) -> Result<(), Stri
                 .data
                 .as_ref()
                 .map_or(1, |d| d.count().div_ceil(project.grid.count()).max(1));
-            let pages = page_range(args, total)?;
+            let (project, pages) = crate::print_plan::expand(&project, &page_range(args, total)?)?;
             let images = pages
                 .iter()
                 .map(|p| {
@@ -183,7 +184,7 @@ fn cli(args: &[String], ext: &dyn crate::app::ext::Extension) -> Result<(), Stri
                 .data
                 .as_ref()
                 .map_or(1, |d| d.count().div_ceil(project.grid.count()).max(1));
-            let pages = page_range(args, total)?;
+            let (project, pages) = crate::print_plan::expand(&project, &page_range(args, total)?)?;
             let dpi = print::render_dpi(&profile, &info, project.width, project.height, 600.);
             let cal = Calibration {
                 x: project.offset_x,
@@ -268,6 +269,7 @@ pub fn run(ext: Box<dyn crate::app::ext::Extension>) -> eframe::Result {
         }
         return Ok(());
     }
+    crate::numfmt::use_system_short_date();
     // Started again by an update: let the old copy finish closing, then drop what it replaced.
     if args.iter().any(|a| a == "--after-update") {
         std::thread::sleep(std::time::Duration::from_secs(2));

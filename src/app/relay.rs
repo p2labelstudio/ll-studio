@@ -216,12 +216,7 @@ fn print_claimed(
     calibration.x += project.offset_x;
     calibration.y += project.offset_y;
     // The printer counts toward this account's plan, and the print goes into its log.
-    let labels = pages.len()
-        * if alignment {
-            1
-        } else {
-            project.grid.count().max(1)
-        };
+    let labels = if alignment { 1 } else { crate::print_plan::totals(&project, &pages).1 };
     if let Err((used, limit)) =
         super::print_dialog::plan_allows(info, &project.name, labels, copies, Some(&job.from))
     {
@@ -305,6 +300,8 @@ pub enum Step {
     Sending,
     Waiting { online: bool },
     Printing,
+    /// No connection to the service; still trying.
+    Lost,
 }
 
 /// Sends `project` to another device's printer and follows it to the end.
@@ -323,7 +320,7 @@ pub fn send(
     let labels = if alignment {
         1
     } else {
-        pages.len() * copies as usize * project.grid.count().max(1)
+        crate::print_plan::totals(project, pages).1 * copies as usize
     };
     let options: Value = json!({ "pages": pages, "copies": copies, "alignment": alignment });
     relay::selection(&options)?.check_bounds(project)?;
@@ -363,20 +360,48 @@ pub fn send(
         &options,
     )?;
     step(Step::Waiting { online });
+    let unsure = || format!("Stopped waiting. {} did not confirm, so check it before printing again", choice.device);
+    // Short requests here, so Stop answers soon even when the network is gone.
+    let http = &QuickHttp;
     let started = Instant::now();
+    let mut heard = Instant::now();
+    let mut told: Option<Instant> = None;
     loop {
-        std::thread::sleep(Duration::from_millis(1500));
-        if cancel.load(Ordering::Relaxed) {
-            let _ = cloud.relay_cancel(&UreqHttp, &id);
-            if let Ok(Some(s)) = cloud.relay_status(&UreqHttp, &id) {
-                if s.state == "cancelled" {
-                    return Err("Cancelled; nothing was printed".into());
-                }
+        for _ in 0..15 {
+            std::thread::sleep(Duration::from_millis(100));
+            if cancel.load(Ordering::Relaxed) && told.is_none() {
+                break;
             }
         }
-        let Ok(Some(status)) = cloud.relay_status(&UreqHttp, &id) else {
-            continue;
+        if started.elapsed() > Duration::from_secs(30 * 60) {
+            let _ = cloud.relay_cancel(http, &id);
+            return Err(format!("{} did not print it in 30 minutes", choice.device));
+        }
+        if told.is_some_and(|at| at.elapsed() > STOP_WAIT) {
+            return Err(unsure());
+        }
+        if cancel.load(Ordering::Relaxed) && told.is_none() {
+            told = Some(Instant::now());
+            // The answer below says whether it was in time. Without one, stop waiting anyway.
+            if cloud.relay_cancel(http, &id).is_err() {
+                return Err(unsure());
+            }
+        }
+        let status = match cloud.relay_status(http, &id) {
+            Ok(Some(status)) => status,
+            Ok(None) => return Err(format!("{} no longer has this print. Check it before printing again", choice.device)),
+            Err(_) => {
+                // Asked to stop and then the connection went: nobody will answer.
+                if told.is_some() {
+                    return Err(unsure());
+                }
+                if heard.elapsed() > Duration::from_secs(8) {
+                    step(Step::Lost);
+                }
+                continue;
+            }
         };
+        heard = Instant::now();
         match status.state.as_str() {
             "queued" => step(Step::Waiting {
                 online: status.online,
@@ -398,9 +423,22 @@ pub fn send(
                 ))
             }
         }
-        if started.elapsed() > Duration::from_secs(30 * 60) {
-            return Err(format!("{} did not print it in 30 minutes", choice.device));
-        }
+    }
+}
+
+/// How long a stopped print waits for the other device to say what happened.
+const STOP_WAIT: Duration = Duration::from_secs(20);
+
+/// The service with a short wait, for questions asked again and again.
+struct QuickHttp;
+
+impl crate::sync::Http for QuickHttp {
+    fn post(&self, url: &str, content_type: &str, body: &[u8]) -> Result<Vec<u8>, String> {
+        let mut reply = UreqHttp::agent(8).post(url).header("Content-Type", content_type).send(body).map_err(|e| e.to_string())?;
+        reply.body_mut().read_to_vec().map_err(|e| e.to_string())
+    }
+    fn get(&self, url: &str) -> Result<Vec<u8>, String> {
+        UreqHttp.get(url)
     }
 }
 

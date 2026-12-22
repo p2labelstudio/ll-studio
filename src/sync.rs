@@ -477,6 +477,18 @@ impl Cloud {
     // ---------------- the service ----------------
 
     fn call(&self, http: &dyn Http, kind: &str, path: &str, args: Value) -> Result<Value, String> {
+        self.public().call(http, kind, path, args)
+    }
+}
+
+/// The service's address, for questions that need no account: they can take their time
+/// without holding the account.
+pub struct Public {
+    url: String,
+}
+
+impl Public {
+    pub fn call(&self, http: &dyn Http, kind: &str, path: &str, args: Value) -> Result<Value, String> {
         if self.url.is_empty() {
             return Err("Choose a server first (Account › Server)".into());
         }
@@ -515,6 +527,12 @@ impl Cloud {
                 reply["errorMessage"].as_str().unwrap_or("unknown error")
             ),
         })
+    }
+}
+
+impl Cloud {
+    pub fn public(&self) -> Public {
+        Public { url: self.url.clone() }
     }
 
     /// Signs in (`create`: makes the account first). Everything already on this device

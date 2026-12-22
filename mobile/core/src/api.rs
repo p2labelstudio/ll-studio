@@ -95,8 +95,35 @@ impl Engine {
                 let project = self.doc()?.project.clone();
                 let total = crate::engine::pages(&project);
                 let pages: Vec<usize> = if wanted.is_empty() { vec![0] } else { wanted.into_iter().filter(|&n| n < total).collect() };
+                // The copies column counts here as in a print: 0 leaves a record out.
+                let (project, pages) = label_studio::print_plan::export(&project, &pages, text(args, "kind") != "pdf")?;
                 let paths = self.pictures(&project, &pages, text(args, "kind"))?;
                 Ok(json!({ "paths": paths.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>() }))
+            }
+
+            // ---------------- unsaved work ----------------
+            "keep_draft" => self.keep_draft(&args["place"]).map(|_| Value::Null),
+            "close" => {
+                self.close();
+                Ok(Value::Null)
+            }
+            "resume" => self.resume(),
+            // Sheets and labels a run through `pages` makes, before copies.
+            "print_totals" => {
+                let pages: Vec<usize> = args["pages"].as_array().map(|a| a.iter().filter_map(Value::as_u64).map(|n| n as usize).collect()).unwrap_or_default();
+                // The open label, or one another device sent (`project`).
+                let sent: Option<Project> = args.get("project").and_then(Value::as_str).map(serde_json::from_str).transpose().map_err(|e| e.to_string())?;
+                let project = match &sent {
+                    Some(p) => p,
+                    None => &self.doc()?.project,
+                };
+                let (sheets, labels) = label_studio::print_plan::totals(project, &pages);
+                Ok(json!({ "sheets": sheets, "labels": labels.min(i32::MAX as usize), "problem": label_studio::print_plan::problem(project, &pages) }))
+            }
+            // This phone's short date, for spreadsheets that use "the system's date".
+            "short_date" => {
+                label_studio::numfmt::set_short_date(text(args, "pattern"));
+                Ok(Value::Null)
             }
 
             // ---------------- starting a label ----------------
@@ -414,8 +441,11 @@ impl Engine {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let name = safe_name(&meta.name);
         if matches!(kind, "png" | "jpg" | "pdf") {
+            // A PDF holds every label, like the print; a picture shows the first one that prints.
             let project = self.library.load(id)?;
-            return self.pictures(&project, &[0], kind)?.into_iter().next().ok_or_else(|| "Nothing to export".into());
+            let all: Vec<usize> = (0..crate::engine::pages(&project)).collect();
+            let (project, pages) = label_studio::print_plan::export(&project, &all, kind != "pdf")?;
+            return self.pictures(&project, if kind == "pdf" { &pages } else { &pages[..1] }, kind)?.into_iter().next().ok_or_else(|| "Nothing to export".into());
         }
         let path = dir.join(format!("{name}.lsp"));
         std::fs::copy(self.library.project_path(id), &path).map_err(|e| e.to_string())?;
@@ -428,8 +458,9 @@ impl Engine {
         if pages.is_empty() {
             return Err("Nothing to export".into());
         }
-        if pages.len() > 100 {
-            return Err("Export up to 100 labels at a time".into());
+        let most = if kind == "pdf" { 500 } else { 100 };
+        if pages.len() > most {
+            return Err(format!("This makes {} pages. Open the label and export up to {most} at a time", pages.len()));
         }
         let dir = self.cache.join("share");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
