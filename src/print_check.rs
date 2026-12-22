@@ -4,8 +4,8 @@ use crate::model::{Calibration, Element, Kind, Project, ShapeKind};
 use crate::render;
 use ab_glyph::FontArc;
 
-/// Fine enough to see an object cut off by a third of a millimetre, quick enough while editing.
-const DPI: f32 = 100.;
+/// The usual printer: bars are whole dots wide, so another resolution would show other gaps.
+const DPI: f32 = 203.;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Warning {
@@ -31,8 +31,7 @@ fn dark(p: &image::Rgba<u8>) -> bool {
 }
 
 impl Ink {
-    fn of(project: &Project, index: usize, row: usize, font: &FontArc) -> Option<Self> {
-        let e = &project.elements[index];
+    fn of(project: &Project, index: usize, e: &Element, row: usize, font: &FontArc) -> Option<Self> {
         let bitmap = render::element_bitmap(project, e, row, DPI, Calibration::default(), font).ok()??;
         let (mut left, mut top, mut right, mut bottom) = (u32::MAX, u32::MAX, 0, 0);
         for (x, y, _) in bitmap.image.enumerate_pixels().filter(|(_, _, p)| dark(p)) {
@@ -79,11 +78,49 @@ fn called(e: &Element, content: &str) -> String {
     }
 }
 
+/// Whether a text loses words or parts of letters at the edge of its own box.
+fn cut_by_its_box(e: &Element, content: &str, font: &FontArc) -> bool {
+    if !matches!(e.kind, Kind::Text | Kind::Time) || content.trim().is_empty() {
+        return false;
+    }
+    let turned = matches!(e.rotation % 360, 90 | 270);
+    let (width, _) = if turned { (e.height, e.width) } else { (e.width, e.height) };
+    let mut plain = e.clone();
+    // White on black prints its whole box: only the letters are asked about.
+    plain.style.inverse = false;
+    let room = if e.style.inverse { width - e.font_mm * 0.5 } else { width };
+    let widest = |parts: &mut dyn Iterator<Item = &str>| parts.map(|p| render::measure_text(p, &e.style, e.font_mm, None, font).0).fold(0f32, f32::max);
+    // Lines that shrink to fit are never too wide; wrapped ones only when a word is.
+    let long = if e.style.fit {
+        0.
+    } else if e.style.wrap {
+        widest(&mut content.split_whitespace())
+    } else {
+        widest(&mut content.lines())
+    };
+    if long > room + 0.3 {
+        return true;
+    }
+    let rows = |e: &Element| {
+        let image = render::draw_element(e, content, DPI, font).map(|b| b.image).unwrap_or_default();
+        let image = if turned { image::imageops::rotate90(&image) } else { image };
+        image.rows().filter(|row| row.clone().any(dark)).count()
+    };
+    let mut roomy = plain.clone();
+    if turned {
+        roomy.width = roomy.width * 2. + 10.;
+    } else {
+        roomy.height = roomy.height * 2. + 10.;
+    }
+    // A row or two may differ by where the letters fall on the dots.
+    rows(&plain) + 2 < rows(&roomy)
+}
+
 /// What may spoil page `row`, at most one warning per object and kind.
 pub fn check(project: &Project, row: usize, font: &FontArc) -> Vec<Warning> {
     let inks: Vec<Ink> = (0..project.elements.len())
         .filter(|i| project.elements[*i].visible && project.elements[*i].printable)
-        .filter_map(|i| Ink::of(project, i, row, font))
+        .filter_map(|i| Ink::of(project, i, &project.elements[i], row, font))
         .collect();
     let mut out = Vec::new();
     for ink in &inks {
@@ -96,7 +133,12 @@ pub fn check(project: &Project, row: usize, font: &FontArc) -> Vec<Warning> {
         let over = [-ink.left, -ink.top, ink.right - project.width, ink.bottom - project.height].into_iter().fold(0f32, f32::max);
         if words && over > 0.4 {
             warn(format!("{name} runs {over:.1} mm off the label"));
+        } else if cut_by_its_box(e, &content, font) {
+            warn(format!("{name} is cut off: its box is too small for the words"));
         }
+        // The number printed under a code may be wider than its bars, and may stand anywhere.
+        let bars = matches!(e.kind, Kind::Barcode | Kind::Qr).then(|| Ink::of(project, ink.index, &Element { human_readable: false, ..e.clone() }, row, font)).flatten();
+        let ink = bars.as_ref().unwrap_or(ink);
         // Clear space a scanner needs around the code, in millimetres.
         let (clear, bar) = match e.kind {
             Kind::Barcode => {
@@ -167,6 +209,43 @@ mod tests {
             Element::new(Kind::Qr, "https://a.test", 22., 26., 11., 11.),
         ]);
         assert_eq!(texts(&p), Vec::<String>::new());
+    }
+
+    #[test]
+    fn words_cut_off_by_their_own_box_are_named() {
+        let text = |words: &str, w: f32, h: f32, set: fn(&mut Element)| {
+            let mut e = Element::new(Kind::Text, words, 4., 4., w, h);
+            e.font_mm = 4.;
+            (e.style.fit, e.style.wrap) = (false, false);
+            set(&mut e);
+            texts(&label(vec![e]))
+        };
+        for (what, found) in [
+            ("one line", text("Best before 31/03/2027", 14., 6., |_| {})),
+            ("too many lines", text("Flour, water, salt, yeast, butter, sugar and milk", 20., 6., |e| e.style.wrap = true)),
+            ("a long word", text("Preservatives", 10., 20., |e| e.style.wrap = true)),
+            ("turned", text("Best before 31/03/2027", 6., 20., |e| e.rotation = 90)),
+        ] {
+            assert!(found.len() == 1 && found[0].contains("cut off"), "{what}: {found:?}");
+        }
+        for found in [
+            text("Best before 31/03/2027", 14., 6., |e| e.style.fit = true),
+            text("Flour, water and salt", 20., 20., |e| e.style.wrap = true),
+            text("Typing", 30., 4., |_| {}),
+            text("Sale", 20., 6., |e| e.style.inverse = true),
+        ] {
+            assert_eq!(found, Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn ready_made_labels_print_without_a_warning() {
+        let font = font();
+        let mut all = Vec::new();
+        for entry in crate::catalog::entries() {
+            all.extend(check(&entry.build(), 0, &font).into_iter().map(|w| format!("{}: {}", entry.id, w.text)));
+        }
+        assert!(all.is_empty(), "{}", all.join("\n"));
     }
 
     #[test]

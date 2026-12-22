@@ -698,6 +698,16 @@ impl PrintDialog {
                     } else {
                         format!("Print {labels} label{}", if labels == 1 { "" } else { "s" })
                     };
+                    // What may spoil the label. It never stops the print; a click shows the object.
+                    for w in self.warnings.iter().take(2) {
+                        let link = ui.add(egui::Label::new(RichText::new(&w.text).color(pal.warning).small()).wrap().sense(egui::Sense::click()));
+                        if link.on_hover_text("Click to select it").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            self.show_object = Some(w.element);
+                        }
+                    }
+                    if self.warnings.len() > 2 {
+                        ui.label(RichText::new(format!("and {} more to check", self.warnings.len() - 2)).color(pal.warning).small());
+                    }
                     let button = ui
                         .add_enabled_ui(enabled, |ui| {
                             theme::wide_button(ui, "printer", &label)
@@ -744,16 +754,6 @@ impl PrintDialog {
                 }
                 if let Some(problem) = &problem {
                     ui.colored_label(pal.danger, format!("Cannot print yet: {problem}"));
-                }
-                // What may spoil the label. It never stops the print; a click shows the object.
-                for w in self.warnings.iter().take(2) {
-                    let link = ui.add(egui::Label::new(RichText::new(&w.text).color(pal.warning).small()).truncate().sense(egui::Sense::click()));
-                    if link.on_hover_text(format!("{}\nClick to select it", w.text)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        self.show_object = Some(w.element);
-                    }
-                }
-                if self.warnings.len() > 2 {
-                    ui.label(RichText::new(format!("and {} more to check", self.warnings.len() - 2)).color(pal.warning).small());
                 }
                 if let Some(problem) = &unreadable {
                     ui.colored_label(pal.danger, problem);

@@ -372,7 +372,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (s.remoteStage != null) LinearProgressIndicator(Modifier.weight(1f), color = pal.accent)
                     else LinearProgressIndicator({ s.progress }, Modifier.weight(1f), color = pal.accent)
-                    TextButton({ s.stopPrint() }, enabled = !s.stopping) { Text(if (s.stopping) "Stopping…" else "Stop") }
+                    TextButton({ s.stopPrint() }, enabled = !s.stopping) { Text(T(if (s.stopping) "Stopping…" else "Stop")) }
                 }
             }
         }
