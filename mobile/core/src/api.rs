@@ -308,6 +308,9 @@ impl Engine {
                 let Some(source) = &p.data else { return Err("Attach data first".into()) };
                 let code = text(args, "barcode").to_string();
                 let code = (!code.is_empty() && source.headers.contains(&code)).then_some(code);
+                // The longest code in the sheet has the narrowest bars, so it sets the margins.
+                let column = code.as_ref().and_then(|c| source.headers.iter().position(|h| h == c));
+                let longest = column.and_then(|i| source.rows.iter().filter_map(|r| r.get(i)).max_by_key(|v| v.chars().count())).cloned().unwrap_or_default();
                 let headers: Vec<String> = source
                     .headers
                     .iter()
@@ -329,7 +332,8 @@ impl Engine {
                 }
                 if let Some(code) = code {
                     let top = 1. + headers.len() as f32 * row + 0.5;
-                    let mut e = Element::new(Kind::Barcode, format!("{{{{{code}}}}}"), 1.5, top, (w - 3.).max(4.), (h - top - 1.).max(4.));
+                    let side = clear_space(&longest, w);
+                    let mut e = Element::new(Kind::Barcode, format!("{{{{{code}}}}}"), side, top, (w - 2. * side).max(4.), (h - top - 1.).max(4.));
                     e.human_readable = true;
                     e.font_mm = ((h - top) * 0.16).clamp(1.6, 3.);
                     p.elements.push(e);
@@ -617,7 +621,7 @@ impl Engine {
             }
             _ => line_text(content.unwrap_or("Text")),
         };
-        let e = centred(e);
+        let e = free_place(centred(e), &self.doc()?.project.elements, &cell);
         let p = self.edit()?;
         if p.series < 2 && p.data.is_none() && e.content.contains("{{count:") {
             p.series = 10;
@@ -666,6 +670,54 @@ fn find_records(p: &Project, query: &str) -> Value {
         .map(|f| json!({ "page": f.page, "cells": f.cells, "text": f.text, "exact": f.exact, "number": f.number }))
         .collect();
     json!({ "results": results, "total": found.total, "pages": found.pages })
+}
+
+/// Clear space left and right of a barcode `w` mm wide with its margins: scanners need ten
+/// bars' width on each side.
+fn clear_space(content: &str, w: f32) -> f32 {
+    let bars = label_studio::render::barcode_modules(&BarcodeFormat::Code128, content).map_or(100., |n| n as f32);
+    (w * 10. / (bars + 20.)).clamp(1.5, w / 4.)
+}
+
+/// Where a new object lands: in the middle when that is free, else in the free place nearest
+/// to it, made smaller if it only fits so. On a full label it goes where it covers least.
+fn free_place(e: Element, others: &[Element], cell: &label_studio::model::GridCell) -> Element {
+    // A border or a background fills the label and leaves its inside free.
+    let taken: Vec<&Element> = others.iter().filter(|o| o.width * o.height < cell.width * cell.height * 0.7).collect();
+    let covered = |x: f32, y: f32, w: f32, h: f32| -> f32 {
+        taken.iter().map(|o| ((x + w).min(o.x + o.width) - x.max(o.x)).max(0.) * ((y + h).min(o.y + o.height) - y.max(o.y)).max(0.)).sum()
+    };
+    let mut best = (covered(e.x, e.y, e.width, e.height), e.clone());
+    let mut full_size = None;
+    if best.0 <= 0. {
+        return e;
+    }
+    for scale in [1f32, 0.8, 0.6] {
+        let (w, h) = (e.width * scale, e.height * scale);
+        let (free_x, free_y) = (cell.width - w - 1., cell.height - h - 1.);
+        if free_x < 0. || free_y < 0. {
+            continue;
+        }
+        let steps = |free: f32| (free * 2.).ceil().clamp(1., 60.) as usize;
+        let mut nearest = f32::MAX;
+        for i in 0..=steps(free_x) {
+            for j in 0..=steps(free_y) {
+                let x = cell.x + 0.5 + free_x * i as f32 / steps(free_x) as f32;
+                let y = cell.y + 0.5 + free_y * j as f32 / steps(free_y) as f32;
+                let over = covered(x, y, w, h);
+                let away = (x + w / 2. - cell.x - cell.width / 2.).hypot(y + h / 2. - cell.y - cell.height / 2.);
+                if over < best.0 - 0.01 || (over <= best.0 && away < nearest) {
+                    nearest = away;
+                    best = (over, Element { x, y, width: w, height: h, font_mm: e.font_mm * scale, ..e.clone() });
+                }
+            }
+        }
+        if best.0 <= 0. {
+            return best.1;
+        }
+        full_size.get_or_insert_with(|| best.1.clone());
+    }
+    full_size.unwrap_or(best.1)
 }
 
 #[cfg(test)]
@@ -737,6 +789,32 @@ mod tests {
         // No query lists every record with its values, for the record list.
         let r = found("");
         assert_eq!((r["total"].as_u64(), r["results"][7]["cells"].clone()), (Some(30), json!(["LMX1P0926-101207", "Blue cap"])));
+    }
+
+    #[test]
+    fn new_objects_land_beside_the_others() {
+        let (mut e, _dir) = engine("free");
+        e.call("create", &json!({ "width": 60, "height": 40, "name": "Free" })).unwrap();
+        e.call("add", &json!({ "kind": "border" })).unwrap();
+        for kind in ["qr", "text", "text"] {
+            e.call("add", &json!({ "kind": kind })).unwrap();
+        }
+        let all = &e.doc().unwrap().project.elements[1..];
+        for (i, a) in all.iter().enumerate() {
+            assert!(a.x >= 0. && a.y >= 0. && a.x + a.width <= 60. && a.y + a.height <= 40.);
+            for b in &all[i + 1..] {
+                let apart = a.x + a.width <= b.x + 0.01 || b.x + b.width <= a.x + 0.01 || a.y + a.height <= b.y + 0.01 || b.y + b.height <= a.y + 0.01;
+                assert!(apart, "{:?} covers {:?}", a.kind, b.kind);
+            }
+        }
+        // No room left for a large one: it keeps its size and stays on the label.
+        e.call("add", &json!({ "kind": "barcode" })).unwrap();
+        let b = e.doc().unwrap().project.elements.last().unwrap();
+        assert!(b.width == 48. && b.x >= 0. && b.x + b.width <= 60. && b.y >= 0. && b.y + b.height <= 40.);
+        // A barcode made from a sheet keeps ten bars clear on both sides.
+        let side = clear_space("8901234567890", 50.);
+        let bars = label_studio::render::barcode_modules(&BarcodeFormat::Code128, "8901234567890").unwrap() as f32;
+        assert!(side >= (50. - 2. * side) / bars * 10. - 0.01, "{side}");
     }
 
     #[test]

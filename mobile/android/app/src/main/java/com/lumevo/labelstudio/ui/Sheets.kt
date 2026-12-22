@@ -169,8 +169,7 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
                 SectionTitle("Text")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Size", Modifier.weight(1f))
-                    Stepper((o.fontMm * 10).roundToInt(), 5..400, "text size") { patch("font_mm" to it / 10f) }
-                    Text("×0.1 mm", color = pal.muted, style = MaterialTheme.typography.bodySmall)
+                    Stepper((o.fontMm * 10).roundToInt(), 5..400, "text size", tenths = true) { patch("font_mm" to it / 10f) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(o.bold, { style("bold", !o.bold) }, { Text("Bold") }, leadingIcon = { Ic(R.drawable.ic_bold, null) })
@@ -197,8 +196,7 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
                 SectionTitle("Table text")
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Size", Modifier.weight(1f))
-                    Stepper((o.fontMm * 10).roundToInt(), 5..150, "text size") { patch("font_mm" to it / 10f) }
-                    Text("×0.1 mm", color = pal.muted, style = MaterialTheme.typography.bodySmall)
+                    Stepper((o.fontMm * 10).roundToInt(), 5..150, "text size", tenths = true) { patch("font_mm" to it / 10f) }
                 }
                 Segments(listOf("Left" to "Left", "Center" to "Centre", "Right" to "Right"), o.align) { style("align", it) }
             }
@@ -251,8 +249,7 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
                 if (o.humanReadable) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Text size", Modifier.weight(1f))
-                        Stepper((o.fontMm * 10).roundToInt(), 5..100, "text size") { patch("font_mm" to it / 10f) }
-                        Text("×0.1 mm", color = pal.muted, style = MaterialTheme.typography.bodySmall)
+                        Stepper((o.fontMm * 10).roundToInt(), 5..100, "text size", tenths = true) { patch("font_mm" to it / 10f) }
                     }
                 }
             }
@@ -266,8 +263,7 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
                 if (o.humanReadable) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Text size", Modifier.weight(1f))
-                        Stepper((o.fontMm * 10).roundToInt(), 5..100, "text size") { patch("font_mm" to it / 10f) }
-                        Text("×0.1 mm", color = pal.muted, style = MaterialTheme.typography.bodySmall)
+                        Stepper((o.fontMm * 10).roundToInt(), 5..100, "text size", tenths = true) { patch("font_mm" to it / 10f) }
                     }
                 }
             }
@@ -287,8 +283,7 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
             if (o.kind == "Rectangle" || o.kind == "Line" || o.kind == "Table") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Line width", Modifier.weight(1f))
-                    Stepper((o.strokeMm * 10).roundToInt(), 1..50, "line width") { patch("stroke_mm" to it / 10f) }
-                    Text("×0.1 mm", color = pal.muted, style = MaterialTheme.typography.bodySmall)
+                    Stepper((o.strokeMm * 10).roundToInt(), 1..50, "line width", tenths = true) { patch("stroke_mm" to it / 10f) }
                 }
             }
             SectionTitle("Position and size (mm)")
@@ -348,11 +343,11 @@ fun LabelSettings(s: AppState, info: LabelInfo, onDismiss: () -> Unit) {
                 Text("Labels across and down (multi-up rolls)", color = pal.muted, style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Across", Modifier.width(60.dp))
-                    Stepper(cols, 1..20, "labels across") { cols = it }
+                    Stepper(cols, 1..10, "labels across") { cols = it }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Down", Modifier.width(60.dp))
-                    Stepper(rows, 1..20, "labels down") { rows = it }
+                    Stepper(rows, 1..10, "labels down") { rows = it }
                 }
                 if (cols > 1) MmField("Gap between labels across (mm)", gapX) { gapX = it }
                 MmField("Gap between labels along the roll (mm)", gap) { gap = it }

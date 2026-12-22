@@ -323,7 +323,8 @@ private fun Network(onAdd: (Printer) -> Unit) {
 }
 
 @Composable
-fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRemove: () -> Unit, onTest: ((Printer) -> Unit)?, onDismiss: () -> Unit) {
+fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRemove: () -> Unit, onTest: ((Printer) -> Unit)?, sharing: Pair<Boolean, (Boolean) -> Unit>? = null, onDismiss: () -> Unit) {
+    var share by remember { mutableStateOf(sharing?.first ?: false) }
     var name by remember { mutableStateOf(p.name) }
     var language by remember { mutableStateOf(p.language) }
     var dpi by remember { mutableStateOf(p.dpi) }
@@ -363,6 +364,15 @@ fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRem
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
                 Text("${p.link.label} · ${p.address}", color = pal.muted, style = MaterialTheme.typography.bodySmall)
+                if (sharing != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Let my other devices print here")
+                            Text("While LL Studio is open on this phone", color = pal.muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Switch(share, { share = it })
+                    }
+                }
                 SectionTitle("Printer language")
                 Language.entries.forEach { l ->
                     Row(Modifier.fillMaxWidth().clickable { language = l }, verticalAlignment = Alignment.CenterVertically) {
@@ -446,7 +456,7 @@ fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRem
                 }
             }
         },
-        confirmButton = { TextButton({ onSave(build()) }) { Text(if (isNew) "Add" else "Save") } },
+        confirmButton = { TextButton({ sharing?.second?.invoke(share); onSave(build()) }) { Text(if (isNew) "Add" else "Save") } },
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
     )
     report?.let { text ->
@@ -607,7 +617,7 @@ fun PrintersScreen(s: AppState, snackbar: SnackbarHostState) {
                     }
                 }
             }
-            if (s.signedIn) {
+            if (s.signedIn && saved.isNotEmpty()) {
                 item {
                     Tip("While LL Studio is open here, your PC and other phones on this account can print on this phone's printers") {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -664,6 +674,8 @@ fun PrintersScreen(s: AppState, snackbar: SnackbarHostState) {
                 editing = null
                 s.print(alignment = true)
             } else null,
+            // Asked with the first printer; the switch in the list changes it later.
+            sharing = if (isNew && s.signedIn && saved.isEmpty()) s.sharePrinters to s::shareMyPrinters else null,
             onDismiss = { editing = null },
         )
     }

@@ -183,7 +183,7 @@ fun NewLabelScreen(s: AppState) {
             SectionTitle("Shape")
             Choice(listOf(false to "Rectangle", true to "Circle"), round) { round = it; if (it) size.h = size.w }
             SectionTitle("Size of one label")
-            SizeFields(size, round)
+            Column(Modifier.tour(s, "sizes")) { SizeFields(size, round) }
             if (!round) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -231,8 +231,8 @@ fun NewLabelScreen(s: AppState) {
                 Text("Wider than ${s.printer?.name} prints (${num(limit)} mm): the edges will be cut off.", color = pal.warning, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Button(
-            onClick = {
+        val ready = size.valid && (!serial || (count.toIntOrNull() ?: 0) in 1..5000)
+        val create = {
                 val args = JSONObject().put("width", size.width!!.toDouble()).put("height", (if (round) size.width!! else size.height!!).toDouble())
                     .put("round", round).put("columns", cols).put("gap_x", (gap.toFloatOrNull() ?: 0f).toDouble())
                     .put("edit_each", cols > 1 && each)
@@ -253,12 +253,17 @@ fun NewLabelScreen(s: AppState) {
                         Engine.call("add", JSONObject().put("kind", "text")).getOrNull()?.let { s.selected = it.trim().toIntOrNull() }
                     }
                 }
-            },
-            enabled = size.valid && (!serial || (count.toIntOrNull() ?: 0) in 1..5000),
+                Unit
+        }
+        androidx.compose.runtime.SideEffect { s.createLabel = if (ready) create else null }
+        androidx.compose.runtime.DisposableEffect(Unit) { onDispose { s.createLabel = null } }
+        Button(
+            onClick = create,
+            enabled = ready,
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp).height(52.dp),
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(containerColor = pal.accent),
-        ) { Text(if (serial) "Open on canvas" else "Create label", fontWeight = FontWeight.SemiBold) }
+        ) { Text(if (serial) "Open on canvas" else T("Create label"), fontWeight = FontWeight.SemiBold) }
     }
 }
 

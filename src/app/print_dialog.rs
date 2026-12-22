@@ -118,6 +118,8 @@ pub struct PrintDialog {
     pub share: Arc<AtomicBool>,
     /// The plan's printer limit stopped the last print: (in use, limit).
     limit: Option<(u32, u32)>,
+    /// The printer that limit stopped: another one may still print.
+    limit_for: String,
     /// What to open for the plan (read by the app with `take_plan_request`).
     plan_request: Option<PlanRequest>,
     /// The plan allows printing through other devices, and the owner may buy more.
@@ -238,10 +240,17 @@ fn uses_counters(project: &Project) -> bool {
 }
 
 /// Pages and copies for a print run; without data, counters need one page per label.
+/// The numbered series of a run of `rows` rows: its own length when all of it prints (the
+/// last row may then hold fewer labels), else 0 for every place filled.
+fn run_series(project: &Project, rows: u32) -> u32 {
+    let length = project.series.min(crate::model::MAX_SERIES);
+    if project.data.is_none() && length > 1 && rows as usize == (length as usize).div_ceil(project.grid.count().max(1)) { length } else { 0 }
+}
+
 fn plan(project: &Project, pages: Vec<usize>, copies: u32, repeat: u32) -> (Vec<usize>, u32) {
     if project.data.is_some() {
         (pages, copies)
-    } else if uses_counters(project) {
+    } else if uses_counters(project) || project.series > 1 {
         ((0..repeat as usize).collect(), copies)
     } else {
         (pages, copies * repeat)
@@ -291,6 +300,7 @@ impl PrintDialog {
             shared_profiles: Default::default(),
             share: Arc::new(AtomicBool::new(true)),
             limit: None,
+            limit_for: String::new(),
             plan_request: None,
             remote_allowed: true,
             can_bill: true,
@@ -323,6 +333,24 @@ impl PrintDialog {
         }
     }
 
+    /// The chosen printer's state in words and whether it can print; None without a printer.
+    /// The status bar and the panel show the same.
+    pub fn status(&self) -> Option<(&'static str, bool)> {
+        match &self.remote {
+            Some(r) => Some(match self.remotes.known(&r.host) {
+                Some(true) => ("Online", true),
+                Some(false) => ("Offline", false),
+                None => ("Checking…", true),
+            }),
+            None => self.info().map(status_of),
+        }
+    }
+
+    /// The "Add a printer" window is open.
+    pub fn adding(&self) -> bool {
+        self.adder.open
+    }
+
     /// Printer settings are persistent, customer values and record choices are not.
     pub fn new_document(&mut self, project: &Project) {
         self.offered = None;
@@ -330,7 +358,7 @@ impl PrintDialog {
         self.validated = None;
         self.copies = 1;
         // A numbered series keeps its length (set here or on the phone).
-        self.repeat = if project.data.is_none() { project.series.clamp(1, crate::model::MAX_SERIES) } else { 1 };
+        self.repeat = if project.data.is_none() { (project.records().div_ceil(project.grid.count().max(1)) as u32).max(1) } else { 1 };
         self.range = if crate::print_plan::has_quantities(project) { Range::All } else { Range::Current };
         self.from = 1;
         self.to = 0;
@@ -394,6 +422,7 @@ impl PrintDialog {
 
     /// Polls a running job; returns a finished message for the status bar.
     pub fn poll(&mut self, ctx: &egui::Context) -> Option<(bool, String)> {
+        let printer = self.printer_label();
         let job = self.job.as_mut()?;
         let mut finished = None;
         while let Ok(msg) = job.rx.try_recv() {
@@ -402,7 +431,10 @@ impl PrintDialog {
                     job.progress = (done, total);
                     job.stage = stage;
                 }
-                Msg::Limit(used, limit) => self.limit = Some((used, limit)),
+                Msg::Limit(used, limit) => {
+                    self.limit = Some((used, limit));
+                    self.limit_for = printer.clone();
+                }
                 Msg::Done(result) => finished = Some(result),
             }
         }
@@ -561,7 +593,9 @@ impl PrintDialog {
         let (subset, pages) = pages_for(project, self.range, current, self.from, self.to, picked);
         // Fields asked for at print time ({{ask:Name}}), filled from what is typed below.
         let asks = crate::data::asks(project);
-        let subset = if asks.is_empty() { subset } else { crate::data::answer_asks(&subset, &self.answers) };
+        let mut subset = if asks.is_empty() { subset } else { crate::data::answer_asks(&subset, &self.answers) };
+        subset.series = run_series(project, self.repeat);
+        let subset = subset;
         // Fields left empty stop the print, so no label goes out with a blank in it.
         let missing: Vec<&str> = asks
             .iter()
@@ -572,7 +606,8 @@ impl PrintDialog {
         let (sheets, labels) = if has_data {
             crate::print_plan::totals(&subset, &pages)
         } else {
-            (self.repeat as usize, self.repeat as usize * per_page)
+            let rows = self.repeat as usize;
+            (rows, if subset.series > 1 { subset.series as usize } else { rows * per_page })
         };
         let (sheets, labels) = (sheets * self.copies as usize, labels * self.copies as usize);
         let quantities = crate::print_plan::has_quantities(project);
@@ -602,6 +637,9 @@ impl PrintDialog {
             self.validated = Some((problem, key));
         }
         let problem = self.validated.as_ref().and_then(|(p, _)| p.clone());
+        if self.limit.is_some() && self.limit_for != self.printer_label() {
+            self.limit = None;
+        }
 
         // ---------------- pinned footer: Print ----------------
         egui::TopBottomPanel::bottom("print-footer")
@@ -635,6 +673,9 @@ impl PrintDialog {
                             if theme::secondary_button(ui, None, "See printers in use").clicked() {
                                 self.plan_request = Some(PlanRequest::Usage);
                             }
+                            if theme::secondary_button(ui, Some("refresh"), "Try again").on_hover_text("After adding or freeing a printer").clicked() {
+                                self.limit = None;
+                            }
                         });
                     });
                     ui.add_space(4.);
@@ -652,8 +693,8 @@ impl PrintDialog {
                         }
                     });
                 } else {
-                    let (pages, copies) = plan(project, pages.clone(), self.copies, self.repeat);
-                    let enabled = self.has_printer() && labels > 0 && unreadable.is_none() && !pages.is_empty() && problem.is_none() && missing.is_empty();
+                    let (pages, copies) = plan(&subset, pages.clone(), self.copies, self.repeat);
+                    let enabled = self.has_printer() && self.limit.is_none() && labels > 0 && unreadable.is_none() && !pages.is_empty() && problem.is_none() && missing.is_empty();
                     let label = if has_data && self.range == Range::Current && !quantities {
                         format!("Print record {}", current + 1)
                     } else {
@@ -665,6 +706,7 @@ impl PrintDialog {
                         })
                         .inner
                         .on_hover_text("Ctrl+P or Enter, twice");
+                    super::tour::mark(ui, "tour-print", button.rect);
                     // From the keyboard the first press only says what will print, so a stray
                     // Enter never starts a job. Going through records one by one, it goes on.
                     let one_by_one = {
@@ -719,14 +761,14 @@ impl PrintDialog {
             });
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show_inside(ui, |ui| {
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        let settings = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.set_width(ui.available_width() - 6.);
             ui.add_space(4.);
 
             // ---------------- printer ----------------
             card(ui, |ui| {
                 card_title(ui, "printer", "Printer");
-                let refresh = ui
+                let choice = ui
                     .horizontal(|ui| {
                         let mut devices = self.remotes.devices(ui.ctx());
                         devices.retain(|d| self.remote_allowed && !d.printers.is_empty());
@@ -816,9 +858,9 @@ impl PrintDialog {
                             self.adder.open = true;
                         }
                         theme::icon_button(ui, "refresh", "Refresh printers").clicked()
-                    })
-                    .inner;
-                if refresh {
+                    });
+                super::tour::mark(ui, "tour-printer", choice.response.rect);
+                if choice.inner {
                     print::direct::recheck();
                     self.printers = print::printers();
                 }
@@ -848,6 +890,9 @@ impl PrintDialog {
                             (s, true) => theme::chip(ui, s, pal.success),
                             (s, false) => theme::chip(ui, s, pal.warning),
                         };
+                        if reach_of(&info) == Some(print::direct::Reach::No) && ui.small_button("Try again").on_hover_text("Check the power and the connection, then look for it again").clicked() {
+                            print::direct::recheck();
+                        }
                         theme::chip(ui, language.short(), pal.accent);
                         if info.jobs > 0 {
                             theme::chip(ui, &format!("{} in queue", info.jobs), pal.muted);
@@ -901,6 +946,9 @@ impl PrintDialog {
                         Range::Picked => {
                             ui.label(RichText::new(format!("{} record{} ticked in the Data tab", picked.len(), if picked.len() == 1 { "" } else { "s" })).color(pal.muted));
                         }
+                    }
+                    if !picked.is_empty() && self.range != Range::Picked {
+                        ui.label(RichText::new(format!("{} ticked record{} not used here. Choose “Ticked” to print only those.", picked.len(), if picked.len() == 1 { " is" } else { "s are" })).color(pal.warning).small());
                     }
                 } else {
                     // A multi-up roll prints a whole row of labels per page.
@@ -1111,7 +1159,7 @@ impl PrintDialog {
 
             // ---------------- export and history ----------------
             // The same labels the Print button makes: a series exports all its numbers.
-            let (export_pages, export_copies) = plan(project, pages.clone(), self.copies, self.repeat);
+            let (export_pages, export_copies) = plan(&subset, pages.clone(), self.copies, self.repeat);
             let ready = missing.is_empty() && !export_pages.is_empty();
             fold(ui, "print-export", "file-down", "Export", "PDF, PNG, JPG or printer file", |ui| {
                 if !missing.is_empty() {
@@ -1146,6 +1194,19 @@ impl PrintDialog {
             });
             ui.add_space(12.);
         });
+        // More below: the last lines fade out instead of being cut.
+        let hidden = settings.content_size.y - settings.inner_rect.height() - settings.state.offset.y;
+        if hidden > 2. {
+            let area = settings.inner_rect;
+            let fade = egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - 22.), area.right_bottom());
+            let mut mesh = egui::Mesh::default();
+            for (corner, color) in [(fade.left_top(), pal.panel.gamma_multiply(0.)), (fade.right_top(), pal.panel.gamma_multiply(0.)), (fade.right_bottom(), pal.panel), (fade.left_bottom(), pal.panel)] {
+                mesh.colored_vertex(corner, color);
+            }
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(0, 2, 3);
+            ui.painter().add(egui::Shape::mesh(mesh));
+        }
         });
         message
     }
@@ -1280,10 +1341,10 @@ fn segment(
     let on = *value == this;
     let button =
         egui::Button::new(RichText::new(text).color(if on { pal.on_accent } else { pal.text }))
-            .fill(if on { pal.accent } else { pal.panel })
+            .fill(if on { pal.accent_fill } else { pal.panel })
             .stroke(egui::Stroke::new(
                 1.0_f32,
-                if on { pal.accent } else { pal.border },
+                if on { pal.accent_fill } else { pal.border },
             ))
             .corner_radius(egui::CornerRadius::same(8))
             .min_size(Vec2::new(0., 28.));
@@ -1609,6 +1670,14 @@ mod tests {
             p.elements = vec![Element::new(Kind::Text, content, 1., 1., 20., 5.)];
             assert_eq!(plan(&p, vec![0], 2, 3), (vec![0, 1, 2], 2), "{content}");
         }
+        // Three labels from the phone, two side by side: two rows, the last place empty.
+        let mut p = Project { series: 3, width: 60., ..Default::default() };
+        p.grid.columns = 2;
+        assert_eq!((run_series(&p, 2), run_series(&p, 3), run_series(&p, 1)), (3, 0, 0));
+        p.elements = vec![Element::new(Kind::Text, "Tea", 1., 1., 20., 5.), Element::new(Kind::Text, "Tea", 32., 1., 20., 5.)];
+        let shown = |page: usize| p.elements.iter().filter(|e| render::resolved_content(&p, e, page).unwrap().is_some()).count();
+        assert_eq!((shown(0), shown(1)), (2, 1));
+        assert_eq!(crate::print_plan::totals(&p, &[0, 1]), (2, 3));
         let mut plain = Project::default();
         plain.elements = vec![Element::new(Kind::Text, "Same", 1., 1., 20., 5.)];
         assert_eq!(plan(&plain, vec![0], 2, 3), (vec![0], 6));

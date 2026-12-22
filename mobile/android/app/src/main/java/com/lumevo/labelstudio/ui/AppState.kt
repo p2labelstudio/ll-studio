@@ -157,9 +157,31 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         scope.launch { Engine.cloud("put", JSONObject().put("kind", "settings").put("id", "app").put("body", settingsJson())) }
     }
 
+    /** The first-run guide (Tour.kt), left at this step last time. */
+    val tour = Tour(this, prefs.getInt("tour_step", 0))
+    /** Prints finished while the app is open: the guide's last step waits for one. */
+    var tourPrints by mutableStateOf(0)
+        private set
+    /** What "Create label" does on the New label screen, so the guide's Next can do it too. */
+    var createLabel: (() -> Unit)? = null
+    /** The label screen should ask whether to save before leaving. */
+    var askLeave by mutableStateOf(false)
+
+    fun keepTourStep(step: Int) = prefs.edit().putInt("tour_step", step).apply()
+
     fun finishTour() {
         toured = true
-        prefs.edit().putBoolean("toured", true).apply()
+        prefs.edit().putBoolean("toured", true).putInt("tour_step", 0).apply()
+    }
+
+    fun restartTour() {
+        if (label?.dirty == true) {
+            screen = Screen.Label
+        } else {
+            if (label != null) closeLabel()
+            screen = Screen.Home
+        }
+        tour.restart()
     }
 
     // ---------------- library and catalogue ----------------
@@ -1359,6 +1381,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
 
     private suspend fun record(info: LabelInfo, printerName: String, labels: Int, kind: String) {
         usage.event("printed", kind, labels * copies)
+        tourPrints++
         val now = System.currentTimeMillis()
         val body = JSONObject().put("name", info.name).put("printer", printerName).put("labels", labels).put("copies", copies)
             .put("time", now).put("device", deviceName).put("template", info.id ?: "")

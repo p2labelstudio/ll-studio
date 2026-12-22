@@ -22,6 +22,9 @@ pub struct Telemetry {
     pub community_analytics: Option<bool>,
     #[serde(default)]
     pub guide_done: bool,
+    /// The step the first-run guide was left at (1 is the first), 0 when it is not under way.
+    #[serde(default)]
+    pub guide_step: u8,
     /// First time the app ran (ms).
     pub first_seen: u64,
     /// Prints ever, for the feedback prompt (kept on the device).

@@ -1,4 +1,4 @@
-//! Desktop privacy choices, first-run guide and optional feedback.
+//! Desktop privacy choices and optional feedback.
 use super::theme;
 use crate::sync::{site_url, Cloud, UreqHttp};
 use crate::telemetry::{self, Telemetry};
@@ -13,8 +13,8 @@ pub struct Usage {
     account: String,
     queue: Option<mpsc::SyncSender<serde_json::Value>>,
     enabled: Arc<std::sync::atomic::AtomicBool>,
-    pub guide: Option<usize>,
-    shown_step: Option<usize>,
+    /// Settings asked for the guide from the start.
+    pub restart_guide: bool,
     opened: bool,
     /// The feedback card's two answers, an optional email, and its state.
     better: String,
@@ -46,8 +46,7 @@ impl Usage {
             account: String::new(),
             queue: None,
             enabled: Arc::default(),
-            guide: None,
-            shown_step: None,
+            restart_guide: false,
             opened: false,
             better: String::new(),
             wanted: String::new(),
@@ -83,9 +82,6 @@ impl Usage {
                     previous(info);
                 }));
             });
-        }
-        if !self.t.guide_done && !cfg!(test) {
-            self.guide = Some(0);
         }
         if !cfg!(test) {
             self.t.save();
@@ -175,65 +171,16 @@ impl Usage {
         }
     }
 
-    pub fn restart_guide(&mut self) {
-        self.guide = Some(0);
-        self.shown_step = None;
+    /// Whether the person still has to answer the usage question: nothing else opens before.
+    pub fn asking(&self) -> bool {
+        !cfg!(test) && !self.official && self.t.community_analytics.is_none()
     }
 
-    pub fn show_guide(&mut self, ctx: &egui::Context) {
-        let Some(i) = self.guide else { return };
-        if !self.official && self.t.community_analytics.is_none() {
-            return;
-        }
-        let steps = [
-            ("Choose a printer", "Open Print and choose a printer on this PC or another device. You can design a label before connecting a printer."),
-            ("Make your first label", "Choose New, then pick the size printed on your roll. Add text or a barcode and save the label to Templates."),
-            ("Print one copy", "Open Print. Check the printer name, size and preview. Set copies to 1 and print a test before starting a batch."),
-            ("Use another device", "Sign in with the same account on both devices. In Templates, turn on cloud storage for the label. Save to send changes, or choose Sync to check now."),
-        ];
-        if self.shown_step != Some(i) {
-            self.shown_step = Some(i);
-            self.event("guide_step", "", i as u64 + 1);
-        }
-        let (title, body) = steps[i];
-        let mut finish = ctx.input(|i| i.key_pressed(egui::Key::Escape)).then_some("guide_skipped");
-        egui::Modal::new(egui::Id::new("first-label-guide")).show(ctx, |ui| {
-            ui.set_width(390_f32.min(ctx.screen_rect().width() - 60.));
-            ui.label(
-                RichText::new(format!("Getting started   ·   {} of 4", i + 1))
-                    .color(theme::palette(ctx).muted),
-            );
-            ui.add_space(6.);
-            ui.heading(title);
-            ui.add_space(4.);
-            ui.label(body);
-            ui.add_space(16.);
-            ui.horizontal(|ui| {
-                if ui.button("Skip guide").clicked() {
-                    finish = Some("guide_skipped");
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::primary_button(ui, None, if i == 3 { "Finish" } else { "Next" })
-                        .clicked()
-                    {
-                        if i == 3 {
-                            finish = Some("guide_finished");
-                        } else {
-                            self.guide = Some(i + 1);
-                        }
-                    }
-                    if i > 0 && ui.button("Back").clicked() {
-                        self.guide = Some(i - 1);
-                    }
-                });
-            });
-        });
-        if let Some(action) = finish {
-            self.event(action, "", i as u64 + 1);
-            self.guide = None;
-            self.t.guide_done = true;
-            self.t.save();
-        }
+    /// Where the first-run guide is (0: not under way), and whether it is over for good.
+    pub fn guide_at(&mut self, step: u8, done: bool) {
+        self.t.guide_step = step;
+        self.t.guide_done |= done;
+        self.t.save();
     }
 
     /// The switch, for the account panel.
@@ -255,12 +202,13 @@ impl Usage {
     }
 
     /// The community edition's one-time question, and the feedback card when it is due.
-    pub fn windows(&mut self, ctx: &egui::Context, cloud: &Arc<Mutex<Cloud>>) {
-        if !cfg!(test) && !self.official && self.t.community_analytics.is_none() {
+    /// Not while the guide runs (`quiet`).
+    pub fn windows(&mut self, ctx: &egui::Context, cloud: &Arc<Mutex<Cloud>>, quiet: bool) {
+        if self.asking() {
             self.ask_consent(ctx);
             return;
         }
-        if self.guide.is_none() {
+        if !quiet {
             self.feedback_card(ctx, cloud);
         }
     }

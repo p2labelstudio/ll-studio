@@ -811,7 +811,8 @@ pub fn quantity(cell: &str) -> Option<u32> {
         _ => {
             let (last, middle) = rest.split_last()?;
             let (last, decimals) = last.split_once('.').unwrap_or((last, "0"));
-            let grouped = (1..=3).contains(&first.len()) && middle.iter().chain([&last]).all(|g| g.len() == 3 && digits(g));
+            // "0,125" is a fraction: no thousand starts with a zero.
+            let grouped = (1..=3).contains(&first.len()) && !first.starts_with('0') && middle.iter().chain([&last]).all(|g| g.len() == 3 && digits(g));
             if !grouped {
                 return None;
             }

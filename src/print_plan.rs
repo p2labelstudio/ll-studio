@@ -29,7 +29,9 @@ pub fn has_quantities(project: &Project) -> bool {
 pub fn totals(project: &Project, pages: &[usize]) -> (usize, usize) {
     let per_page = project.grid.count().max(1);
     if project.data.is_none() {
-        return (pages.len(), pages.len() * per_page);
+        let end = if project.series > 1 { project.records() } else { usize::MAX };
+        let labels = pages.iter().map(|p| end.saturating_sub(p * per_page).min(per_page)).sum();
+        return (pages.len(), labels);
     }
     let rows = rows_on(project, pages);
     if !has_quantities(project) {
@@ -171,7 +173,7 @@ mod tests {
             let expected = (n <= 1_000_000).then_some(n);
             assert_eq!(quantity(text), expected, "{text}");
         }
-        for text in ["10k", "2dozen", "12a", "two", "2.5", "-3", "1,20,0", "3-4", "1.200", "3.000", "1,000 000", "1 2", "1  2", "1  200", "12 34", "1234 567", "x3", "#N/A"] {
+        for text in ["10k", "2dozen", "12a", "two", "2.5", "-3", "1,20,0", "3-4", "1.200", "3.000", "0,125", "0,500", "1,000 000", "1 2", "1  2", "1  200", "12 34", "1234 567", "x3", "#N/A"] {
             assert_eq!(quantity(text), None, "{text}");
         }
         // Said out loud, never skipped.

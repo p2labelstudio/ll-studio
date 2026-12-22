@@ -7,8 +7,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -90,7 +91,7 @@ fun RecordPicker(s: AppState, info: LabelInfo, onDismiss: () -> Unit) {
     }
 
     ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = pal.panel) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(0.85f)) {
+        Column(Modifier.navigationBarsPadding().fillMaxWidth().fillMaxHeight(0.85f)) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (unit == "record") "Find a record" else "Find a label", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 Text("${info.pages} ${unit}s · now ${s.page + 1}", color = pal.muted, style = MaterialTheme.typography.bodySmall)

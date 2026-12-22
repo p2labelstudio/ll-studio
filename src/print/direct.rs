@@ -182,10 +182,12 @@ pub fn reach(address: &str) -> Reach {
             map.insert(addr, Check { result: Some(ok), at: std::time::Instant::now(), running: false });
         });
     }
-    match map.get(address).and_then(|c| c.result) {
-        Some(true) => Reach::Yes,
-        Some(false) => Reach::No,
-        None => Reach::Checking,
+    match map.get(address) {
+        Some(Check { result: Some(true), .. }) => Reach::Yes,
+        Some(Check { result: Some(false), .. }) => Reach::No,
+        // Nobody waits longer than this for a first answer (a Bluetooth scan takes 6 seconds).
+        Some(c) if c.at.elapsed() > Duration::from_secs(20) => Reach::No,
+        _ => Reach::Checking,
     }
 }
 

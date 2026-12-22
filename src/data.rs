@@ -120,7 +120,11 @@ pub fn counter(spec: &str, n: i128) -> Result<String, String> {
             start.parse().map_err(|_| bad())?,
             step.parse().map_err(|_| bad())?,
         );
-        return Ok(padded(format!("{:.*}", places, a + b * n as f64)));
+        let value = a + b * n as f64;
+        if !value.is_finite() || value.abs() > 1e15 {
+            return Err("This counter grows too large".into());
+        }
+        return Ok(padded(format!("{value:.places$}")));
     }
     let step: i128 = step.parse().map_err(|_| bad())?;
     let digits: Vec<char> = match kind {
@@ -527,7 +531,7 @@ pub fn parse_csv_bytes(name: String, bytes: &[u8]) -> Result<DataSource, String>
     let mut separator = None;
     let mut skipped = 0;
     if let Some(rest) = text.strip_prefix("sep=") {
-        separator = rest.bytes().next().filter(u8::is_ascii);
+        separator = rest.bytes().next().filter(|b| b.is_ascii() && !b"\r\n\"".contains(b));
         text = rest.split_once(['\n', '\r']).map_or("", |(_, body)| body);
         skipped = 1;
     }
@@ -873,6 +877,7 @@ mod import_tests {
         for typed in ["{{date+1日}}", "{{date+日}}", "{{date+}}", "{{date-é}}"] {
             assert!(resolve_template(typed, None, 0).is_err(), "{typed}");
         }
+        assert!(counter("d,1,1e308", 2).unwrap_err().contains("too large"));
         assert!(counter("n,1,1,4000000000", 0).unwrap_err().contains("wide"));
         assert!(counter("n,1,170141183460469231731687303715884105727", 9).is_err());
         for spec in ["{{date+100000000d}}", "{{date-4000000000w}}", "{{date+4000000000y}}", "{{date+9000y}}"] {

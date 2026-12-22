@@ -792,7 +792,7 @@ fn plan_window_team_and_printer_limit() {
     h.get_by_label("Account and settings").simulate_click();
     h.run_steps(8);
     h.get_by_label("Sync now");
-    h.get_by_label("Restart the guide");
+    h.get_by_label("Take the tour again");
     h.get_by_label("Cloud totals are unavailable until sync completes.");
     shot(&mut h, "16-profile-account");
     h.get_by_label("Plan & usage").simulate_click();
@@ -1312,8 +1312,8 @@ fn toolbar_widths() {
         "limits": {}, "features": {}, "checked": now, "validUntil": now + 14 * 86_400_000
     });
     std::fs::write(dir.join("plan.json"), status.to_string()).unwrap();
-    for width in [800., 1000., 1200., 1600.] {
-        let mut h = Harness::builder().with_size(vec2(width, 300.)).build_eframe(|cc| App::new(cc, None, Box::new(ext::Community)));
+    for width in [800., 960., 1200., 1600.] {
+        let mut h = Harness::builder().with_size(vec2(width, 640.)).build_eframe(|cc| App::new(cc, None, Box::new(ext::Community)));
         h.run_steps(4);
         h.state_mut().start.open = false;
         h.run_steps(4);
@@ -1344,31 +1344,90 @@ fn print_panel_asks_for_fields_before_printing() {
     shot(&mut h, "16-print-asked-fields");
 }
 
-#[test]
-fn guide_steps_and_skip_do_not_replace_a_label() {
-    let _gpu = gpu();
+/// A harness whose guide record is kept in a folder of the test's own.
+fn guide_harness(name: &str) -> (Harness<'static, App>, std::path::PathBuf) {
     let mut h = harness(None);
-    h.state_mut().start.open = false;
-    let dir = std::env::temp_dir().join(format!("ll-guide-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("ll-guide-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
     let usage = &mut h.state_mut().cloud.usage;
     usage.t = crate::telemetry::Telemetry::load_in(&dir);
     usage.t.set_sharing(false, false);
-    usage.restart_guide();
-    h.run_steps(6);
-    h.get_by_label("Choose a printer");
-    shot(&mut h, "guide-printer");
+    h.state_mut().start.open = false;
+    (h, dir)
+}
+
+#[test]
+fn the_guide_walks_through_the_real_pages() {
+    use super::tour::Step;
+    let _gpu = gpu();
+    let (mut h, dir) = guide_harness("walk");
+    h.state_mut().cloud.usage.restart_guide = true;
+    h.run_steps(8);
+    assert!(h.state().start.open && h.state().tour.step() == Some(Step::Size), "it opens New by itself");
+    shot(&mut h, "26-guide-size");
+    // Doing the real thing moves on: a size is picked, then a text is added.
+    h.get_by_label("Product label, 50 × 30 mm").simulate_click();
+    h.run_steps(8);
+    assert_eq!((h.state().tour.step(), h.state().start.open), (Some(Step::Text), false));
+    shot(&mut h, "27-guide-text");
+    h.state_mut().doc.apply(|p| p.elements.push(crate::model::Element::new(Kind::Text, "Text", 2., 2., 20., 6.)));
+    h.run_steps(10);
+    assert_eq!((h.state().tour.step(), h.state().tab, h.state().selection.len()), (Some(Step::Content), RightTab::Properties, 1));
+    shot(&mut h, "28-guide-content");
+    let before = h.state().doc.project.clone();
+    for (step, tab, name) in [
+        (Step::Save, RightTab::Properties, "29-guide-save"),
+        (Step::Printer, RightTab::Print, "30-guide-printer"),
+        (Step::Print, RightTab::Print, "31-guide-print"),
+        (Step::End, RightTab::Print, "32-guide-end"),
+    ] {
+        h.get_by_label("Next").simulate_click();
+        h.run_steps(8);
+        assert_eq!((h.state().tour.step(), h.state().tab), (Some(step), tab));
+        shot(&mut h, name);
+    }
+    assert_eq!(serde_json::to_value(&before).unwrap(), serde_json::to_value(&h.state().doc.project).unwrap(), "Next never changes the label");
+    assert!(h.state().doc.library_id.is_none() && !h.state().print.busy(), "nothing was saved or printed");
+    h.get_by_label("Use a spreadsheet").simulate_click();
+    h.run_steps(8);
+    assert_eq!((h.state().tour.step(), h.state().tab), (Some(Step::Data), RightTab::Data));
+    shot(&mut h, "33-guide-data");
+    h.get_by_label("Finish").simulate_click();
+    h.run_steps(4);
+    assert!(!h.state().tour.running() && crate::telemetry::Telemetry::load_in(&dir).guide_done);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_guide_pauses_resumes_and_leaves_open_work_alone() {
+    use super::tour::Step;
+    let _gpu = gpu();
+    let (mut h, dir) = guide_harness("pause");
+    h.state_mut().doc.edit().name = "Keep this label".into();
+    h.state_mut().doc.edit().elements.clear();
+    h.state_mut().cloud.usage.restart_guide = true;
+    h.run_steps(8);
+    assert_eq!((h.state().tour.step(), h.state().start.open), (Some(Step::Text), false), "an open label is not replaced");
     h.get_by_label("Next").simulate_click();
+    h.run_steps(60);
+    // Nothing to type in without a text: that step is left out.
+    assert_eq!(h.state().tour.step(), Some(Step::Save));
+    h.press_key(egui::Key::Escape);
+    h.run_steps(6);
+    assert!(h.state().tour.paused());
+    assert_eq!(crate::telemetry::Telemetry::load_in(&dir).guide_step, Step::Save as u8 + 1);
+    shot(&mut h, "34-guide-paused");
+    h.get_by_label("Continue the tour").simulate_click();
+    h.run_steps(8);
+    assert_eq!(h.state().tour.step(), Some(Step::Save));
+    h.get_by_label("Skip the tour").simulate_click();
     h.run_steps(4);
-    h.get_by_label("Make your first label");
-    h.get_by_label("Back").simulate_click();
-    h.run_steps(4);
-    h.get_by_label("Choose a printer");
-    h.get_by_label("Skip guide").simulate_click();
-    h.run_steps(4);
+    assert!(!h.state().tour.running() && !h.state().tour.paused());
     assert!(crate::telemetry::Telemetry::load_in(&dir).guide_done);
+    assert_eq!(h.state().doc.project.name, "Keep this label");
     h.get_by_label("Check for updates");
     shot(&mut h, "editor-update-link");
-    let _ = std::fs::remove_file(dir.join("telemetry.json"));
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -1377,7 +1436,6 @@ fn failed_open_after_dont_save_preserves_the_draft() {
     let mut h = harness(None);
     let app = h.state_mut();
     app.start.open = false;
-    app.cloud.usage.guide = None;
     app.doc.edit().name = "Keep this draft".into();
     app.guarded(Pending::Open(Some(app.library.dir().join("not-present.lsp"))));
     h.run_steps(5);

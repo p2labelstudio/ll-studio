@@ -143,9 +143,9 @@ pub fn parse(xml: &str) -> Result<Imported, String> {
         print_rotate: -1,
         corner_radius_mm: field(root, "labelStudioCornerRadius").parse().unwrap_or(0.),
         elements: Vec::new(),
-        series: 0,
-        copies_column: None,
-        edit_each: false,
+        series: field(root, "labelStudioSeries").parse().unwrap_or(0),
+        copies_column: Some(field(root, "labelStudioCopiesColumn")).filter(|c| !c.is_empty()).map(|c| c.to_string()),
+        edit_each: field(root, "labelStudioEditEach") == "true",
         data: None,
         wdfx_meta: foreign_fields(root, MAPPED_ROOT_FIELDS),
     };
@@ -368,6 +368,15 @@ pub fn to_xml(project: &Project, label_name: &str) -> Result<String, String> {
         set(&mut root, "labelStudioGridGapY", mm(project.grid.gap_y));
     }
     set(&mut root, "labelStudioShowGrid", project.grid.show_guides);
+    if project.series > 1 {
+        set(&mut root, "labelStudioSeries", project.series);
+    }
+    if let Some(column) = &project.copies_column {
+        set(&mut root, "labelStudioCopiesColumn", column);
+    }
+    if project.edit_each {
+        set(&mut root, "labelStudioEditEach", true);
+    }
     if project.corner_radius_mm > 0. {
         set(
             &mut root,
@@ -677,6 +686,7 @@ mod tests {
         project.print_darkness = 11;
         project.print_speed = 4;
         project.gap_mm = 2.5;
+        project.copies_column = Some("URL".into());
         project.wdfx_meta.insert("gapType".into(), "1".into());
         project
             .wdfx_meta
@@ -727,6 +737,7 @@ mod tests {
         assert_eq!(p.tag, "warehouse");
         assert_eq!((p.grid.columns, p.grid.gap_x), (2, 1.));
         assert_eq!((p.print_darkness, p.print_speed, p.gap_mm), (11, 4, 2.5));
+        assert_eq!(p.copies_column.as_deref(), Some("URL"));
         assert_eq!(p.wdfx_meta.get("gapType").map(String::as_str), Some("1"));
         let (qr, arc, shape, bc, img) = (
             &p.elements[0],

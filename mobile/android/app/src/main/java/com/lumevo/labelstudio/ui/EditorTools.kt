@@ -257,7 +257,7 @@ fun EditBar(s: AppState, info: LabelInfo) {
         if (sel != null) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(sel.display, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 8.dp))
-                IconAction(R.drawable.ic_sliders, "Edit properties") { s.showInspector = true }
+                Box(Modifier.tour(s, "properties")) { IconAction(R.drawable.ic_sliders, "Edit properties") { s.showInspector = true } }
                 IconAction(R.drawable.ic_copy, "Duplicate") { s.duplicateSelected() }
                 IconAction(R.drawable.ic_bring_front, "Bring to front") { s.arrange(true) }
                 IconAction(R.drawable.ic_send_back, "Send to back") { s.arrange(false) }
@@ -269,8 +269,8 @@ fun EditBar(s: AppState, info: LabelInfo) {
         // Every tool in view at once, six to a row (no sideways scrolling).
         androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), maxItemsInEachRow = 6) {
             @Composable
-            fun tool(icon: Int, label: String, tip: String, menu: @Composable () -> Unit = {}, onClick: () -> Unit) {
-                Box(Modifier.weight(1f)) {
+            fun tool(icon: Int, label: String, tip: String, menu: @Composable () -> Unit = {}, mark: Modifier = Modifier, onClick: () -> Unit) {
+                Box(Modifier.weight(1f).then(mark)) {
                     Tip(tip) {
                         TextButton(onClick, Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 2.dp, vertical = 4.dp)) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -282,7 +282,7 @@ fun EditBar(s: AppState, info: LabelInfo) {
                     menu()
                 }
             }
-            tool(R.drawable.ic_type, T("Text"), "Add text") { s.add("text", inspect = true) }
+            tool(R.drawable.ic_type, T("Text"), "Add text", mark = Modifier.tour(s, "text")) { s.add("text", inspect = true) }
             tool(R.drawable.ic_barcode, T("Barcode"), "Add a barcode") { s.add("barcode", inspect = true) }
             tool(R.drawable.ic_qr_code, T("QR code"), "Add a QR code") { s.add("qr", inspect = true) }
             tool(R.drawable.ic_image, T("Image"), "Add a picture from the gallery") { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }

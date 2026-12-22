@@ -1,7 +1,6 @@
 package com.lumevo.labelstudio.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,22 +16,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lumevo.labelstudio.R
@@ -221,42 +215,4 @@ fun HelpTopicScreen(s: AppState) {
             }
         }
     }
-}
-
-private val Tour = listOf(
-    "Choose a printer" to "Tap the printer at the top of Home. Pick a saved printer or add one. You can design a label before connecting.",
-    "Make your first label" to "Tap New label and match the size on your roll. Add text or a barcode, then save the label to Templates.",
-    "Print one copy" to "Open the label. Check the preview and printer, set copies to 1, then tap Print. Check the test label before printing a batch.",
-    "Use another device" to "Sign in with the same account on both devices. In Templates, turn on cloud storage for the label. Save to send changes to the other device.",
-)
-
-@Composable
-fun Walkthrough(s: AppState) {
-    var step by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
-    val (title, text) = Tour[step]
-    androidx.compose.runtime.LaunchedEffect(step) { s.usage.event("guide_step", count = step + 1) }
-    fun finish(skipped: Boolean) {
-        s.usage.event(if (skipped) "guide_skipped" else "guide_finished", count = step + 1)
-        s.finishTour()
-    }
-    AlertDialog(
-        onDismissRequest = { finish(true) },
-        title = { Text(title) },
-        text = {
-            Column {
-                Text("Step " + (step + 1) + " of 4", color = pal.muted, modifier = Modifier.padding(bottom = 8.dp))
-                Text(text)
-                Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Tour.indices.forEach { i -> Box(Modifier.size(7.dp).clip(CircleShape).background(if (i == step) pal.accent else pal.border)) }
-                }
-            }
-        },
-        confirmButton = { TextButton({ if (step + 1 < Tour.size) step++ else finish(false) }) { Text(if (step + 1 < Tour.size) T("Next") else T("Done")) } },
-        dismissButton = {
-            Row {
-                if (step > 0) TextButton({ step-- }) { Text(T("Back")) }
-                if (step + 1 < Tour.size) TextButton({ finish(true) }) { Text("Skip guide", color = Color.Unspecified) }
-            }
-        },
-    )
 }

@@ -83,7 +83,7 @@ private fun PrintCard(
         ) {
             Ic(icon, null, Modifier.size(16.dp), tint = pal.accent)
             Spacer(Modifier.width(8.dp))
-            Text(title, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+            Text(T(title), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.width(8.dp))
             if (!open && summary != null) {
                 Text(summary, color = pal.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -172,7 +172,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
         ) {
             // ---------------- printer ----------------
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(pal.panel).border(1.dp, pal.border, RoundedCornerShape(12.dp))
+                Modifier.fillMaxWidth().tour(s, "printer").clip(RoundedCornerShape(12.dp)).background(pal.panel).border(1.dp, pal.border, RoundedCornerShape(12.dp))
                     .padding(start = 4.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -331,9 +331,10 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
             }
             val total = labels * s.copies
             Button(
-                onClick = { s.print() },
-                enabled = !s.printing && labels > 0 && problem == null,
-                modifier = Modifier.fillMaxWidth().height(56.dp),
+                // Without a printer this is the way to one, and says so.
+                onClick = { if (p == null) s.screen = Screen.Printers else s.print() },
+                enabled = !s.printing && (p == null || labels > 0 && problem == null),
+                modifier = Modifier.fillMaxWidth().tour(s, "print").heightIn(min = 56.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = pal.accent),
             ) {
@@ -343,8 +344,8 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                     Ic(R.drawable.ic_printer, null, tint = Color.White)
                     Spacer(Modifier.width(8.dp))
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(if (labels == 0 && problem == null) "The quantity is 0 for this" else what, fontWeight = FontWeight.SemiBold)
-                        if (s.copies > 1 || labels > 1) {
+                        Text(if (p == null) T("Add a printer") else if (labels == 0 && problem == null) "The quantity is 0 for this" else what, fontWeight = FontWeight.SemiBold)
+                        if (p != null && (s.copies > 1 || labels > 1)) {
                             Text(
                                 (if (s.copies > 1) "${s.copies} copies each · " else "") + "$total label${if (total == 1) "" else "s"} in all",
                                 style = MaterialTheme.typography.labelSmall,

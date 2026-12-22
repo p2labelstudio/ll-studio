@@ -12,6 +12,8 @@ pub struct Palette {
     pub text: Color32,
     pub muted: Color32,
     pub accent: Color32,
+    /// Behind white text: the main buttons.
+    pub accent_fill: Color32,
     pub accent_soft: Color32,
     pub on_accent: Color32,
     pub canvas: Color32,
@@ -28,16 +30,17 @@ pub const LIGHT: Palette = Palette {
     raised: Color32::from_rgb(247, 248, 250),
     border: Color32::from_rgb(226, 229, 234),
     text: Color32::from_rgb(28, 33, 41),
-    muted: Color32::from_rgb(104, 112, 124),
-    accent: Color32::from_rgb(47, 106, 237),
+    muted: Color32::from_rgb(94, 102, 114),
+    accent: Color32::from_rgb(37, 94, 219),
+    accent_fill: Color32::from_rgb(37, 94, 219),
     accent_soft: Color32::from_rgb(228, 236, 253),
     on_accent: Color32::WHITE,
     canvas: Color32::from_rgb(232, 234, 238),
     canvas_dot: Color32::from_rgb(208, 212, 219),
     guide: Color32::from_rgb(232, 54, 143),
-    danger: Color32::from_rgb(214, 51, 51),
-    success: Color32::from_rgb(24, 140, 84),
-    warning: Color32::from_rgb(196, 122, 8),
+    danger: Color32::from_rgb(196, 38, 38),
+    success: Color32::from_rgb(16, 115, 68),
+    warning: Color32::from_rgb(148, 88, 0),
     section_guide: Color32::from_rgb(120, 170, 255),
 };
 
@@ -46,14 +49,15 @@ pub const DARK: Palette = Palette {
     raised: Color32::from_rgb(41, 45, 51),
     border: Color32::from_rgb(52, 57, 65),
     text: Color32::from_rgb(230, 233, 237),
-    muted: Color32::from_rgb(150, 157, 167),
-    accent: Color32::from_rgb(92, 140, 255),
+    muted: Color32::from_rgb(156, 163, 173),
+    accent: Color32::from_rgb(120, 162, 255),
+    accent_fill: Color32::from_rgb(58, 104, 226),
     accent_soft: Color32::from_rgb(38, 52, 82),
     on_accent: Color32::WHITE,
     canvas: Color32::from_rgb(19, 21, 24),
     canvas_dot: Color32::from_rgb(44, 48, 55),
     guide: Color32::from_rgb(255, 92, 170),
-    danger: Color32::from_rgb(255, 107, 107),
+    danger: Color32::from_rgb(255, 122, 122),
     success: Color32::from_rgb(76, 200, 132),
     warning: Color32::from_rgb(240, 172, 60),
     section_guide: Color32::from_rgb(90, 140, 230),
@@ -130,7 +134,7 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
         spread: 0,
         color: Color32::from_black_alpha(if dark { 90 } else { 30 }),
     };
-    v.selection.bg_fill = p.accent;
+    v.selection.bg_fill = p.accent_fill;
     v.selection.stroke = Stroke::new(1.0_f32, p.on_accent);
     v.hyperlink_color = p.accent;
     // No override colour: it would also paint hints, links and chosen rows as plain text.
@@ -349,7 +353,29 @@ pub fn icon_toggle_enabled(
     ui.add_enabled(enabled, button).on_hover_text(tip)
 }
 
+/// A main button that cannot be used now: grey and flat, its words still easy to read (the
+/// usual fading would leave pale text on a pale button).
+fn resting_button(ui: &mut egui::Ui, icon_name: Option<&str>, text: &str, size: Vec2, font: f32) -> egui::Response {
+    let p = palette(ui.ctx());
+    let painter = ui.ctx().layer_painter(ui.layer_id()).with_clip_rect(ui.clip_rect());
+    let galley = painter.layout_no_wrap(text.to_string(), FontId::new(font, FontFamily::Name("strong".into())), p.muted);
+    let icon_width = if icon_name.is_some() { 24. } else { 0. };
+    let size = size.max(Vec2::new(galley.size().x + icon_width + 20., 0.));
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, false, text));
+    painter.rect(rect, CornerRadius::same(8), p.raised, Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
+    let left = rect.center().x - (icon_width + galley.size().x) / 2.;
+    if let Some(name) = icon_name {
+        icon_image(ui, name, 16., p.muted).paint_at(ui, egui::Rect::from_min_size(egui::pos2(left, rect.center().y - 8.), Vec2::splat(16.)));
+    }
+    painter.galley(egui::pos2(left + icon_width, rect.center().y - galley.size().y / 2.), galley, p.muted);
+    response
+}
+
 pub fn primary_button(ui: &mut egui::Ui, icon_name: Option<&str>, text: &str) -> egui::Response {
+    if !ui.is_enabled() {
+        return resting_button(ui, icon_name, text, Vec2::new(0., 32.), 14.);
+    }
     let p = palette(ui.ctx());
     let label = RichText::new(text).color(p.on_accent).strong();
     let button = match icon_name {
@@ -358,7 +384,7 @@ pub fn primary_button(ui: &mut egui::Ui, icon_name: Option<&str>, text: &str) ->
     };
     ui.add(
         button
-            .fill(p.accent)
+            .fill(p.accent_fill)
             .stroke(Stroke::NONE)
             .corner_radius(CornerRadius::same(8))
             .min_size(Vec2::new(0., 32.)),
@@ -410,9 +436,12 @@ pub fn row<R>(ui: &mut egui::Ui, caption: &str, add: impl FnOnce(&mut egui::Ui) 
 pub fn wide_button(ui: &mut egui::Ui, icon: &str, text: &str) -> egui::Response {
     let p = palette(ui.ctx());
     let size = Vec2::new(ui.available_width(), 42.);
-    let response = ui.add_sized(size, egui::Button::new("").fill(p.accent).stroke(Stroke::NONE).corner_radius(CornerRadius::same(10)));
+    if !ui.is_enabled() {
+        return resting_button(ui, Some(icon), text, size, 15.);
+    }
+    let response = ui.add_sized(size, egui::Button::new("").fill(p.accent_fill).stroke(Stroke::NONE).corner_radius(CornerRadius::same(10)));
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), text));
-    let color = if ui.is_enabled() { p.on_accent } else { p.on_accent.gamma_multiply(0.75) };
+    let color = p.on_accent;
     let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::new(15., FontFamily::Name("strong".into())), color);
     let (icon_size, gap) = (18., 8.);
     let left = response.rect.center().x - (icon_size + gap + galley.size().x) / 2.;
@@ -434,8 +463,9 @@ pub fn chip(ui: &mut egui::Ui, text: &str, color: Color32) -> egui::Response {
         .layout_no_wrap(text.to_string(), FontId::proportional(11.5), color);
     let size = galley.size() + Vec2::new(14., 6.);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
     ui.painter()
-        .rect_filled(rect, CornerRadius::same(255), color.gamma_multiply(0.14));
+        .rect_filled(rect, CornerRadius::same(255), color.gamma_multiply(0.1));
     ui.painter()
         .galley(rect.center() - galley.size() / 2., galley, color);
     response
@@ -465,7 +495,8 @@ pub fn menu_item(
         egui::Sense::hover()
     };
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 28.), sense);
-    let hovered = enabled && response.hovered();
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, text));
+    let hovered = enabled && (response.hovered() || response.has_focus());
     if hovered {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(6), p.accent_soft);

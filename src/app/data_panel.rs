@@ -176,10 +176,10 @@ impl DataPanel {
                 }
             }
             ui.add_space(12.);
-            if theme::primary_button(ui, Some("file-down"), "Import CSV or Excel…")
-                .on_hover_text("Each row becomes one label; columns fill {{Column}} fields")
-                .clicked()
-            {
+            let import = theme::primary_button(ui, Some("file-down"), "Import CSV or Excel…")
+                .on_hover_text("Each row becomes one label; columns fill {{Column}} fields");
+            super::tour::mark(ui, "tour-data", import.rect);
+            if import.clicked() {
                 if let Some(path) = pick_data_file() {
                     self.import_path(doc, path, events);
                 }
@@ -314,13 +314,33 @@ impl DataPanel {
         });
         let cols = table.headers.len().min(3);
         let row_h = 24.;
+        // Amounts line up on the right, words on the left.
+        let numeric: Vec<bool> = (0..cols)
+            .map(|c| {
+                let mut values = table.rows.iter().take(200).map(|r| r[c].trim()).filter(|v| !v.is_empty()).peekable();
+                values.peek().is_some() && values.all(|v| v.len() < 16 && v.bytes().any(|b| b.is_ascii_digit()) && v.chars().all(|ch| ch.is_ascii_digit() || " .,-+%$€£₹".contains(ch)))
+            })
+            .collect();
         let per_page = doc.project.grid.count();
         egui::Frame::new()
             .stroke(egui::Stroke::new(1.0_f32, pal.border))
             .corner_radius(8)
             .inner_margin(2)
             .show(ui, |ui| {
-                ui.set_height(260.);
+                // Before anything is placed: setting it later would start again from the top.
+                ui.set_height(260. + row_h);
+                // The same places as in the rows below: tick, number, then the columns.
+                let (head, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h), Sense::hover());
+                let head = head.shrink2(Vec2::new(4., 2.));
+                let cells = |row: egui::Rect| {
+                    let left = row.left() + 62.;
+                    let width = ((row.right() - left) / cols.max(1) as f32).max(40.);
+                    (0..cols).map(move |c| egui::Rect::from_min_max(egui::pos2(left + c as f32 * width, row.top()), egui::pos2(left + (c + 1) as f32 * width - 8., row.bottom()))).collect::<Vec<_>>()
+                };
+                for (c, cell) in cells(head).into_iter().enumerate() {
+                    cell_text(ui, cell, RichText::new(&table.headers[c]).color(pal.muted).small().strong(), numeric[c]);
+                }
+                ui.separator();
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show_rows(ui, row_h, rows.len(), |ui, range| {
@@ -341,6 +361,10 @@ impl DataPanel {
                                     .max_rect(rect.shrink2(Vec2::new(4., 2.)))
                                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
                             );
+                            // A tick box is square; round ones mean "one of these".
+                            child.visuals_mut().widgets.inactive.corner_radius = egui::CornerRadius::same(3);
+                            child.visuals_mut().widgets.hovered.corner_radius = egui::CornerRadius::same(3);
+                            child.visuals_mut().widgets.active.corner_radius = egui::CornerRadius::same(3);
                             let mut ticked = self.picked.contains(&r);
                             if child
                                 .checkbox(&mut ticked, "")
@@ -353,19 +377,13 @@ impl DataPanel {
                                     self.picked.remove(&r);
                                 }
                             }
-                            child.add_sized(
-                                [34., row_h - 4.],
-                                egui::Label::new(
-                                    RichText::new(format!("{}", r + 1)).color(pal.muted).small(),
-                                ),
-                            );
-                            let w = (child.available_width() / cols.max(1) as f32).max(40.);
-                            for c in 0..cols {
-                                child.add_sized(
-                                    [w - 6., row_h - 4.],
-                                    egui::Label::new(table.rows[r][c].as_str()).truncate(),
-                                );
+                            let line = rect.shrink2(Vec2::new(4., 2.));
+                            let number = egui::Rect::from_min_max(egui::pos2(line.left() + 24., line.top()), egui::pos2(line.left() + 54., line.bottom()));
+                            cell_text(ui, number, RichText::new(format!("{}", r + 1)).color(pal.muted).small(), true);
+                            for (c, cell) in cells(line).into_iter().enumerate() {
+                                cell_text(ui, cell, RichText::new(table.rows[r][c].as_str()), numeric[c]);
                             }
+                            response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, current, format!("Record {}: {}", r + 1, table.rows[r].iter().take(cols).cloned().collect::<Vec<_>>().join(", "))));
                             if response.clicked() {
                                 events.push(DataEvent::GoTo(r / per_page));
                             }
@@ -408,6 +426,12 @@ impl DataPanel {
             }
         }
     }
+}
+
+/// One cell: cut short with the full text on hover, on the left or (amounts) on the right.
+fn cell_text(ui: &mut egui::Ui, rect: egui::Rect, text: RichText, right: bool) {
+    let layout = if right { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+    ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout)).add(egui::Label::new(text).truncate().selectable(false));
 }
 
 pub fn pick_data_file() -> Option<PathBuf> {

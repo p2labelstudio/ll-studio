@@ -1,5 +1,6 @@
 //! New-label dialog with the template library.
 use super::theme::{self, section};
+use super::tour;
 use eframe::egui::{self, vec2, Color32, CornerRadius, RichText, Sense, Stroke, Vec2};
 use crate::library::{Library, Meta};
 use std::collections::HashMap;
@@ -86,7 +87,7 @@ impl StartDialog {
                 ui.vertical(|ui| {
                     ui.set_width(430.);
                     section(ui, "New label");
-                    egui::Grid::new("sizes")
+                    let sizes = egui::Grid::new("sizes")
                         .spacing(vec2(8., 8.))
                         .show(ui, |ui| {
                             for (n, (name, w, h, cols)) in SIZES.iter().enumerate() {
@@ -102,8 +103,9 @@ impl StartDialog {
                                 }
                             }
                         });
+                    tour::mark(ui, "tour-size", sizes.response.rect);
                     section(ui, "Custom size");
-                    ui.horizontal(|ui| {
+                    let custom = ui.horizontal(|ui| {
                         ui.add(
                             egui::DragValue::new(&mut self.custom.0)
                                 .range(1.0..=1000.)
@@ -125,6 +127,7 @@ impl StartDialog {
                             });
                         }
                     });
+                    tour::mark(ui, "tour-size", custom.response.rect);
                     section(ui, "Quick start");
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(8., 8.);
@@ -268,13 +271,15 @@ fn size_card(
     pal: theme::Palette,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(134., 96.), Sense::click());
-    let fill = if response.hovered() {
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{name}, {w:.0} × {h:.0} mm")));
+    let lit = response.hovered() || response.has_focus();
+    let fill = if lit {
         pal.accent_soft
     } else {
         pal.raised
     };
     ui.painter().rect_filled(rect, 10., fill);
-    if response.hovered() {
+    if lit {
         ui.painter().rect_stroke(
             rect,
             10.,

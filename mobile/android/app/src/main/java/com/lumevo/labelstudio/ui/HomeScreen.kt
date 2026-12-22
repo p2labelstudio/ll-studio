@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,8 +57,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.lumevo.labelstudio.R
-import com.lumevo.labelstudio.print.Link
 import com.lumevo.labelstudio.core.Template
+import com.lumevo.labelstudio.print.Link
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -95,8 +96,21 @@ fun Tile(icon: Int, title: String, hint: String, modifier: Modifier = Modifier, 
             Ic(icon, null, tint = pal.accent)
         }
         Spacer(Modifier.height(8.dp))
-        Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(hint, color = pal.muted, style = MaterialTheme.typography.bodySmall, maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(T(title), fontWeight = FontWeight.SemiBold)
+        Text(T(hint), color = pal.muted, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** Tiles side by side, all as tall as the tallest; under each other when the text is large. */
+@Composable
+fun TileRow(vararg tiles: @Composable (Modifier) -> Unit) {
+    val large = androidx.compose.ui.platform.LocalDensity.current.fontScale > if (tiles.size > 2) 1.15f else 1.4f
+    if (large) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { tiles.forEach { it(Modifier.fillMaxWidth()) } }
+    } else {
+        Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            tiles.forEach { it(Modifier.weight(1f).fillMaxHeight()) }
+        }
     }
 }
 
@@ -110,8 +124,8 @@ fun ChoiceRow(icon: Int, title: String, hint: String, tint: Color = Color.Unspec
         Ic(icon, null, tint = if (tint == Color.Unspecified) pal.accent else tint)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.Medium, color = if (tint == Color.Unspecified) pal.text else tint)
-            if (hint.isNotEmpty()) Text(hint, color = pal.muted, style = MaterialTheme.typography.bodySmall)
+            Text(T(title), fontWeight = FontWeight.Medium, color = if (tint == Color.Unspecified) pal.text else tint)
+            if (hint.isNotEmpty()) Text(T(hint), color = pal.muted, style = MaterialTheme.typography.bodySmall)
         }
         trailing()
     }
@@ -275,15 +289,21 @@ private fun HomeTab(s: AppState) {
         // The trial and its days left (or the Free fallback when long offline).
         PlanBanner(s)
         UpdateBanner(s)
+        if (s.tour.paused != null) {
+            androidx.compose.material3.AssistChip({ s.tour.begin() }, { Text(T("Continue the tour")) }, leadingIcon = { Ic(R.drawable.ic_wand_sparkles, null) })
+        }
         Spacer(Modifier.height(8.dp))
         // The big way in.
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(pal.accent).clickable(onClickLabel = "New label") { starting = true }.padding(18.dp),
+            Modifier.fillMaxWidth().tour(s, "new").clip(RoundedCornerShape(18.dp)).background(pal.accent).clickable(onClickLabel = "New label") {
+                // In the guide straight to the sizes; else every way to start.
+                if (s.tour.step == TourStep.Size) s.tour.next() else starting = true
+            }.padding(18.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
                 Text(T("New label"), color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("Text, barcodes, QR codes, pictures, tables", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodyMedium)
+                Text(T("Text, barcodes, QR codes, pictures, tables"), color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodyMedium)
             }
             Box(Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
                 Ic(R.drawable.ic_plus, null, tint = Color.White)
@@ -294,20 +314,20 @@ private fun HomeTab(s: AppState) {
             ContinueCard(s, recent)
         }
         SectionTitle(T("Print from a file"))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Tile(R.drawable.ic_file_spreadsheet, "Excel", "One label per row of a sheet", Modifier.weight(1f)) { sheet.launch(SpreadsheetTypes) }
-            Tile(R.drawable.ic_file_text, "PDF", "Any page, cropped to the label", Modifier.weight(1f)) { s.shipping = false; pdf.launch(arrayOf("application/pdf")) }
-            Tile(R.drawable.ic_download, "Import", "A label someone shared", Modifier.weight(1f)) { importer.launch(arrayOf("*/*")) }
-        }
+        TileRow(
+            { m -> Tile(R.drawable.ic_file_spreadsheet, "Excel", "One label per row of a sheet", m.tour(s, "excel")) { sheet.launch(SpreadsheetTypes) } },
+            { m -> Tile(R.drawable.ic_file_text, "PDF", "Any page, cropped to the label", m) { s.shipping = false; pdf.launch(arrayOf("application/pdf")) } },
+            { m -> Tile(R.drawable.ic_download, "Import", "A label someone shared", m) { importer.launch(arrayOf("*/*")) } },
+        )
         SectionTitle(T("More ways to create"))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Tile(R.drawable.ic_package, T("Shipping labels"), "Amazon, Flipkart, Meesho PDFs", Modifier.weight(1f)) { s.shipping = true; pdf.launch(arrayOf("application/pdf")) }
-            Tile(R.drawable.ic_hash, T("Serial labels"), "001, 002, 003 with barcodes", Modifier.weight(1f)) { s.start = Start.Serial; s.screen = Screen.NewLabel }
-        }
+        TileRow(
+            { m -> Tile(R.drawable.ic_package, T("Shipping labels"), "Amazon, Flipkart, Meesho PDFs", m) { s.shipping = true; pdf.launch(arrayOf("application/pdf")) } },
+            { m -> Tile(R.drawable.ic_hash, T("Serial labels"), "001, 002, 003 with barcodes", m) { s.start = Start.Serial; s.screen = Screen.NewLabel } },
+        )
         Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Tile(R.drawable.ic_image, T("Image"), "Print a photo on a label", Modifier.weight(1f)) { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-            Tile(R.drawable.ic_scan_barcode, T("Scan"), "Copy a barcode or QR code", Modifier.weight(1f)) {
+        TileRow(
+            { m -> Tile(R.drawable.ic_image, T("Image"), "Print a photo on a label", m) { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } },
+            { m -> Tile(R.drawable.ic_scan_barcode, T("Scan"), "Copy a barcode or QR code", m) {
                 // Google's scanner needs no camera permission and returns the code's text.
                 GmsBarcodeScanning.getClient(context).startScan()
                     .addOnSuccessListener { code ->
@@ -319,8 +339,8 @@ private fun HomeTab(s: AppState) {
                         }
                     }
                     .addOnFailureListener { s.say(it.message ?: "The scanner is not available on this phone", true) }
-            }
-        }
+            } },
+        )
     }
     }
     // A widget on the home screen opened the app here.
@@ -336,7 +356,9 @@ private fun HomeTab(s: AppState) {
         }
     }
     if (starting) StartSheet(s) { starting = false }
-    if (!s.toured && !s.loading && !s.usage.asking && !s.usage.feedbackDue && s.shortcut == null) Walkthrough(s)
+    // The guide starts by itself once, never on top of a question or a widget's shortcut.
+    val quiet = !s.toured && !s.loading && !s.usage.asking && !s.usage.feedbackDue && s.shortcut == null && !starting
+    androidx.compose.runtime.LaunchedEffect(quiet) { if (quiet && !s.tour.running && s.tour.paused == null) s.tour.begin() }
 }
 
 /** The four tabs. */

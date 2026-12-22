@@ -740,11 +740,11 @@ pub fn resolved_content(p: &Project, e: &Element, row: usize) -> Result<Option<S
         }
         return data.resolve(&e.content, data_row).map(Some);
     }
+    // Past the end of a numbered series the place stays empty, like a sheet's last row.
+    if p.series > 1 && data_row >= p.records() {
+        return Ok(None);
+    }
     if e.content.contains("{{") {
-        // Past the end of a numbered series the section stays empty.
-        if p.series > 1 && data_row >= p.records() {
-            return Ok(None);
-        }
         return crate::data::resolve_template(&e.content, None, data_row).map(Some);
     }
     Ok(Some(e.content.clone()))

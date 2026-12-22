@@ -607,6 +607,7 @@ impl Inspector {
         .desired_width(f32::INFINITY)
         .font(egui::TextStyle::Monospace);
         let r = ui.add(editor);
+        super::tour::mark(ui, "tour-content", r.rect);
         if self.focus_content {
             r.request_focus();
             self.focus_content = false;
