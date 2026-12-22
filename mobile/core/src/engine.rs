@@ -612,41 +612,62 @@ impl Engine {
         Ok(Run { id: 0, project: filled, pages, copies, alignment: false })
     }
 
-    /// Pages in one part of a job. Label makers over Bluetooth get few, so Stop acts soon.
-    fn part_size(p: &Project, opts: &Value) -> usize {
+    /// A run in parts. Label makers over Bluetooth get few labels at a time, so Stop acts soon.
+    fn parts_of<'a>(run: &'a Run, opts: &Value) -> label_studio::print_plan::Parts<'a> {
+        let p = &run.project;
         let dpi = opts.get("dpi").and_then(Value::as_f64).unwrap_or(203.).clamp(100., 600.) as u32;
-        let most = match opts.get("language").and_then(Value::as_str).unwrap_or("tspl") {
-            "tspl" | "zpl" | "escpos" | "ipp" => 100,
-            _ => 20,
+        let (most, repeats) = match opts.get("language").and_then(Value::as_str).unwrap_or("tspl") {
+            "tspl" | "zpl" | "ipp" => (100, true),
+            "escpos" => (100, false),
+            _ => (20, false),
         };
         let output = opts.get("output").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
-        let copies = opts.get("copies").and_then(Value::as_u64).unwrap_or(1) as u32;
-        label_studio::print_plan::whole_groups(label_studio::print_plan::part_size(p.width, p.height, dpi, 64).min(most), &output, copies)
+        let size = label_studio::print_plan::part_size(p.width, p.height, dpi, 64).min(most);
+        label_studio::print_plan::Parts::new(&run.pages, run.copies, repeats, size, &output)
     }
 
-    /// Starts a print that goes out in parts: its number, and the labels in each part (before
-    /// copies). `encode` with `run` and `part` makes each; `end_run` lets it go. A phone sends a
-    /// long run part by part: it can be stopped, and it never fills the memory. The whole run is
-    /// checked here, before the first part goes out.
-    pub fn start_run(&mut self, opts: &Value) -> Result<(u64, Vec<usize>), String> {
+    /// Keeps what a print will make, as it is now: its number, and its labels before copies.
+    /// `end_run` lets it go.
+    pub fn freeze_run(&mut self, opts: &Value) -> Result<(u64, usize), String> {
         let run = self.run_of(opts)?;
-        let (p, list, alignment) = (&run.project, &run.pages, run.alignment);
-        let dpi = opts.get("dpi").and_then(Value::as_f64).unwrap_or(203.).clamp(100., 600.) as f32;
-        let size = Self::part_size(p, opts);
-        let parts = list.len().div_ceil(size).max(1);
-        if parts > 1 && !alignment {
-            render::check_rows(p, Calibration::default(), dpi, &self.font, list)?;
-        }
-        // A sheet’s last row may hold fewer labels.
-        let within = |n: usize| (n * size).min(list.len());
-        let labels = (0..parts).map(|n| if alignment { 1 } else { label_studio::print_plan::totals(p, &list[within(n)..within(n + 1)]).1 }).collect();
+        let labels = if run.alignment { 1 } else { label_studio::print_plan::totals(&run.project, &run.pages).1 };
         self.last_run += 1;
-        // One left behind (the app was closed in the middle) makes room for the next.
-        if self.runs.len() >= 4 {
-            self.runs.remove(0);
-        }
         self.runs.push(Run { id: self.last_run, ..run });
         Ok((self.last_run, labels))
+    }
+
+    /// Starts a print that goes out in parts (of a kept `run`, or of what `opts` name): its
+    /// number, and the labels in each part, copies included. `encode` with `run` and `part`
+    /// makes each. A phone sends a long run part by part: it can be stopped, and it never fills
+    /// the memory. The whole run is checked here, before the first part goes out.
+    pub fn start_run(&mut self, opts: &Value) -> Result<(u64, Vec<usize>), String> {
+        let id = match opts.get("run").and_then(Value::as_u64) {
+            Some(id) => id,
+            None => self.freeze_run(opts)?.0,
+        };
+        let checked = self.parts_checked(id, opts);
+        if checked.is_err() {
+            self.end_run(id);
+        }
+        checked.map(|labels| (id, labels))
+    }
+
+    fn parts_checked(&self, id: u64, opts: &Value) -> Result<Vec<usize>, String> {
+        let run = self.run_of(&json!({ "run": id }))?;
+        let dpi = opts.get("dpi").and_then(Value::as_f64).unwrap_or(203.).clamp(100., 600.) as f32;
+        let parts = Self::parts_of(&run, opts);
+        if parts.count() == 0 {
+            return Err("There is nothing to print".into());
+        }
+        if parts.count() > 1 && !run.alignment {
+            render::check_rows(&run.project, Calibration::default(), dpi, &self.font, &run.pages)?;
+        }
+        // A sheet’s last row may hold fewer labels.
+        let labels = |part: label_studio::print_plan::Part| {
+            let each = if run.alignment { part.pages.len() } else { label_studio::print_plan::totals(&run.project, &part.pages).1 };
+            each * part.copies as usize
+        };
+        Ok(parts.iter().map(labels).collect())
     }
 
     /// The print is over: sent, stopped or failed.
@@ -664,16 +685,14 @@ impl Engine {
     pub fn encode(&self, opts: &Value) -> Result<Vec<u8>, String> {
         let num = |k: &str, d: f64| opts.get(k).and_then(Value::as_f64).unwrap_or(d);
         let dpi = num("dpi", 203.).clamp(100., 600.) as u32;
-        let Run { project, pages: list, copies, alignment, .. } = self.run_of(opts)?;
-        let p = &project;
-        let (before, list, more) = match opts.get("part").and_then(Value::as_u64) {
+        let run = self.run_of(opts)?;
+        let (p, alignment) = (&run.project, run.alignment);
+        let (before, list, copies, more) = match opts.get("part").and_then(Value::as_u64) {
             Some(part) => {
-                let size = Self::part_size(p, opts);
-                let from = (part as usize).saturating_mul(size);
-                let chunk = list.get(from..list.len().min(from.saturating_add(size))).filter(|c| !c.is_empty()).ok_or("This job has no such part")?;
-                (from as u32 * copies.max(1), chunk.to_vec(), from + chunk.len() < list.len())
+                let part = Self::parts_of(&run, opts).get(part as usize).ok_or("This job has no such part")?;
+                (part.before, part.pages, part.copies, part.more)
             }
-            None => (0, list, false),
+            None => (0, run.pages.clone(), run.copies, false),
         };
         let cal = Calibration {
             // The label's own offsets (from Weida files) plus the printer's adjustment.
@@ -681,10 +700,13 @@ impl Engine {
             y: p.offset_y + num("offset_y", 0.) as f32,
             scale: 100.,
         };
-        let mut images = list
-            .iter()
-            .map(|row| render::render_row(p, cal, dpi as f32, &self.font, alignment, *row))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut images: Vec<image::RgbaImage> = Vec::with_capacity(list.len());
+        for (i, row) in list.iter().enumerate() {
+            // Another copy of the label before it is drawn already.
+            let again = i > 0 && list[i - 1] == *row;
+            let image = if again { images[i - 1].clone() } else { render::render_row(p, cal, dpi as f32, &self.font, alignment, *row)? };
+            images.push(image);
+        }
         let mut media = MediaSettings {
             width_mm: p.width,
             height_mm: p.height,

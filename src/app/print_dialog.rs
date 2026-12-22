@@ -354,6 +354,7 @@ impl PrintDialog {
     /// Printer settings are persistent, customer values and record choices are not.
     pub fn new_document(&mut self, project: &Project) {
         self.offered = None;
+        self.all_warnings = false;
         self.answers.clear();
         self.validated = None;
         self.copies = 1;
@@ -703,13 +704,14 @@ impl PrintDialog {
                     };
                     // What may spoil the label. It never stops the print; a click shows the object.
                     let many = self.warnings.len() > 3 && !self.all_warnings;
-                    for w in self.warnings.iter().take(if many { 2 } else { usize::MAX }) {
-                        let link = ui.add(egui::Button::new(RichText::new(&w.text).color(pal.warning).small().underline()).frame(false).wrap());
+                    // A long list scrolls, so the Print button stays in reach.
+                    egui::ScrollArea::vertical().id_salt("print-warnings").max_height(130.).auto_shrink([false, true]).show(ui, |ui| for w in self.warnings.iter().take(if many { 2 } else { usize::MAX }) {
+                        let link = ui.add(egui::Button::image_and_text(theme::icon_image(ui, "alert", 14., pal.warning), RichText::new(&w.text).color(pal.warning).small().underline()).frame(false).wrap());
                         theme::focus_ring(ui, &link);
                         if link.on_hover_text("Click to select it").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                             self.show_object = Some(w.element);
                         }
-                    }
+                    });
                     if many {
                         let more = ui.add(egui::Button::new(RichText::new(format!("Show {} more", self.warnings.len() - 2)).color(pal.warning).small().underline()).frame(false));
                         theme::focus_ring(ui, &more);
@@ -1467,6 +1469,12 @@ fn media(project: &Project, dpi: u32, profile: &Profile) -> MediaSettings {
     }
 }
 
+/// The lock each printer's runs take turns with.
+fn lane(printer: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
+    static LANES: std::sync::Mutex<BTreeMap<String, std::sync::Arc<std::sync::Mutex<()>>>> = std::sync::Mutex::new(BTreeMap::new());
+    LANES.lock().unwrap_or_else(|e| e.into_inner()).entry(printer.to_string()).or_default().clone()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_job(
     info: &PrinterInfo,
@@ -1489,14 +1497,29 @@ pub(super) fn run_job(
         made = crate::print_plan::expand(project, pages).map_err(|e| format!("{e}. Nothing was sent."))?;
         (&made.0, &made.1[..])
     };
-    let total = pages.len();
-    let _ = tx.send(Msg::Progress(0, total, "Preparing"));
+    // One run at a time for each printer: a job from another device never lands in the middle.
+    let lane = lane(&info.name);
+    let _turn = loop {
+        match lane.try_lock() {
+            Ok(turn) => break turn,
+            Err(std::sync::TryLockError::Poisoned(turn)) => break turn.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("Stopped before printing; nothing was sent".into());
+                }
+                let _ = tx.send(Msg::Progress(0, pages.len(), "Waiting for another print"));
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        }
+    };
     // A long run is drawn and sent in parts, so ten thousand labels need no more memory than
     // a few dozen. Anything that would stop it is found before the first part goes out.
     let megabytes = if language == Language::Gdi { 512 } else { 256 };
     let part = crate::print_plan::part_size(project.width, project.height, dpi, megabytes).min(if language == Language::Gdi { 50 } else { 250 });
-    let part = crate::print_plan::whole_groups(part, &profile.output, copies);
-    if total > part {
+    let parts = crate::print_plan::Parts::new(pages, copies, print::repeats(language), part, &profile.output);
+    let total = parts.total();
+    let _ = tx.send(Msg::Progress(0, total, "Preparing"));
+    if parts.count() > 1 {
         render::check_rows(project, calibration, dpi as f32, font, pages).map_err(|e| format!("{e}. Nothing was sent."))?;
     }
     let stopped = |sent: usize| match sent {
@@ -1504,7 +1527,7 @@ pub(super) fn run_job(
         _ => format!("Stopped after {sent} of {total} pages; already queued pages will still print"),
     };
     let mut sent = 0;
-    for chunk in pages.chunks(part) {
+    for part in parts.iter() {
         if cancel.load(Ordering::Relaxed) {
             return Err(stopped(sent));
         }
@@ -1512,19 +1535,18 @@ pub(super) fn run_job(
             let _ = tx.send(Msg::Progress(sent + n, total, "Preparing"));
         };
         let failed = |e: String| if sent == 0 { format!("{e}. Nothing was sent.") } else { format!("{e} (after {sent} pages)") };
-        let rendered = render::render_pages(project, calibration, dpi as f32, font, calibration_sheet, chunk, &progress).map_err(failed)?;
+        let rendered = render::render_pages(project, calibration, dpi as f32, font, calibration_sheet, &part.pages, &progress).map_err(failed)?;
         if cancel.load(Ordering::Relaxed) {
             return Err(stopped(sent));
         }
         let _ = tx.send(Msg::Progress(sent, total, "Sending"));
         let mut settings = media(project, dpi, profile);
-        settings.before = sent as u32 * copies.max(1);
-        settings.more = sent + chunk.len() < total;
-        let submitted = print::submit(info, profile, rendered, copies, &settings).map_err(|e| if sent == 0 { e } else { format!("{e} (after {sent} pages)") })?;
+        (settings.before, settings.more) = (part.before, part.more);
+        let submitted = print::submit(info, profile, rendered, part.copies, &settings).map_err(|e| if sent == 0 { e } else { format!("{e} (after {sent} pages)") })?;
         let _ = tx.send(Msg::Progress(sent, total, "Printing"));
         match print::spool::wait_for_job(&info.name, submitted.job, std::time::Duration::from_secs(30)) {
             JobState::Failed(why) => return Err(format!("{why} (after {sent} pages)")),
-            _ => sent += chunk.len(),
+            _ => sent += part.pages.len(),
         }
     }
     let _ = tx.send(Msg::Progress(total, total, "Done"));
@@ -1658,24 +1680,24 @@ fn save_prn(
     if matches!(language, Language::Gdi | Language::Auto) {
         return (true, "The Windows driver path has no printer file".into());
     }
-    // Written beside it first: a file that is there is replaced only by a complete one.
-    let mut beside = path.clone().into_os_string();
-    beside.push(".part");
-    let beside = PathBuf::from(beside);
+    if let Err(e) = render::check_rows(&project, calibration, dpi as f32, font, &pages) {
+        return (true, e);
+    }
+    // Written beside it first, under a name nobody has: a file that is there is replaced only
+    // by a complete one, and no other file is touched.
+    let (beside, file) = match new_beside(&path) {
+        Ok(made) => made,
+        Err(e) => return (true, format!("Could not write there: {e}")),
+    };
     let written = (|| -> Result<(), String> {
         use std::io::Write;
-        render::check_rows(&project, calibration, dpi as f32, font, &pages)?;
-        let file = std::fs::File::create(&beside).map_err(|e| e.to_string())?;
         let mut file = std::io::BufWriter::new(file);
-        let part = crate::print_plan::whole_groups(crate::print_plan::part_size(project.width, project.height, dpi, 256), &profile.output, copies);
-        let mut done = 0;
-        for chunk in pages.chunks(part) {
-            let images = render::render_pages(&project, calibration, dpi as f32, font, false, chunk, &|_| {})?;
+        let size = crate::print_plan::part_size(project.width, project.height, dpi, 256);
+        for part in crate::print_plan::Parts::new(&pages, copies, print::repeats(language), size, &profile.output).iter() {
+            let images = render::render_pages(&project, calibration, dpi as f32, font, false, &part.pages, &|_| {})?;
             let mut settings = media(&project, dpi, profile);
-            settings.before = done as u32 * copies.max(1);
-            done += chunk.len();
-            settings.more = done < pages.len();
-            let bytes = print::encode(language, &images, copies, &settings).ok_or("This printer has no printer file")?;
+            (settings.before, settings.more) = (part.before, part.more);
+            let bytes = print::encode(language, &images, part.copies, &settings).ok_or("This printer has no printer file")?;
             file.write_all(&bytes).map_err(|e| e.to_string())?;
         }
         file.flush().map_err(|e| e.to_string())?;
@@ -1691,10 +1713,36 @@ fn save_prn(
     }
 }
 
+/// A new, empty file next to `path`.
+fn new_beside(path: &std::path::Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    let mut n = 0;
+    loop {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(format!(".{}-{n}.part", std::process::id()));
+        let beside = PathBuf::from(name);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&beside) {
+            Ok(file) => return Ok((beside, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 100 => n += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::{Element, Kind};
+
+    #[test]
+    fn a_file_in_the_making_never_takes_the_place_of_another() {
+        let dir = std::env::temp_dir().join(format!("ll-beside-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("order.prn");
+        let (first, _a) = new_beside(&path).unwrap();
+        let (second, _b) = new_beside(&path).unwrap();
+        assert!(first != second && first != path && !path.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     /// Counters made on the phone ({{count:…}}) print 001, 002, 003 from the PC too,
     /// not one label repeated.

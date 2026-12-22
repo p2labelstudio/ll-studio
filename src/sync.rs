@@ -334,9 +334,11 @@ fn friendly(code: &str) -> String {
         "sso_expired" => "The single sign-on took too long. Start again.",
         "sso_failed" => "Single sign-on did not work. Try again, or ask your administrator.",
         other if account::friendly(other).is_some() => account::friendly(other).unwrap_or_default(),
-        // Messages written for people (relay.ts) are shown as they are.
-        other if other.contains(' ') => return other.to_string(),
-        other => return format!("Sync service: {other}"),
+        // Sentences written for people (relay.ts) are shown, one line of a sensible length.
+        other if other.contains(' ') && other.chars().count() <= 200 && !other.contains(['\n', '{', '"']) => return other.to_string(),
+        // A short code helps support; anything else is not for the screen.
+        other if other.len() <= 40 && other.chars().all(|c| c.is_ascii_alphanumeric() || "_:-".contains(c)) => return format!("The sync service refused this ({other})."),
+        _ => return "The sync service refused this. Try again, or write to support.".into(),
     }
     .to_string()
 }
@@ -1383,6 +1385,9 @@ mod tests {
         assert!(shown.contains("6102bc50fc5f0bf0") && !shown.contains("x1"), "{shown}");
         assert_eq!(fault("Could not find public function for 'x'. Sent: password x1"), NOT_THERE_YET);
         assert!(!fault("").is_empty());
+        assert_eq!(friendly("That printer is no longer offered by the other device."), "That printer is no longer offered by the other device.");
+        assert!(friendly("odd_code").contains("odd_code"));
+        assert!(!friendly("Bad input: {password: \"x1\"}").contains("x1"));
     }
 
     #[test]

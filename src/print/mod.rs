@@ -103,6 +103,12 @@ pub struct Submitted {
 }
 
 /// Bytes a native-language printer would receive (for `.prn` export and tests).
+/// Whether the printer (or its driver) repeats a page by itself. For the other languages
+/// `encode` writes every copy out.
+pub fn repeats(language: Language) -> bool {
+    matches!(language, Language::Tspl | Language::Zpl | Language::Gdi | Language::Auto)
+}
+
 pub fn encode(
     language: Language,
     pages: &[RgbaImage],

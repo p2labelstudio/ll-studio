@@ -607,6 +607,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         to = info.pages
         // Copies belong to one job, not to the next label.
         copies = 1
+        cutShort = null
         range = if (info.pages > 1 && (info.series > 1 || info.copiesColumn != null)) Range.All else Range.Current
         screen = Screen.Label
         render(immediate = true)
@@ -1001,6 +1002,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         val labels = if (job.optBoolean("alignment")) 1 else Engine.call("print_totals", JSONObject().put("project", job.getString("project")).put("pages", pages))
             .getOrNull()?.let { JSONObject(it).optInt("labels") } ?: pages.length()
         val allowed = p == null || checkPrint(p, job.optString("name"), labels, job.optInt("copies", 1), via = from)
+        var part = 0
         val result: Result<String> = if (p == null) Result.failure(Exception("That printer is no longer set up on $deviceName"))
         else if (!allowed) Result.failure(Exception("All printers on the plan are in use, so ${p.name} cannot print. The plan's owner can add a printer in LL Studio > Settings > Plan."))
         else runCatching {
@@ -1008,29 +1010,29 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             val options = jobOptions(p, job.getJSONArray("pages"), job.optInt("copies", 1), job.optBoolean("alignment"))
                 .put("project", job.getString("project"))
             val n = labels * job.optInt("copies", 1)
-            var part = 0
             sendInParts(p, options, mayStop = false) { part += it }.onFailure { e ->
                 // Whoever sent it must know that some of it is out already.
-                if (part > 0) throw Exception("${e.message ?: "Printing failed"}. ${part * job.optInt("copies", 1)} of $n labels were sent before that")
+                if (part > 0) throw Exception("${e.message ?: "Printing failed"}. $part of $n labels were sent before that; the next ones may have printed in part")
             }.getOrThrow()
             "Printed $n label${if (n == 1) "" else "s"} on ${p.name} ($deviceName)"
         }
         finish(result.isSuccess, result.fold({ it }, { it.message ?: "Printing failed" }))
-        result.onSuccess {
-            say("Printed “${job.optString("name")}” sent from $from")
-            val body = JSONObject().put("name", job.optString("name")).put("printer", "${p!!.name} (sent from $from)").put("labels", labels)
-                .put("copies", job.optInt("copies", 1)).put("time", System.currentTimeMillis()).put("device", deviceName).put("template", "")
+        // What went out is written down, also when the rest did not.
+        if (p != null && (result.isSuccess || part > 0)) {
+            val (n, times) = if (result.isSuccess) labels to job.optInt("copies", 1) else counted(part, job.optInt("copies", 1))
+            val body = JSONObject().put("name", job.optString("name")).put("printer", "${p.name} (sent from $from)").put("labels", n)
+                .put("copies", times).put("time", System.currentTimeMillis()).put("device", deviceName).put("template", "")
             Engine.cloud("put", JSONObject().put("kind", "history").put("id", "h${System.currentTimeMillis()}").put("body", body))
             refreshHistory()
-        }.onFailure { say("A print from $from failed here: ${it.message}", true) }
+        }
+        result.onSuccess { say("Printed “${job.optString("name")}” sent from $from") }
+            .onFailure { say("A print from $from failed here: ${it.message}", true) }
     }
 
     /** Sends the open label to another device's printer and follows it to the end. */
-    private suspend fun printRemote(info: LabelInfo, p: Printer, pages: List<Int>, alignment: Boolean): Result<String> = runCatching<String> {
+    private suspend fun printRemote(info: LabelInfo, p: Printer, project: String, pages: List<Int>, count: Int, copies: Int, alignment: Boolean): Result<String> = runCatching<String> {
         remoteStage = "Sending to ${p.via}…"
-        // The engine answers in JSON: a quoted string.
-        val project = org.json.JSONTokener(Engine.call("project_json", JSONObject().put("answers", answersJson())).getOrThrow()).nextValue() as String
-        val labels = if (alignment) 1 else labelsToPrint(info).first * copies
+        val labels = if (alignment) 1 else count * copies
         val options = JSONObject().put("pages", JSONArray(pages)).put("copies", copies).put("alignment", alignment)
         // On the same network: straight there, sealed with the account's key; else the cloud.
         val direct = Engine.cloud("lan_send", JSONObject().put("host", p.host).put("printer", p.address).put("project", project)
@@ -1046,6 +1048,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         while (true) {
             val st = Engine.cloud("relay_status", JSONObject().put("id", id)).getOrNull()?.takeIf { it != "null" }?.let(::JSONObject)
             if (st != null) {
+                remoteWaits = st.optString("state") == "queued"
                 when (st.optString("state")) {
                     "queued" -> remoteStage = if (st.optBoolean("online")) "Waiting for ${p.via}…" else "${p.via} is offline: open LL Studio on it to print"
                     "printing" -> remoteStage = "Printing on ${p.via}…"
@@ -1062,10 +1065,13 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         }
         @Suppress("UNREACHABLE_CODE")
         throw IllegalStateException("unreachable")
-    }.also { remoteStage = null; cancelRemote = false }
+    }.also { remoteStage = null; cancelRemote = false; remoteWaits = false }
 
     /** Asks a print waiting on another device to be taken back. */
     var cancelRemote by mutableStateOf(false)
+
+    /** It still waits there. Once the other device has started, only that device can stop it. */
+    var remoteWaits by mutableStateOf(false)
 
     fun savePrinter(p: Printer) {
         printers.upsert(p)
@@ -1452,37 +1458,62 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     var stopping by mutableStateOf(false)
 
     fun stopPrint() {
-        stopping = true
-        if (remoteStage != null) cancelRemote = true
+        if (remoteStage != null) cancelRemote = true else stopping = true
     }
+
+    /** The runs of each printer take turns: one that arrives never lands in the middle of another. */
+    private val lanes = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
+
+    /** Another print is going to the same printer; this one goes after it. */
+    var waitingTurn by mutableStateOf(false)
+
+    /** How the last print was cut short, shown until the next one. */
+    var cutShort by mutableStateOf<String?>(null)
 
     /**
      * Sends a job part by part, so a long run never fills the memory and can be stopped
      * between parts. False when it was stopped before the end; `sent` gets the labels of each
-     * part that went out, before copies.
+     * part that went out, copies included.
      */
     private suspend fun sendInParts(p: Printer, options: JSONObject, mayStop: Boolean = true, sent: (Int) -> Unit): Result<Boolean> = runCatching {
-        // The run is kept as it is now: editing meanwhile does not change the labels to come.
-        val started = JSONObject(Engine.call("print_start", options).getOrThrow())
-        val labels = started.getJSONArray("labels")
-        val parts = labels.length()
-        options.put("run", started.getLong("run")).remove("project")
+        val lane = lanes.getOrPut("${p.link}:${p.address}") { Mutex() }
+        while (!lane.tryLock()) {
+            if (mayStop && stopping) return@runCatching false
+            if (mayStop) waitingTurn = true
+            delay(200)
+        }
+        if (mayStop) waitingTurn = false
+        var run: Long? = null
         try {
-            for (part in 0 until parts) {
+            // The run is kept as it was at the start: editing meanwhile changes nothing to come.
+            val started = JSONObject(Engine.call("print_start", options).getOrThrow())
+            run = started.getLong("run")
+            val labels = started.getJSONArray("labels").let { a -> List(a.length()) { a.getInt(it) } }
+            val all = labels.sum().coerceAtLeast(1).toFloat()
+            options.put("run", started.getLong("run")).remove("project")
+            var before = 0
+            for ((part, count) in labels.withIndex()) {
                 if (mayStop && stopping) return@runCatching false
                 val bytes = Engine.encode(options.put("part", part)).getOrThrow()
                 // AirPrint jobs were sent by the engine itself, so they count already.
                 if (p.link != Link.Ipp) {
                     if (mayStop && stopping) return@runCatching false
-                    Spooler.send(context, p, bytes) { if (mayStop) progress = (part + it) / parts }
-                } else if (mayStop) progress = (part + 1f) / parts
-                sent(labels.getInt(part))
+                    val done = before
+                    Spooler.send(context, p, bytes) { if (mayStop) progress = (done + it * count) / all }
+                } else if (mayStop) progress = (before + count) / all
+                before += count
+                sent(count)
             }
             true
         } finally {
-            withContext(NonCancellable) { Engine.call("print_end", JSONObject().put("run", started.getLong("run"))) }
+            withContext(NonCancellable) { run?.let { Engine.call("print_end", JSONObject().put("run", it)) } }
+            if (mayStop) waitingTurn = false
+            lane.unlock()
         }
     }
+
+    /** Writes down what of a print went out: whole copies when it comes out even. */
+    private fun counted(sent: Int, copies: Int) = if (sent % copies.coerceAtLeast(1) == 0) sent / copies.coerceAtLeast(1) to copies.coerceAtLeast(1) else sent to 1
 
     /** What may spoil the first label of the run: the object it is about, and why. */
     suspend fun checkLabel(info: LabelInfo): List<Pair<Int, String>> =
@@ -1508,15 +1539,27 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         }
         printing = true
         stopping = false
+        cutShort = null
         progress = 0f
+        // As they are now: both may be changed for the next print while this one goes out.
+        val copies = this.copies
+        val pages = if (alignment) listOf(0) else pagesToPrint(info)
+        val asked = answersJson()
         if (chosen.remote) {
             scope.launch {
-                val pages = if (alignment) listOf(0) else pagesToPrint(info)
-                printRemote(info, chosen, pages, alignment)
+                // The label is taken before anything that takes time, like a print from here.
+                val project = Engine.call("project_json", JSONObject().put("answers", asked)).map { org.json.JSONTokener(it).nextValue() as String }.getOrElse {
+                    say(it.message ?: "Printing failed", true)
+                    printing = false
+                    return@launch
+                }
+                val labels = if (alignment) 1 else Engine.call("print_totals", JSONObject().put("project", project).put("pages", JSONArray(pages))).getOrNull()
+                    ?.let { JSONObject(it).optInt("labels") } ?: pages.size
+                printRemote(info, chosen, project, pages, labels, copies, alignment)
                     .onSuccess {
                         lastPrinted = it
                         say(it)
-                        if (!alignment) record(info, "${chosen.name} on ${chosen.via}", labelsToPrint(info).first, "remote")
+                        if (!alignment) record(info, "${chosen.name} on ${chosen.via}", labels, "remote", copies)
                         if (!alignment && range == Range.Current && advance && page + 1 < info.pages) goTo(page + 1)
                     }
                     .onFailure { say(it.message ?: "Printing failed", true) }
@@ -1524,24 +1567,35 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             }
             return
         }
-        // As they are now: both may be changed for the next print while this one goes out.
-        val copies = this.copies
-        val pages = pagesToPrint(info)
+        val wanted = JSONObject().put("pages", JSONArray(pages)).put("copies", copies).put("alignment", alignment).put("answers", asked)
         scope.launch {
+            // Kept before anything that takes time: another label may be open when the printer answers.
+            val kept = Engine.call("print_freeze", wanted).mapCatching(::JSONObject).getOrElse {
+                printing = false
+                say(it.message ?: "Printing failed", true)
+                return@launch
+            }
+            val run = kept.getLong("run")
+            val labels = kept.getInt("labels")
             val p = knowHead(chosen)
-            val labels = if (alignment) 1 else labelsToPrint(info).first
             if (!checkPrint(p, info.name, labels, copies)) {
+                Engine.call("print_end", JSONObject().put("run", run))
                 printing = false
                 return@launch
             }
-            val options = jobOptions(p, JSONArray(pages), copies, alignment).put("darkness", info.darkness).put("answers", answersJson())
+            val options = jobOptions(p, JSONArray(pages), copies, alignment).put("darkness", info.darkness).put("run", run)
             var part = 0
             val result = sendInParts(p, options) { part += it }
+            // Stopped before its turn came, it was never started.
+            Engine.call("print_end", JSONObject().put("run", run))
             printing = false
             // Cut short: only what went out is written down as printed.
             if (part > 0) markReached(p)
-            val gone = "${part * copies} of ${labels * copies} labels were sent"
-            if (result.getOrNull() != true && part > 0 && !alignment) record(info, p.name, part, p.link.name.lowercase(), copies)
+            val gone = "$part of ${labels * copies} labels were sent"
+            if (result.getOrNull() != true && part > 0) {
+                cutShort = gone
+                if (!alignment) counted(part, copies).let { (n, times) -> record(info, p.name, n, p.link.name.lowercase(), times) }
+            }
             result.onSuccess { complete ->
                 if (!complete) {
                     say(if (part == 0) "Stopped. Nothing was sent" else "Stopped. $gone; those still print")
@@ -1558,7 +1612,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
                 if (!alignment) record(info, p.name, labels, p.link.name.lowercase(), copies)
                 // One by one: move to the next record after printing the current one.
                 if (!alignment && range == Range.Current && advance && page + 1 < info.pages) goTo(page + 1)
-            }.onFailure { say((it.message ?: "Printing failed") + if (part > 0) ". $gone before that" else "", true) }
+            }.onFailure { say((it.message ?: "Printing failed") + if (part > 0) ". $gone before that; the next ones may have printed in part" else "", true) }
         }
     }
 }

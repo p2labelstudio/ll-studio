@@ -10,7 +10,8 @@ Long runs print steadily and can be stopped, and the app warns before a label is
 
 - **A look before you print.** The print panel says when text runs off the label, a code is too close to the edge or to something else, or its bars are too fine to scan. Click the warning to go to the object. It never stops a print.
 - **Long runs go out in parts,** on the PC and the phone. Thousands of labels need no more memory than a few dozen, and the whole run is checked before the first label prints.
-- **Stop on the phone.** A long print can be stopped between parts. The app says how many labels were sent, and only those are counted. Editing the label while it prints no longer changes the labels still to come.
+- **Stop on the phone.** A long print can be stopped between parts. The app says how many labels were sent, and only those are counted. The count stays on the print page until the next print. Editing the label while it prints, or opening another, no longer changes the labels still to come.
+- **Prints take turns.** A print from another device waits until the one under way is done, so the two never mix.
 - **Copies start at 1 for every label you open** on the phone, as on the PC. The number of the last label no longer carries over.
 - **Zebra printers get much smaller jobs,** so labels start sooner over Bluetooth and slow networks. If a printer prints rubbish from them, turn on “Plain picture data” in its settings, or “Reliable sending” on the phone.
 - **Ready-made labels with bars that scan.** Eighteen of them, mostly small jewellery and price labels, had bars too fine for an ordinary 203 dpi printer.

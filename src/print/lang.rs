@@ -326,7 +326,10 @@ pub fn tspl(pages: &[RgbaImage], copies: u32, media: &MediaSettings) -> Vec<u8> 
         }
         Finish::Cut => {
             w(&mut out, "SET PEEL OFF".into());
-            w(&mut out, format!("SET CUTTER {}", o.cut_every.clamp(1, 65535)));
+            // Told again in the middle of a group, the printer would start counting anew.
+            if media.before % u32::from(o.cut_every.max(1)) == 0 {
+                w(&mut out, format!("SET CUTTER {}", o.cut_every.clamp(1, 65535)));
+            }
         }
         Finish::CutAtEnd => {
             w(&mut out, "SET PEEL OFF".into());

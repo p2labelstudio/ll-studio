@@ -89,14 +89,16 @@ fn cut_by_its_box(e: &Element, content: &str, font: &FontArc) -> bool {
     // White on black prints its whole box: only the letters are asked about.
     plain.style.inverse = false;
     let room = if e.style.inverse { width - e.font_mm * 0.5 } else { width };
+    // A date is measured as it prints; its content is only the pattern.
+    let shown = if e.kind == Kind::Time { chrono::Local::now().format(content).to_string() } else { content.to_string() };
     let widest = |parts: &mut dyn Iterator<Item = &str>| parts.map(|p| render::measure_text(p, &e.style, e.font_mm, None, font).0).fold(0f32, f32::max);
     // Lines that shrink to fit are never too wide; wrapped ones only when a word is.
     let long = if e.style.fit {
         0.
     } else if e.style.wrap {
-        widest(&mut content.split_whitespace())
+        widest(&mut shown.split_whitespace())
     } else {
-        widest(&mut content.lines())
+        widest(&mut shown.lines())
     };
     if long > room + 0.3 {
         return true;
@@ -112,8 +114,12 @@ fn cut_by_its_box(e: &Element, content: &str, font: &FontArc) -> bool {
     } else {
         roomy.height = roomy.height * 2. + 10.;
     }
+    let room = rows(&roomy);
+    if room == 0 {
+        return false;
+    }
     // A row or two may differ by where the letters fall on the dots.
-    rows(&plain) + 2 < rows(&roomy)
+    rows(&plain) + 2 < room
 }
 
 /// What may spoil page `row`, at most one warning per object and kind.
@@ -226,6 +232,7 @@ mod tests {
             ("one line", text("Best before 31/03/2027", 14., 6., |_| {})),
             ("too many lines", text("Flour, water, salt, yeast, butter, sugar and milk", 20., 6., |e| e.style.wrap = true)),
             ("a long word", text("Preservatives", 10., 20., |e| e.style.wrap = true)),
+            ("a date", text("%A, %d %B %Y", 14., 6., |e| e.kind = Kind::Time)),
             ("turned", text("Best before 31/03/2027", 6., 20., |e| e.rotation = 90)),
         ] {
             assert!(found.len() == 1 && found[0].contains("cut off"), "{what}: {found:?}");

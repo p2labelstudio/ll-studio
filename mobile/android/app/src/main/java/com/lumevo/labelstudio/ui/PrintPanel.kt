@@ -335,7 +335,8 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
             }
             var all by remember(info.id) { mutableStateOf(false) }
             val many = warnings.size > 3 && !all
-            (if (many) warnings.take(2) else warnings).forEach { (element, text) ->
+            // A long list scrolls, so the Print button stays in reach with large text too.
+            Column(Modifier.heightIn(max = (tall * 0.2f).dp).verticalScroll(rememberScrollState())) { (if (many) warnings.take(2) else warnings).forEach { (element, text) ->
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Show it") { s.selected = element; s.editing = true }.heightIn(min = 44.dp).padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -345,7 +346,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                     Text(text, Modifier.weight(1f), color = pal.warning, style = MaterialTheme.typography.bodySmall)
                     Ic(R.drawable.ic_chevron_right, null, Modifier.size(16.dp), tint = pal.warning)
                 }
-            }
+            } }
             if (many) TextButton({ all = true }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("Show ${warnings.size - 2} more", color = pal.warning, style = MaterialTheme.typography.bodySmall) }
             val what = when {
                 info.pages <= 1 -> T("Print")
@@ -353,6 +354,8 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                 s.range == Range.All -> "Print all ${info.pages} ${unit}s"
                 else -> "Print ${unit}s ${s.from}–${s.to}"
             }
+            // Stays until the next print, so nobody prints the same labels twice by mistake.
+            s.cutShort?.let { Text("Last print: $it.", color = pal.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp)) }
             val total = labels * s.copies
             Button(
                 // Without a printer this is the way to one, and says so.
@@ -364,7 +367,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                 colors = if (s.printing) ButtonDefaults.buttonColors(disabledContainerColor = pal.raised, disabledContentColor = pal.text) else ButtonDefaults.buttonColors(containerColor = pal.accentFill),
             ) {
                 if (s.printing) {
-                    Text(s.remoteStage ?: "Sending… ${(s.progress * 100).roundToInt()}%", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(s.remoteStage ?: if (s.waitingTurn) "Waiting for another print…" else "Sending… ${(s.progress * 100).roundToInt()}%", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else {
                     Ic(R.drawable.ic_printer, null, tint = Color.White)
                     Spacer(Modifier.width(8.dp))
@@ -384,7 +387,11 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (s.remoteStage != null) LinearProgressIndicator(Modifier.weight(1f), color = pal.accent)
                     else LinearProgressIndicator({ s.progress }, Modifier.weight(1f), color = pal.accent)
-                    TextButton({ s.stopPrint() }, enabled = !s.stopping) { Text(T(if (s.stopping) "Stopping…" else "Stop")) }
+                    // A print another device has started can only be stopped there.
+                    if (s.remoteStage == null || s.remoteWaits) {
+                        val asked = s.stopping || s.cancelRemote
+                        TextButton({ s.stopPrint() }, enabled = !asked) { Text(T(if (asked) "Stopping…" else if (s.remoteStage != null) "Cancel" else "Stop")) }
+                    }
                 }
             }
         }

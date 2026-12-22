@@ -24,6 +24,57 @@ pub fn whole_groups(part: usize, output: &crate::print::Output, copies: u32) -> 
     if pages <= part { part / pages * pages } else { part }
 }
 
+/// A run cut into parts. A printer that repeats a page by itself gets each page once; for
+/// the others every copy is sent, so copies count towards the size of a part as well.
+pub struct Parts<'a> {
+    pages: &'a [usize],
+    copies: u32,
+    repeats: bool,
+    size: usize,
+}
+
+/// One part: its pages, how often the printer repeats each, the labels (with copies) sent
+/// before it, and whether another part follows.
+#[derive(Debug, PartialEq)]
+pub struct Part {
+    pub pages: Vec<usize>,
+    pub copies: u32,
+    pub before: u32,
+    pub more: bool,
+}
+
+impl<'a> Parts<'a> {
+    pub fn new(pages: &'a [usize], copies: u32, repeats: bool, size: usize, output: &crate::print::Output) -> Self {
+        let copies = copies.max(1);
+        Self { pages, copies, repeats, size: whole_groups(size, output, if repeats { copies } else { 1 }) }
+    }
+
+    /// Pages to send, each copy counted when it is sent on its own.
+    pub fn total(&self) -> usize {
+        if self.repeats { self.pages.len() } else { self.pages.len().saturating_mul(self.copies as usize) }
+    }
+
+    pub fn count(&self) -> usize {
+        self.total().div_ceil(self.size)
+    }
+
+    pub fn get(&self, n: usize) -> Option<Part> {
+        let from = n.checked_mul(self.size).filter(|from| *from < self.total())?;
+        let to = (from + self.size).min(self.total());
+        let more = to < self.total();
+        let part = |pages, copies, before| Part { pages, copies, before, more };
+        Some(if self.repeats {
+            part(self.pages[from..to].to_vec(), self.copies, (from as u32).saturating_mul(self.copies))
+        } else {
+            part((from..to).map(|i| self.pages[i / self.copies as usize]).collect(), 1, from as u32)
+        })
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = Part> + '_ {
+        (0..self.count()).filter_map(|n| self.get(n))
+    }
+}
+
 /// The records on `pages`, in order.
 fn rows_on(project: &Project, pages: &[usize]) -> Vec<usize> {
     let per_page = project.grid.count().max(1);
@@ -184,6 +235,22 @@ mod tests {
         let cut = |cut_every| crate::print::Output { finish: crate::print::Finish::Cut, cut_every, ..Default::default() };
         assert_eq!((whole_groups(100, &cut(7), 1), whole_groups(100, &cut(6), 4), whole_groups(20, &cut(50), 1)), (98, 99, 20));
         assert_eq!(whole_groups(100, &Default::default(), 1), 100);
+    }
+
+    #[test]
+    fn parts_hold_every_copy_in_order() {
+        let plain = crate::print::Output::default();
+        // The printer repeats: 5 pages in parts of 2, three copies each.
+        let parts = Parts::new(&[4, 5, 6, 7, 8], 3, true, 2, &plain);
+        assert_eq!((parts.total(), parts.count()), (5, 3));
+        assert_eq!(parts.get(1), Some(Part { pages: vec![6, 7], copies: 3, before: 6, more: true }));
+        assert_eq!(parts.get(2), Some(Part { pages: vec![8], copies: 3, before: 12, more: false }));
+        assert_eq!(parts.get(3), None);
+        // It does not: two pages, 999 copies of each, never more than 100 in one part.
+        let parts = Parts::new(&[1, 2], 999, false, 100, &plain);
+        let all: Vec<usize> = parts.iter().flat_map(|p| { assert!(p.pages.len() <= 100 && p.copies == 1); p.pages }).collect();
+        assert_eq!((all.len(), all[998], all[999], parts.count()), (1998, 1, 2, 20));
+        assert_eq!(Parts::new(&[], 1, true, 10, &plain).count(), 0);
     }
 
     #[test]

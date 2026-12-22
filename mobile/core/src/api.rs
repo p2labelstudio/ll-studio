@@ -120,7 +120,9 @@ impl Engine {
                 let (sheets, labels) = label_studio::print_plan::totals(project, &pages);
                 Ok(json!({ "sheets": sheets, "labels": labels.min(i32::MAX as usize), "problem": label_studio::print_plan::problem(project, &pages) }))
             }
-            // Starts a print in parts (the options of `encode`), and ends it.
+            // Keeps what a print makes as it is now, starts it in parts (the options of
+            // `encode`), and ends it.
+            "print_freeze" => self.freeze_run(args).map(|(run, labels)| json!({ "run": run, "labels": labels })),
             "print_start" => self.start_run(args).map(|(run, labels)| json!({ "run": run, "labels": labels })),
             "print_end" => {
                 self.end_run(args["run"].as_u64().unwrap_or(0));
@@ -877,7 +879,7 @@ mod tests {
         let (mut e, _dir) = engine("parts");
         e.call("create", &json!({ "width": 40, "height": 20, "series": 230, "name": "Run" })).unwrap();
         e.call("add", &json!({ "kind": "serial", "keep_series": true })).unwrap();
-        for (language, counts) in [("tspl", [100, 100, 30]), ("zpl", [100, 100, 30])] {
+        for (language, counts) in [("tspl", vec![200, 200, 60]), ("zpl", vec![200, 200, 60]), ("escpos", vec![100, 100, 100, 100, 60])] {
             let parts = counts.len();
             let mut job = json!({ "language": language, "dpi": 203, "pages": (0..230).collect::<Vec<_>>(), "copies": 2 });
             let started = e.call("print_start", &job).unwrap();
@@ -893,8 +895,13 @@ mod tests {
             }
             // Each part starts with the printer's settings; the pictures are the same, in order.
             let count = |bytes: &[u8], mark: &[u8]| bytes.windows(mark.len()).filter(|w| w == &mark).count();
-            let mark: &[u8] = if language == "tspl" { b"PRINT 1,2" } else { b"^PQ2" };
-            assert_eq!((count(&whole, mark), count(&sent, mark)), (230, 230), "{language}");
+            // A receipt printer gets each copy, and cuts after each.
+            let (mark, times): (&[u8], usize) = match language {
+                "tspl" => (b"PRINT 1,2", 230),
+                "zpl" => (b"^PQ2", 230),
+                _ => (&[0x1d, 0x56, 0x42, 0x00], 460),
+            };
+            assert_eq!((count(&whole, mark), count(&sent, mark)), (times, times), "{language}");
             job["part"] = json!(parts);
             assert!(e.encode(&job).is_err(), "there is no part after the last");
             assert!(whole.ends_with(&sent[sent.len() - 2000..]), "{language}: the last labels are as they were at the start");
@@ -903,6 +910,15 @@ mod tests {
             assert!(e.encode(&job).is_err(), "it is over");
             e.update(0, &json!({ "content": "{{count:n,001}}" })).unwrap();
         }
+        // Kept at the tap: another label may be open by the time the printer is ready.
+        let kept = e.call("print_freeze", &json!({ "pages": [0, 1, 2], "copies": 2 })).unwrap();
+        assert_eq!(kept["labels"], 3);
+        e.call("create", &json!({ "width": 90, "height": 60, "name": "Another" })).unwrap();
+        let started = e.call("print_start", &json!({ "run": kept["run"], "language": "tspl" })).unwrap();
+        assert_eq!((&started["run"], &started["labels"]), (&kept["run"], &json!([6])));
+        let bytes = e.encode(&json!({ "run": kept["run"], "part": 0, "language": "tspl" })).unwrap();
+        assert!(String::from_utf8_lossy(&bytes[..30]).contains("SIZE 1.575,0.787"), "the first label, 40 × 20 mm");
+        e.call("print_end", &json!({ "run": kept["run"] })).unwrap();
         // A record that cannot print stops the whole run before its first part.
         e.call("create", &json!({ "width": 40, "height": 20, "name": "Codes" })).unwrap();
         let rows: Vec<Value> = (0..150).map(|i| json!([if i == 140 { "é".into() } else { format!("{i:03}") }])).collect();
