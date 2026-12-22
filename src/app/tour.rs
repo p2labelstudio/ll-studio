@@ -55,6 +55,8 @@ impl Step {
 #[derive(Clone, PartialEq, Default, Debug)]
 pub struct Facts {
     pub start_open: bool,
+    /// Labels the New window started so far.
+    pub made: u32,
     /// An open label that is not a new, empty one: the size step would replace it.
     pub has_work: bool,
     pub objects: usize,
@@ -169,7 +171,9 @@ impl Tour {
     pub fn begin(&mut self, facts: &Facts) {
         self.steps = STEPS.iter().copied().filter(|s| *s != Step::Size || !facts.has_work).collect();
         // The later steps are about a label of one's own: without one it begins at the size.
-        let from = self.paused.take().filter(|_| facts.has_work).and_then(|s| self.steps.iter().position(|x| *x == s)).unwrap_or(0);
+        // And with nothing on it, at adding something.
+        let wanted = self.paused.take().filter(|_| facts.has_work).map(|s| if facts.blank { Step::Text } else { s });
+        let from = wanted.and_then(|s| self.steps.iter().position(|x| *x == s)).unwrap_or(0);
         self.go(from, facts);
     }
 
@@ -199,8 +203,8 @@ impl Tour {
     fn done(&self, step: Step, now: &Facts) -> bool {
         let was = &self.before;
         match step {
-            // A new label is empty; closing the window leaves the one that was there.
-            Step::Size => was.start_open && !now.start_open && now.objects == 0,
+            // Closing the window without a choice leaves the label that was there.
+            Step::Size => now.made != was.made && !now.start_open,
             Step::Text => now.objects > was.objects,
             Step::Content => now.content != was.content && !now.content.trim().is_empty() && !now.typing,
             Step::Save => now.saved && !was.saved,
@@ -470,6 +474,11 @@ mod tests {
         assert!(later.paused(), "after a restart it waits behind the chip");
         later.begin(&work);
         assert_eq!(later.step(), Some(Step::Save));
+        // Emptied meanwhile: something goes on it first.
+        let mut emptied = Tour::default();
+        emptied.restore(tour.saved());
+        emptied.begin(&Facts { has_work: true, blank: true, ..Default::default() });
+        assert_eq!(emptied.step(), Some(Step::Text));
         // Without a label of one's own there is nothing to save: it begins at the size.
         let mut fresh = Tour::default();
         fresh.restore(tour.saved());
@@ -491,8 +500,8 @@ mod tests {
     fn a_step_is_done_by_doing_it() {
         let mut tour = Tour::default();
         tour.begin(&Facts { start_open: true, ..Default::default() });
-        assert!(tour.done(Step::Size, &Facts::default()));
-        assert!(!tour.done(Step::Size, &Facts { objects: 1, ..Default::default() }), "the window was only closed");
+        assert!(tour.done(Step::Size, &Facts { made: 1, ..Default::default() }));
+        assert!(!tour.done(Step::Size, &Facts::default()), "the window was only closed");
         assert!(!tour.done(Step::Content, &Facts { content: "  ".into(), ..Default::default() }), "spaces say nothing");
         assert!(!tour.done(Step::Content, &Facts { content: "Bread".into(), typing: true, ..Default::default() }), "not at the first key");
         assert!(tour.done(Step::Content, &Facts { content: "Bread".into(), ..Default::default() }));

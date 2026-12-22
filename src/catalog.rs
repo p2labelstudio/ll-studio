@@ -210,12 +210,13 @@ impl Sheet {
         // The largest size up to `font` at which the wrapped lines fit the box.
         let mut size = font.clamp(1.2, 30.);
         while size > 1.2 {
-            let per_line = (w / (size * 0.5)).floor().max(1.);
+            // Wide enough for the letters of any system: Linux has wider ones than Windows.
+            let per_line = (w / (size * 0.56)).floor().max(1.);
             let lines: f32 = s
                 .lines()
                 .map(|l| (letters(l) / per_line).ceil().max(1.))
                 .sum();
-            if lines * size * 1.3 <= h {
+            if lines * size * 1.36 <= h {
                 break;
             }
             size -= 0.1;
@@ -2148,9 +2149,11 @@ mod tests {
 
     #[test]
     fn no_letter_of_a_template_is_cut_off() {
-        let font = crate::render::load_font().unwrap();
+        let mut fonts = vec![crate::render::load_font().unwrap()];
+        // As wide as the usual letters of a Linux system.
+        fonts.extend(crate::fonts::resolve("Verdana", false, false));
         let mut cut = Vec::new();
-        for entry in entries() {
+        for (entry, font) in entries().into_iter().flat_map(|e| fonts.iter().map(move |f| (e.clone(), f))) {
             for e in entry.build().elements {
                 if e.kind != Kind::Text || e.style.inverse || e.content.is_empty() {
                     continue;
@@ -2162,7 +2165,7 @@ mod tests {
                 } else {
                     roomy.height *= 2.;
                 }
-                let (is, should) = (ink_rows(&e, &font), ink_rows(&roomy, &font));
+                let (is, should) = (ink_rows(&e, font), ink_rows(&roomy, font));
                 // One row may differ: the soft edge falls on other dots after the move.
                 if is + 1 < should {
                     cut.push(format!("{}: “{}” {is} of {should} rows", entry.id, e.content));

@@ -40,6 +40,8 @@ pub struct StartDialog {
     pub open: bool,
     /// The guide's Next: make the custom size shown.
     pub create: bool,
+    /// How many labels this window started.
+    pub made: u32,
     query: String,
     custom: (f32, f32),
     thumbs: HashMap<String, Option<egui::TextureHandle>>,
@@ -62,6 +64,7 @@ impl StartDialog {
         Self {
             open: false,
             create: false,
+            made: 0,
             query: String::new(),
             custom: (50., 30.),
             thumbs: HashMap::new(),

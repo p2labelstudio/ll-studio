@@ -133,7 +133,9 @@ class Tour(private val s: AppState, saved: Int) {
         // Starting over a label that is open would replace it: go on with that label instead.
         steps = if (s.label == null) numbered else numbered - TourStep.Size
         // Every later step needs a label: without one it begins at the size.
-        go(paused?.takeIf { it in steps && (s.label != null || it == TourStep.Size) } ?: steps.first())
+        val from = paused?.takeIf { it in steps && (s.label != null || it == TourStep.Size) } ?: steps.first()
+        // Emptied meanwhile: something goes on it first.
+        go(if (from > TourStep.AddText && !printable) TourStep.AddText else from)
     }
 
     fun restart() {
@@ -183,6 +185,9 @@ class Tour(private val s: AppState, saved: Int) {
         }
     }
 
+    /** Something on the label prints: an object that is not a text without words. */
+    private val printable get() = s.label?.objects?.any { !it.isText || it.content.isNotBlank() } == true
+
     /** A new size would replace the label, so not once there is something on it. */
     val mayGoBack get() = at > 0 && !(steps[at - 1] == TourStep.Size && s.label?.objects?.isNotEmpty() == true)
 
@@ -190,7 +195,7 @@ class Tour(private val s: AppState, saved: Int) {
     val mayGoOn get() = when (step) {
         TourStep.Size -> s.screen != Screen.NewLabel || s.createLabel != null
         // An empty label is not worth saving or printing: something goes on it first.
-        TourStep.AddText, TourStep.Content -> s.label?.objects?.any { !it.isText || it.content.isNotBlank() } == true
+        TourStep.AddText, TourStep.Content -> printable
         else -> true
     }
 

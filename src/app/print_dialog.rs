@@ -941,7 +941,9 @@ impl PrintDialog {
                     if !picked.is_empty() && self.range != Range::Picked {
                         let what = match self.range {
                             Range::All => "This prints every record",
+                            Range::From if per_page > 1 => "This prints the rows from–to",
                             Range::From => "This prints the records from–to",
+                            _ if per_page > 1 => "This prints the row of labels shown",
                             _ => "This prints the record shown",
                         };
                         ui.label(RichText::new(format!("{what}. Choose “Ticked” to print only the {} you ticked.", picked.len())).color(pal.warning).small());

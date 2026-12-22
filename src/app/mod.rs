@@ -2184,6 +2184,9 @@ impl eframe::App for App {
                 self.tour.pause();
                 self.tour_event(tour::Event::Paused);
             }
+            if matches!(choice, StartChoice::New { .. }) {
+                self.start.made += 1;
+            }
             match choice {
                 StartChoice::New {
                     width,
@@ -2304,6 +2307,7 @@ impl App {
         let kept = self.doc.library_id.is_some() || self.doc.path.is_some();
         tour::Facts {
             start_open: self.start.open,
+            made: self.start.made,
             // The sample label a new window shows is nobody's work.
             has_work: kept || self.doc.is_dirty(),
             objects: self.doc.project.elements.len(),
