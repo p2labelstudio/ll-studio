@@ -678,7 +678,7 @@ impl PrintDialog {
                         None => format!("{} {done}/{total}", job.stage),
                     };
                     ui.horizontal(|ui| {
-                        ui.add(egui::ProgressBar::new(done as f32 / total.max(1) as f32).text(text).desired_width(ui.available_width() - 84.));
+                        ui.add(egui::ProgressBar::new(done as f32 / total.max(1) as f32).text(text).fill(pal.accent.gamma_multiply(0.35)).desired_width(ui.available_width() - 84.));
                         if theme::secondary_button(ui, Some("x"), "Stop").on_hover_text("Cancel the remaining pages").clicked() {
                             job.cancel.store(true, Ordering::Relaxed);
                         }

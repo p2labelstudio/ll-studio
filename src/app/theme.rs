@@ -134,8 +134,10 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
         spread: 0,
         color: Color32::from_black_alpha(if dark { 90 } else { 30 }),
     };
-    v.selection.bg_fill = p.accent_fill;
-    v.selection.stroke = Stroke::new(1.0_f32, p.on_accent);
+    // Selected words keep their own colour, so what lies behind them stays pale; the same
+    // pair marks chosen rows and frames the field that has the keyboard.
+    v.selection.bg_fill = p.panel.lerp_to_gamma(p.accent, 0.3);
+    v.selection.stroke = Stroke::new(1.5_f32, p.accent.lerp_to_gamma(p.text, 0.4));
     v.hyperlink_color = p.accent;
     // No override colour: it would also paint hints, links and chosen rows as plain text.
     let radius = CornerRadius::same(7);
