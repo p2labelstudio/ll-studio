@@ -132,6 +132,8 @@ pub struct PrintDialog {
     offered: Option<Offered>,
     /// What may spoil the first label of the run.
     warnings: Vec<crate::print_check::Warning>,
+    /// All of them are listed, not only the first two.
+    all_warnings: bool,
     /// An object to select: its warning was clicked.
     pub show_object: Option<usize>,
 }
@@ -302,6 +304,7 @@ impl PrintDialog {
             answers: BTreeMap::new(),
             offered: None,
             warnings: Vec::new(),
+            all_warnings: false,
             show_object: None,
         }
     }
@@ -699,14 +702,18 @@ impl PrintDialog {
                         format!("Print {labels} label{}", if labels == 1 { "" } else { "s" })
                     };
                     // What may spoil the label. It never stops the print; a click shows the object.
-                    for w in self.warnings.iter().take(2) {
-                        let link = ui.add(egui::Label::new(RichText::new(&w.text).color(pal.warning).small()).wrap().sense(egui::Sense::click()));
+                    let many = self.warnings.len() > 3 && !self.all_warnings;
+                    for w in self.warnings.iter().take(if many { 2 } else { usize::MAX }) {
+                        let link = ui.add(egui::Button::new(RichText::new(&w.text).color(pal.warning).small().underline()).frame(false).wrap());
+                        theme::focus_ring(ui, &link);
                         if link.on_hover_text("Click to select it").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                             self.show_object = Some(w.element);
                         }
                     }
-                    if self.warnings.len() > 2 {
-                        ui.label(RichText::new(format!("and {} more to check", self.warnings.len() - 2)).color(pal.warning).small());
+                    if many {
+                        let more = ui.add(egui::Button::new(RichText::new(format!("Show {} more", self.warnings.len() - 2)).color(pal.warning).small().underline()).frame(false));
+                        theme::focus_ring(ui, &more);
+                        self.all_warnings = more.clicked();
                     }
                     let button = ui
                         .add_enabled_ui(enabled, |ui| {
@@ -1488,8 +1495,9 @@ pub(super) fn run_job(
     // a few dozen. Anything that would stop it is found before the first part goes out.
     let megabytes = if language == Language::Gdi { 512 } else { 256 };
     let part = crate::print_plan::part_size(project.width, project.height, dpi, megabytes).min(if language == Language::Gdi { 50 } else { 250 });
+    let part = crate::print_plan::whole_groups(part, &profile.output, copies);
     if total > part {
-        render::check_rows(project, pages).map_err(|e| format!("{e}. Nothing was sent."))?;
+        render::check_rows(project, calibration, dpi as f32, font, pages).map_err(|e| format!("{e}. Nothing was sent."))?;
     }
     let stopped = |sent: usize| match sent {
         0 => "Stopped before printing; nothing was sent".to_string(),
@@ -1512,7 +1520,7 @@ pub(super) fn run_job(
         let mut settings = media(project, dpi, profile);
         settings.before = sent as u32 * copies.max(1);
         settings.more = sent + chunk.len() < total;
-        let submitted = print::submit(info, profile, rendered, copies, &settings)?;
+        let submitted = print::submit(info, profile, rendered, copies, &settings).map_err(|e| if sent == 0 { e } else { format!("{e} (after {sent} pages)") })?;
         let _ = tx.send(Msg::Progress(sent, total, "Printing"));
         match print::spool::wait_for_job(&info.name, submitted.job, std::time::Duration::from_secs(30)) {
             JobState::Failed(why) => return Err(format!("{why} (after {sent} pages)")),
@@ -1598,6 +1606,12 @@ fn export_images(
     let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let dir = path.parent().map(PathBuf::from).unwrap_or_default();
     let part = crate::print_plan::part_size(project.width, project.height, 300, 256);
+    // Half a set of pictures is worse than none.
+    if pages.len() > part {
+        if let Err(e) = render::check_rows(&project, calibration, 300., font, &pages) {
+            return (true, e);
+        }
+    }
     let mut done = 0;
     for chunk in pages.chunks(part) {
         let images = match render::render_pages(&project, calibration, 300., font, false, chunk, &|_| {}) {
@@ -1644,12 +1658,16 @@ fn save_prn(
     if matches!(language, Language::Gdi | Language::Auto) {
         return (true, "The Windows driver path has no printer file".into());
     }
+    // Written beside it first: a file that is there is replaced only by a complete one.
+    let mut beside = path.clone().into_os_string();
+    beside.push(".part");
+    let beside = PathBuf::from(beside);
     let written = (|| -> Result<(), String> {
         use std::io::Write;
-        render::check_rows(&project, &pages)?;
-        let file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+        render::check_rows(&project, calibration, dpi as f32, font, &pages)?;
+        let file = std::fs::File::create(&beside).map_err(|e| e.to_string())?;
         let mut file = std::io::BufWriter::new(file);
-        let part = crate::print_plan::part_size(project.width, project.height, dpi, 256);
+        let part = crate::print_plan::whole_groups(crate::print_plan::part_size(project.width, project.height, dpi, 256), &profile.output, copies);
         let mut done = 0;
         for chunk in pages.chunks(part) {
             let images = render::render_pages(&project, calibration, dpi as f32, font, false, chunk, &|_| {})?;
@@ -1660,13 +1678,14 @@ fn save_prn(
             let bytes = print::encode(language, &images, copies, &settings).ok_or("This printer has no printer file")?;
             file.write_all(&bytes).map_err(|e| e.to_string())?;
         }
-        file.flush().map_err(|e| e.to_string())
+        file.flush().map_err(|e| e.to_string())?;
+        drop(file);
+        std::fs::rename(&beside, &path).map_err(|e| e.to_string())
     })();
     match written {
         Ok(()) => (false, format!("Saved {} ({} pages, {})", path.display(), pages.len(), language.short())),
         Err(e) => {
-            // Half a printer file is worse than none.
-            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_file(&beside);
             (true, e)
         }
     }

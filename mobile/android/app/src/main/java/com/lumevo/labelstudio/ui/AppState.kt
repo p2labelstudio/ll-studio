@@ -21,10 +21,12 @@ import com.lumevo.labelstudio.print.PrinterStore
 import com.lumevo.labelstudio.print.Spooler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -603,6 +605,8 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         rendered = null
         from = 1
         to = info.pages
+        // Copies belong to one job, not to the next label.
+        copies = 1
         range = if (info.pages > 1 && (info.series > 1 || info.copiesColumn != null)) Range.All else Range.Current
         screen = Screen.Label
         render(immediate = true)
@@ -1003,8 +1007,12 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             // Exactly as a print from this phone: same printer settings, same head check.
             val options = jobOptions(p, job.getJSONArray("pages"), job.optInt("copies", 1), job.optBoolean("alignment"))
                 .put("project", job.getString("project"))
-            sendInParts(p, options, mayStop = false) { _, _ -> }.getOrThrow()
             val n = labels * job.optInt("copies", 1)
+            var part = 0
+            sendInParts(p, options, mayStop = false) { part += it }.onFailure { e ->
+                // Whoever sent it must know that some of it is out already.
+                if (part > 0) throw Exception("${e.message ?: "Printing failed"}. ${part * job.optInt("copies", 1)} of $n labels were sent before that")
+            }.getOrThrow()
             "Printed $n label${if (n == 1) "" else "s"} on ${p.name} ($deviceName)"
         }
         finish(result.isSuccess, result.fold({ it }, { it.message ?: "Printing failed" }))
@@ -1376,7 +1384,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         }.sortedByDescending { it.time }
     }
 
-    private suspend fun record(info: LabelInfo, printerName: String, labels: Int, kind: String) {
+    private suspend fun record(info: LabelInfo, printerName: String, labels: Int, kind: String, copies: Int = this.copies) {
         usage.event("printed", kind, labels * copies)
         tourPrints++
         val now = System.currentTimeMillis()
@@ -1450,19 +1458,30 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
 
     /**
      * Sends a job part by part, so a long run never fills the memory and can be stopped
-     * between parts. False when it was stopped before the end; `sent` gets the parts done.
+     * between parts. False when it was stopped before the end; `sent` gets the labels of each
+     * part that went out, before copies.
      */
-    private suspend fun sendInParts(p: Printer, options: JSONObject, mayStop: Boolean = true, sent: (Int, Int) -> Unit): Result<Boolean> = runCatching {
-        val parts = Engine.call("print_parts", options).getOrThrow().trim().toInt()
-        for (part in 0 until parts) {
-            if (mayStop && stopping) return@runCatching false
-            val bytes = Engine.encode(options.put("part", part)).getOrThrow()
-            if (mayStop && stopping) return@runCatching false
-            // AirPrint jobs were sent by the engine itself.
-            if (p.link != Link.Ipp) Spooler.send(context, p, bytes) { if (mayStop) progress = (part + it) / parts }
-            sent(part + 1, parts)
+    private suspend fun sendInParts(p: Printer, options: JSONObject, mayStop: Boolean = true, sent: (Int) -> Unit): Result<Boolean> = runCatching {
+        // The run is kept as it is now: editing meanwhile does not change the labels to come.
+        val started = JSONObject(Engine.call("print_start", options).getOrThrow())
+        val labels = started.getJSONArray("labels")
+        val parts = labels.length()
+        options.put("run", started.getLong("run")).remove("project")
+        try {
+            for (part in 0 until parts) {
+                if (mayStop && stopping) return@runCatching false
+                val bytes = Engine.encode(options.put("part", part)).getOrThrow()
+                // AirPrint jobs were sent by the engine itself, so they count already.
+                if (p.link != Link.Ipp) {
+                    if (mayStop && stopping) return@runCatching false
+                    Spooler.send(context, p, bytes) { if (mayStop) progress = (part + it) / parts }
+                } else if (mayStop) progress = (part + 1f) / parts
+                sent(labels.getInt(part))
+            }
+            true
+        } finally {
+            withContext(NonCancellable) { Engine.call("print_end", JSONObject().put("run", started.getLong("run"))) }
         }
-        true
     }
 
     /** What may spoil the first label of the run: the object it is about, and why. */
@@ -1505,25 +1524,27 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             }
             return
         }
+        // As they are now: both may be changed for the next print while this one goes out.
+        val copies = this.copies
+        val pages = pagesToPrint(info)
         scope.launch {
             val p = knowHead(chosen)
-            val pages = pagesToPrint(info)
             val labels = if (alignment) 1 else labelsToPrint(info).first
             if (!checkPrint(p, info.name, labels, copies)) {
                 printing = false
                 return@launch
             }
             val options = jobOptions(p, JSONArray(pages), copies, alignment).put("darkness", info.darkness).put("answers", answersJson())
-            var done = 0 to 1
-            val result = sendInParts(p, options) { n, of -> done = n to of }
+            var part = 0
+            val result = sendInParts(p, options) { part += it }
             printing = false
             // Cut short: only what went out is written down as printed.
-            val part = labels * done.first / done.second
-            if (done.first > 0) markReached(p)
-            if (result.getOrNull() != true && part > 0 && !alignment) record(info, p.name, part, p.link.name.lowercase())
+            if (part > 0) markReached(p)
+            val gone = "${part * copies} of ${labels * copies} labels were sent"
+            if (result.getOrNull() != true && part > 0 && !alignment) record(info, p.name, part, p.link.name.lowercase(), copies)
             result.onSuccess { complete ->
                 if (!complete) {
-                    say(if (done.first == 0) "Stopped. Nothing was sent" else "Stopped. About $part of $labels labels were sent; those still print")
+                    say(if (part == 0) "Stopped. Nothing was sent" else "Stopped. $gone; those still print")
                     return@onSuccess
                 }
                 val what = when {
@@ -1534,10 +1555,10 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
                 }
                 lastPrinted = "$what sent to ${p.name}"
                 say(lastPrinted!!)
-                if (!alignment) record(info, p.name, labels, p.link.name.lowercase())
+                if (!alignment) record(info, p.name, labels, p.link.name.lowercase(), copies)
                 // One by one: move to the next record after printing the current one.
                 if (!alignment && range == Range.Current && advance && page + 1 < info.pages) goTo(page + 1)
-            }.onFailure { say((it.message ?: "Printing failed") + if (part > 0) ". About $part of $labels labels were sent before that" else "", true) }
+            }.onFailure { say((it.message ?: "Printing failed") + if (part > 0) ". $gone before that" else "", true) }
         }
     }
 }

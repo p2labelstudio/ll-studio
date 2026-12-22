@@ -330,7 +330,8 @@ pub fn tspl(pages: &[RgbaImage], copies: u32, media: &MediaSettings) -> Vec<u8> 
         }
         Finish::CutAtEnd => {
             w(&mut out, "SET PEEL OFF".into());
-            w(&mut out, "SET CUTTER BATCH".into());
+            // Only the last part of a long run ends it.
+            w(&mut out, format!("SET CUTTER {}", if media.more { "OFF" } else { "BATCH" }));
         }
     }
     for page in pages {
@@ -451,8 +452,11 @@ pub fn zpl(pages: &[RgbaImage], copies: u32, media: &MediaSettings) -> Vec<u8> {
 pub fn escpos(pages: &[RgbaImage], copies: u32, media: &MediaSettings) -> Vec<u8> {
     let mut out = vec![0x1b, 0x40]; // initialise
     let o = media.output;
-    let total = pages.len() as u32 * copies.max(1);
-    let mut n = 0u32;
+    // A run in parts counts on from the part before; only the last part has an end.
+    let mut n = media.before;
+    let end = (!media.more).then_some(media.before + pages.len() as u32 * copies.max(1));
+    // How pictures are sent to a Zebra says nothing about cutting.
+    let untouched = Output { plain: false, ..o } == Output::default();
     for page in pages {
         let (bits, row_bytes) = pack_bits(page);
         for _ in 0..copies.max(1) {
@@ -469,11 +473,11 @@ pub fn escpos(pages: &[RgbaImage], copies: u32, media: &MediaSettings) -> Vec<u8
             n += 1;
             // Receipt printers cut by default (between labels); the printer's finish decides.
             let cut = match o.finish {
-                Finish::Cut => n % o.cut_every.max(1) == 0 || n == total,
-                Finish::CutAtEnd => n == total,
+                Finish::Cut => n % o.cut_every.max(1) == 0 || Some(n) == end,
+                Finish::CutAtEnd => Some(n) == end,
                 Finish::Tear | Finish::Peel | Finish::Rewind => false,
             };
-            if cut || o == Output::default() {
+            if cut || untouched {
                 out.extend([0x1d, 0x56, 0x42, 0x00]); // partial cut
             }
         }
@@ -772,6 +776,31 @@ mod tests {
         let mut plain = media();
         plain.output.plain = true;
         assert!(zpl(&[page()], 1, &plain).len() > zpl(&[page()], 1, &media()).len());
+    }
+
+    #[test]
+    fn receipt_and_label_printers_cut_a_run_in_parts_like_one_run() {
+        let cuts = |bytes: &[u8]| bytes.windows(4).filter(|w| *w == [0x1d, 0x56, 0x42, 0x00]).count();
+        for (finish, every) in [(Finish::CutAtEnd, 1), (Finish::Cut, 1), (Finish::Cut, 3), (Finish::Tear, 1)] {
+            let mut m = media();
+            (m.output.finish, m.output.cut_every) = (finish, every);
+            let pages = vec![page(); 7];
+            let whole = cuts(&escpos(&pages, 1, &m));
+            (m.before, m.more) = (0, true);
+            let mut parts = cuts(&escpos(&pages[..4], 1, &m));
+            (m.before, m.more) = (4, false);
+            parts += cuts(&escpos(&pages[4..], 1, &m));
+            assert_eq!(parts, whole, "{finish:?} every {every}");
+        }
+        // Reliable sending is about pictures: labels are still cut apart.
+        let mut m = media();
+        m.output.plain = true;
+        assert_eq!(cuts(&escpos(&[page(), page()], 1, &m)), 2);
+        m.output.finish = Finish::CutAtEnd;
+        m.more = true;
+        assert!(String::from_utf8_lossy(&tspl(&[page()], 1, &m)).contains("SET CUTTER OFF"));
+        m.more = false;
+        assert!(String::from_utf8_lossy(&tspl(&[page()], 1, &m)).contains("SET CUTTER BATCH"));
     }
 
     #[test]

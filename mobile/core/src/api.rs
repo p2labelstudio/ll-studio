@@ -120,8 +120,12 @@ impl Engine {
                 let (sheets, labels) = label_studio::print_plan::totals(project, &pages);
                 Ok(json!({ "sheets": sheets, "labels": labels.min(i32::MAX as usize), "problem": label_studio::print_plan::problem(project, &pages) }))
             }
-            // How many parts a print job goes out in (the options of `encode`).
-            "print_parts" => self.parts(args).map(|n| json!(n)),
+            // Starts a print in parts (the options of `encode`), and ends it.
+            "print_start" => self.start_run(args).map(|(run, labels)| json!({ "run": run, "labels": labels })),
+            "print_end" => {
+                self.end_run(args["run"].as_u64().unwrap_or(0));
+                Ok(Value::Null)
+            }
             // What may spoil the first label of a run through `pages`.
             "print_check" => {
                 let pages: Vec<usize> = args["pages"].as_array().map(|a| a.iter().filter_map(Value::as_u64).map(|n| n as usize).collect()).unwrap_or_default();
@@ -873,10 +877,15 @@ mod tests {
         let (mut e, _dir) = engine("parts");
         e.call("create", &json!({ "width": 40, "height": 20, "series": 230, "name": "Run" })).unwrap();
         e.call("add", &json!({ "kind": "serial", "keep_series": true })).unwrap();
-        for (language, parts) in [("tspl", 3), ("zpl", 3)] {
+        for (language, counts) in [("tspl", [100, 100, 30]), ("zpl", [100, 100, 30])] {
+            let parts = counts.len();
             let mut job = json!({ "language": language, "dpi": 203, "pages": (0..230).collect::<Vec<_>>(), "copies": 2 });
-            assert_eq!(e.call("print_parts", &job).unwrap(), parts, "{language}");
+            let started = e.call("print_start", &job).unwrap();
+            assert_eq!(started["labels"], json!(counts), "{language}");
             let whole = e.encode(&job).unwrap();
+            job["run"] = started["run"].clone();
+            // Changing the label now is for the next print, not for this one.
+            e.update(0, &json!({ "content": "Changed" })).unwrap();
             let mut sent = Vec::new();
             for part in 0..parts {
                 job["part"] = json!(part);
@@ -888,13 +897,23 @@ mod tests {
             assert_eq!((count(&whole, mark), count(&sent, mark)), (230, 230), "{language}");
             job["part"] = json!(parts);
             assert!(e.encode(&job).is_err(), "there is no part after the last");
+            assert!(whole.ends_with(&sent[sent.len() - 2000..]), "{language}: the last labels are as they were at the start");
+            e.call("print_end", &json!({ "run": started["run"] })).unwrap();
+            job["part"] = json!(0);
+            assert!(e.encode(&job).is_err(), "it is over");
+            e.update(0, &json!({ "content": "{{count:n,001}}" })).unwrap();
         }
         // A record that cannot print stops the whole run before its first part.
         e.call("create", &json!({ "width": 40, "height": 20, "name": "Codes" })).unwrap();
         let rows: Vec<Value> = (0..150).map(|i| json!([if i == 140 { "é".into() } else { format!("{i:03}") }])).collect();
         e.call("data_attach_value", &json!({ "data": { "name": "S", "headers": ["Code"], "rows": rows } })).unwrap();
         e.call("data_fields", &json!({ "barcode": "Code" })).unwrap();
-        let why = e.call("print_parts", &json!({ "language": "tspl", "dpi": 203, "pages": (0..150).collect::<Vec<_>>() })).unwrap_err();
+        let why = e.call("print_start", &json!({ "language": "tspl", "dpi": 203, "pages": (0..150).collect::<Vec<_>>() })).unwrap_err();
+        assert!(why.contains("141"), "{why}");
+        // One that is only too long for its box is found as well, not after 140 labels.
+        let rows: Vec<Value> = (0..150).map(|i| json!([if i == 140 { "8".repeat(400) } else { format!("{i:03}") }])).collect();
+        e.call("data_attach_value", &json!({ "data": { "name": "S", "headers": ["Code"], "rows": rows } })).unwrap();
+        let why = e.call("print_start", &json!({ "language": "tspl", "dpi": 203, "pages": (0..150).collect::<Vec<_>>() })).unwrap_err();
         assert!(why.contains("141"), "{why}");
     }
 

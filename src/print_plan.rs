@@ -13,6 +13,17 @@ pub fn part_size(width: f32, height: f32, dpi: u32, megabytes: usize) -> usize {
     (megabytes * 1_000_000 / (dots(width) * dots(height) * 4).max(1)).clamp(1, 250)
 }
 
+/// A part ends where a group of labels is cut, so cutting every so many goes on evenly.
+pub fn whole_groups(part: usize, output: &crate::print::Output, copies: u32) -> usize {
+    if output.finish != crate::print::Finish::Cut {
+        return part;
+    }
+    // Pages after which the labels come out as whole groups.
+    let every = output.cut_every.max(1) as usize;
+    let pages = (1..=every).find(|n| n * copies.max(1) as usize % every == 0).unwrap_or(every);
+    if pages <= part { part / pages * pages } else { part }
+}
+
 /// The records on `pages`, in order.
 fn rows_on(project: &Project, pages: &[usize]) -> Vec<usize> {
     let per_page = project.grid.count().max(1);
@@ -169,6 +180,10 @@ mod tests {
         assert_eq!(part_size(101.6, 152.4, 203, 256), 64);
         assert_eq!(part_size(50., 25., 203, 256), 250);
         assert_eq!(part_size(300., 1000., 600, 64), 1);
+        // Cut every 7: a part holds whole groups of 7 labels.
+        let cut = |cut_every| crate::print::Output { finish: crate::print::Finish::Cut, cut_every, ..Default::default() };
+        assert_eq!((whole_groups(100, &cut(7), 1), whole_groups(100, &cut(6), 4), whole_groups(20, &cut(50), 1)), (98, 99, 20));
+        assert_eq!(whole_groups(100, &Default::default(), 1), 100);
     }
 
     #[test]

@@ -140,13 +140,13 @@ pub fn check(project: &Project, row: usize, font: &FontArc) -> Vec<Warning> {
             warn(format!("{name} is cut off: its box is too small for the words"));
         }
         // The number printed under a code may be wider than its bars, and may stand anywhere.
-        let bars = matches!(e.kind, Kind::Barcode | Kind::Qr).then(|| Ink::of(project, ink.index, &Element { human_readable: false, ..e.clone() }, row, font)).flatten();
+        let bars = (e.human_readable && matches!(e.kind, Kind::Barcode | Kind::Qr)).then(|| Ink::of(project, ink.index, &Element { human_readable: false, ..e.clone() }, row, font)).flatten();
         let ink = bars.as_ref().unwrap_or(ink);
         // Clear space a scanner needs around the code, in millimetres.
         let (clear, bar) = match e.kind {
             Kind::Barcode => {
                 let modules = render::barcode_modules(&e.barcode_format, &content).unwrap_or(100) as f32;
-                let bar = (if matches!(e.rotation, 90 | 270) { ink.bottom - ink.top } else { ink.right - ink.left }) / modules;
+                let bar = (if matches!(e.rotation % 360, 90 | 270) { ink.bottom - ink.top } else { ink.right - ink.left }) / modules;
                 (bar * if e.barcode_format.is_2d() { 1. } else { 5. }, Some(bar))
             }
             Kind::Qr => {
@@ -162,7 +162,7 @@ pub fn check(project: &Project, row: usize, font: &FontArc) -> Vec<Warning> {
         if words && over > 0.4 {
             continue;
         }
-        let turned = matches!(e.rotation, 90 | 270);
+        let turned = matches!(e.rotation % 360, 90 | 270);
         // Bars need room at their ends only; square codes all round.
         let (dx, dy) = match e.kind {
             Kind::Barcode if !e.barcode_format.is_2d() => if turned { (0., clear) } else { (clear, 0.) },

@@ -38,6 +38,20 @@ pub struct Engine {
     pub(crate) cache: PathBuf,
     /// Unsaved work, written while editing: the system may close the app at any time.
     draft: PathBuf,
+    /// Prints under way, as they were when they started.
+    runs: Vec<Run>,
+    last_run: u64,
+}
+
+/// What a print makes, kept from its first part to its last: editing the label meanwhile
+/// changes nothing on the labels still to come.
+#[derive(Clone)]
+struct Run {
+    id: u64,
+    project: Project,
+    pages: Vec<usize>,
+    copies: u32,
+    alignment: bool,
 }
 
 fn meta_json(m: &Meta, library: &Library) -> Value {
@@ -95,6 +109,8 @@ impl Engine {
             doc: None,
             cache: cache.to_path_buf(),
             draft: files.join("draft.json"),
+            runs: Vec::new(),
+            last_run: 0,
         })
     }
 
@@ -537,7 +553,10 @@ impl Engine {
 
     /// The label a job prints, filled in, with its pages, copies and whether it is the
     /// alignment sheet.
-    fn run_of(&self, opts: &Value) -> Result<(Project, Vec<usize>, u32, bool), String> {
+    fn run_of(&self, opts: &Value) -> Result<Run, String> {
+        if let Some(id) = opts.get("run").and_then(Value::as_u64) {
+            return self.runs.iter().find(|r| r.id == id).cloned().ok_or_else(|| "This print is over. Start it again".into());
+        }
         // A job from another device brings its own label (with its data and pictures);
         // the label open here is left alone.
         let sent = match opts.get("project") {
@@ -587,10 +606,10 @@ impl Engine {
         };
         // A copies column prints each record its own number of times (0 skips it).
         if alignment {
-            return Ok((p.clone(), list, copies, true));
+            return Ok(Run { id: 0, project: p.clone(), pages: list, copies, alignment: true });
         }
         let (filled, pages) = label_studio::print_plan::expand(p, &list)?;
-        Ok((filled, pages, copies, false))
+        Ok(Run { id: 0, project: filled, pages, copies, alignment: false })
     }
 
     /// Pages in one part of a job. Label makers over Bluetooth get few, so Stop acts soon.
@@ -600,19 +619,39 @@ impl Engine {
             "tspl" | "zpl" | "escpos" | "ipp" => 100,
             _ => 20,
         };
-        label_studio::print_plan::part_size(p.width, p.height, dpi, 64).min(most)
+        let output = opts.get("output").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+        let copies = opts.get("copies").and_then(Value::as_u64).unwrap_or(1) as u32;
+        label_studio::print_plan::whole_groups(label_studio::print_plan::part_size(p.width, p.height, dpi, 64).min(most), &output, copies)
     }
 
-    /// How many parts a job goes out in; `encode` with `part` makes each. A phone sends a long
-    /// run part by part: it can be stopped, and it never fills the memory. The whole run is
+    /// Starts a print that goes out in parts: its number, and the labels in each part (before
+    /// copies). `encode` with `run` and `part` makes each; `end_run` lets it go. A phone sends a
+    /// long run part by part: it can be stopped, and it never fills the memory. The whole run is
     /// checked here, before the first part goes out.
-    pub fn parts(&self, opts: &Value) -> Result<usize, String> {
-        let (p, list, _, alignment) = self.run_of(opts)?;
-        let parts = list.len().div_ceil(Self::part_size(&p, opts)).max(1);
+    pub fn start_run(&mut self, opts: &Value) -> Result<(u64, Vec<usize>), String> {
+        let run = self.run_of(opts)?;
+        let (p, list, alignment) = (&run.project, &run.pages, run.alignment);
+        let dpi = opts.get("dpi").and_then(Value::as_f64).unwrap_or(203.).clamp(100., 600.) as f32;
+        let size = Self::part_size(p, opts);
+        let parts = list.len().div_ceil(size).max(1);
         if parts > 1 && !alignment {
-            render::check_rows(&p, &list)?;
+            render::check_rows(p, Calibration::default(), dpi, &self.font, list)?;
         }
-        Ok(parts)
+        // A sheet’s last row may hold fewer labels.
+        let within = |n: usize| (n * size).min(list.len());
+        let labels = (0..parts).map(|n| if alignment { 1 } else { label_studio::print_plan::totals(p, &list[within(n)..within(n + 1)]).1 }).collect();
+        self.last_run += 1;
+        // One left behind (the app was closed in the middle) makes room for the next.
+        if self.runs.len() >= 4 {
+            self.runs.remove(0);
+        }
+        self.runs.push(Run { id: self.last_run, ..run });
+        Ok((self.last_run, labels))
+    }
+
+    /// The print is over: sent, stopped or failed.
+    pub fn end_run(&mut self, id: u64) {
+        self.runs.retain(|r| r.id != id);
     }
 
     /// A complete print job in the printer's language.
@@ -621,12 +660,12 @@ impl Engine {
     /// indexes), `darkness`, `speed`, `flip`, `offset_x`/`offset_y` (mm), `max_width_mm`
     /// (print-head width; wider labels are cropped around the centre, as the media is
     /// centred on the head), `alignment` (print the numbered ruler instead).
-    /// With `part` (from 0) only that part of the job; see `parts`.
+    /// With `run` and `part` (from 0) only that part of a print; see `start_run`.
     pub fn encode(&self, opts: &Value) -> Result<Vec<u8>, String> {
         let num = |k: &str, d: f64| opts.get(k).and_then(Value::as_f64).unwrap_or(d);
         let dpi = num("dpi", 203.).clamp(100., 600.) as u32;
-        let (p, list, copies, alignment) = self.run_of(opts)?;
-        let p = &p;
+        let Run { project, pages: list, copies, alignment, .. } = self.run_of(opts)?;
+        let p = &project;
         let (before, list, more) = match opts.get("part").and_then(Value::as_u64) {
             Some(part) => {
                 let size = Self::part_size(p, opts);

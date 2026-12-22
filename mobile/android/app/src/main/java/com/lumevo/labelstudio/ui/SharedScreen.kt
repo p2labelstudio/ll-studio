@@ -75,7 +75,7 @@ private fun whoText(access: List<String>?) = when (access?.size) {
 private suspend fun AppState.sharedItems(): JSONObject? =
     Engine.cloud("call", JSONObject().put("kind", "query").put("path", "workspace:items").put("args", JSONObject()))
         .onFailure { e ->
-            say(if (e.message?.contains("Could not find public function") == true) "This server needs an update to share items with a team." else e.message ?: "Could not load the shared items", true)
+            say(if (e.message?.contains("does not have this yet") == true) "This server needs an update to share items with a team." else e.message ?: "Could not load the shared items", true)
         }
         .getOrNull()?.let(::JSONObject)
 

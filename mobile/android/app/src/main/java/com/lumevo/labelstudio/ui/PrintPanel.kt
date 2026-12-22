@@ -328,14 +328,25 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
             problem?.let { Text(it, color = pal.danger, modifier = Modifier.padding(bottom = 6.dp)) }
             // What may spoil the label. It never stops the print; a tap opens the object.
             var warnings by remember { mutableStateOf<List<Pair<Int, String>>>(emptyList()) }
-            LaunchedEffect(info, s.range, s.from, s.to, s.page, s.answers.toMap()) { warnings = s.checkLabel(info) }
-            warnings.take(2).forEach { (element, text) ->
-                Text(
-                    text, color = pal.warning, style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Show it") { s.selected = element; s.editing = true }.heightIn(min = 44.dp).padding(vertical = 6.dp),
-                )
+            LaunchedEffect(info, s.range, s.from, s.to, s.page, s.answers.toMap()) {
+                // Not at every key of an answer being typed.
+                kotlinx.coroutines.delay(250)
+                warnings = s.checkLabel(info)
             }
-            if (warnings.size > 2) Text("and ${warnings.size - 2} more to check", color = pal.warning, style = MaterialTheme.typography.bodySmall)
+            var all by remember(info.id) { mutableStateOf(false) }
+            val many = warnings.size > 3 && !all
+            (if (many) warnings.take(2) else warnings).forEach { (element, text) ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Show it") { s.selected = element; s.editing = true }.heightIn(min = 44.dp).padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Ic(R.drawable.ic_alert, null, Modifier.size(16.dp), tint = pal.warning)
+                    Spacer(Modifier.width(8.dp))
+                    Text(text, Modifier.weight(1f), color = pal.warning, style = MaterialTheme.typography.bodySmall)
+                    Ic(R.drawable.ic_chevron_right, null, Modifier.size(16.dp), tint = pal.warning)
+                }
+            }
+            if (many) TextButton({ all = true }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("Show ${warnings.size - 2} more", color = pal.warning, style = MaterialTheme.typography.bodySmall) }
             val what = when {
                 info.pages <= 1 -> T("Print")
                 s.range == Range.Current -> "Print $unit ${s.page + 1}"
@@ -349,7 +360,8 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                 enabled = !s.printing && (p == null || labels > 0 && problem == null),
                 modifier = Modifier.fillMaxWidth().tour(s, "print").heightIn(min = 56.dp),
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill),
+                // The percentage stays easy to read while the button rests.
+                colors = if (s.printing) ButtonDefaults.buttonColors(disabledContainerColor = pal.raised, disabledContentColor = pal.text) else ButtonDefaults.buttonColors(containerColor = pal.accentFill),
             ) {
                 if (s.printing) {
                     Text(s.remoteStage ?: "Sending… ${(s.progress * 100).roundToInt()}%", maxLines = 1, overflow = TextOverflow.Ellipsis)

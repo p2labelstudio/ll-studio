@@ -293,13 +293,15 @@ fn busy(reply: &Value) -> bool {
 /// Sign-up and sign-in before the address is confirmed: the account waits for the emailed link.
 pub const VERIFY_EMAIL: &str = "Check your inbox: we sent you a link to confirm your email. Open it, then sign in here.";
 
+/// The server does not know a call: it is older than the app.
+pub const NOT_THERE_YET: &str = "This server is older than the app and does not have this yet. Update the server, then try again.";
+
 /// Words for a fault inside the server. Its own message is never shown as it is: it repeats
 /// what was sent, a password included.
 fn fault(message: &str) -> String {
     // The caller may do without what an older server does not have yet.
-    if let Some(at) = message.find("Could not find public function") {
-        let what = message[at..].lines().next().unwrap_or_default();
-        return format!("This server is older than the app. Update the server, then try again. ({what})");
+    if message.contains("Could not find public function") {
+        return NOT_THERE_YET.into();
     }
     if message.contains("ArgumentValidationError") {
         return "This server is older than the app and does not understand it. Update the server, then try again. Nothing was changed.".into();
@@ -816,7 +818,7 @@ impl Cloud {
         // Each call moves up to 50 documents of each kind of source.
         for _ in 0..2000 {
             let reply = match self.call(http, "mutation", "workspace:open", json!({ "token": self.state.token })) {
-                Err(e) if e.contains("Could not find public function") => return Ok(None),
+                Err(e) if e == NOT_THERE_YET => return Ok(None),
                 other => other?,
             };
             if !reply["more"].as_bool().unwrap_or(false) {
@@ -1379,7 +1381,7 @@ mod tests {
         assert!(shown.contains("older than the app") && !shown.contains("throwaway") && !shown.contains("example.com"), "{shown}");
         let shown = fault("[Request ID: 6102bc50fc5f0bf0] Server Error\nUncaught Error: password \"x1\"");
         assert!(shown.contains("6102bc50fc5f0bf0") && !shown.contains("x1"), "{shown}");
-        assert!(fault("Could not find public function for 'workspace:open'.").contains("Could not find public function"));
+        assert_eq!(fault("Could not find public function for 'x'. Sent: password x1"), NOT_THERE_YET);
         assert!(!fault("").is_empty());
     }
 

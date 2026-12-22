@@ -1278,20 +1278,27 @@ fn fill_rect(layer: &mut RgbaImage, x: u32, y: u32, w: u32, h: u32) {
     }
 }
 
-/// Whether every page can print, without drawing it: its fields have values and its codes can
-/// be made. Quick enough for thousands of records before the first one goes out.
-pub fn check_rows(p: &Project, pages: &[usize]) -> Result<(), String> {
+/// Whether every page can print, before the first one goes out: its fields have values, and
+/// its codes and pictures can be drawn at this resolution. Texts always can.
+pub fn check_rows(p: &Project, c: Calibration, dpi: f32, font: &FontArc, pages: &[usize]) -> Result<(), String> {
+    let check = |e: &Element, page: usize| -> Result<(), String> {
+        if matches!(e.kind, Kind::Text | Kind::Time) {
+            return resolved_content(p, e, page).map(|_| ()).map_err(|why| format!("{}: {why}", display_name(e)));
+        }
+        element_bitmap(p, e, page, dpi, c, font).map(|_| ())
+    };
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16);
     for e in p.elements.iter().filter(|e| e.visible && e.printable) {
         // The same on every label: once is enough.
         let rows = if e.content.contains("{{") { pages } else { &pages[..pages.len().min(1)] };
-        for page in rows {
-            let checked = resolved_content(p, e, *page).and_then(|content| match (&e.kind, content) {
-                (Kind::Barcode, Some(c)) => barcode_matrix(&e.barcode_format, &c).map(|_| ()),
-                (Kind::Qr, Some(c)) => qr_code(e, &c).map(|_| ()),
-                _ => Ok(()),
-            });
-            checked.map_err(|why| format!("Page {}: {}: {why}", page + 1, display_name(e)))?;
-        }
+        let results: Vec<Result<(), String>> = std::thread::scope(|scope| {
+            let parts: Vec<_> = rows
+                .chunks(rows.len().div_ceil(threads).max(1))
+                .map(|part| scope.spawn(move || part.iter().try_for_each(|page| check(e, *page).map_err(|why| format!("Page {}: {why}", page + 1)))))
+                .collect();
+            parts.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("Checking the labels failed".into()))).collect()
+        });
+        results.into_iter().collect::<Result<(), String>>()?;
     }
     Ok(())
 }
