@@ -293,6 +293,27 @@ fn busy(reply: &Value) -> bool {
 /// Sign-up and sign-in before the address is confirmed: the account waits for the emailed link.
 pub const VERIFY_EMAIL: &str = "Check your inbox: we sent you a link to confirm your email. Open it, then sign in here.";
 
+/// Words for a fault inside the server. Its own message is never shown as it is: it repeats
+/// what was sent, a password included.
+fn fault(message: &str) -> String {
+    // The caller may do without what an older server does not have yet.
+    if let Some(at) = message.find("Could not find public function") {
+        let what = message[at..].lines().next().unwrap_or_default();
+        return format!("This server is older than the app. Update the server, then try again. ({what})");
+    }
+    if message.contains("ArgumentValidationError") {
+        return "This server is older than the app and does not understand it. Update the server, then try again. Nothing was changed.".into();
+    }
+    let id = message
+        .split_once("Request ID: ")
+        .and_then(|(_, rest)| rest.split(']').next())
+        .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()));
+    match id {
+        Some(id) => format!("The sync service had a problem. Try again in a moment. (Request ID {id})"),
+        None => "The sync service had a problem. Try again in a moment.".into(),
+    }
+}
+
 fn friendly(code: &str) -> String {
     match code {
         "signed_out" => "You are signed out. Sign in again to sync.",
@@ -522,10 +543,7 @@ impl Public {
         }
         Err(match reply["errorData"].as_str() {
             Some(code) => friendly(code),
-            None => format!(
-                "Sync service: {}",
-                reply["errorMessage"].as_str().unwrap_or("unknown error")
-            ),
+            None => fault(reply["errorMessage"].as_str().unwrap_or_default()),
         })
     }
 }
@@ -1354,6 +1372,17 @@ impl Http for UreqHttp {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_server_fault_never_repeats_what_was_sent() {
+        let raw = "[Request ID: 6102bc50fc5f0bf0] Server Error\nArgumentValidationError: Object contains extra field `name` that is not in the validator.\n\nObject: {email: \"a@example.com\", password: \"throwaway-pass-1\"}";
+        let shown = fault(raw);
+        assert!(shown.contains("older than the app") && !shown.contains("throwaway") && !shown.contains("example.com"), "{shown}");
+        let shown = fault("[Request ID: 6102bc50fc5f0bf0] Server Error\nUncaught Error: password \"x1\"");
+        assert!(shown.contains("6102bc50fc5f0bf0") && !shown.contains("x1"), "{shown}");
+        assert!(fault("Could not find public function for 'workspace:open'.").contains("Could not find public function"));
+        assert!(!fault("").is_empty());
+    }
+
     #[test]
     fn a_device_on_a_server_that_moved_here_comes_back_signed_in() {
         let dir = std::env::temp_dir().join(format!("ll-moved-{}", std::process::id()));

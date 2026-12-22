@@ -332,7 +332,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
             warnings.take(2).forEach { (element, text) ->
                 Text(
                     text, color = pal.warning, style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Show it") { s.selected = element; s.editing = true }.padding(vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Show it") { s.selected = element; s.editing = true }.heightIn(min = 44.dp).padding(vertical = 6.dp),
                 )
             }
             if (warnings.size > 2) Text("and ${warnings.size - 2} more to check", color = pal.warning, style = MaterialTheme.typography.bodySmall)

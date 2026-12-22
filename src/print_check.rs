@@ -126,13 +126,16 @@ pub fn check(project: &Project, row: usize, font: &FontArc) -> Vec<Warning> {
     for ink in &inks {
         let e = &project.elements[ink.index];
         let content = render::resolved_content(project, e, row).ok().flatten().unwrap_or_default();
+        let kind = if e.kind == Kind::Qr { "QR code" } else { "barcode" };
         let name = called(e, &content);
+        // A code says little by its content alone.
+        let whole = if matches!(e.kind, Kind::Barcode | Kind::Qr) { format!("The {kind} {name}") } else { name.clone() };
         let mut warn = |text: String| out.push(Warning { element: ink.index, text });
         // Shapes and pictures are often meant to bleed off the edge; words and codes never are.
         let words = !matches!(e.kind, Kind::Rectangle | Kind::Line | Kind::Image | Kind::Logo);
         let over = [-ink.left, -ink.top, ink.right - project.width, ink.bottom - project.height].into_iter().fold(0f32, f32::max);
         if words && over > 0.4 {
-            warn(format!("{name} runs {over:.1} mm off the label"));
+            warn(format!("{whole} runs {over:.1} mm off the label"));
         } else if cut_by_its_box(e, &content, font) {
             warn(format!("{name} is cut off: its box is too small for the words"));
         }
@@ -153,7 +156,6 @@ pub fn check(project: &Project, row: usize, font: &FontArc) -> Vec<Warning> {
             }
             _ => continue,
         };
-        let kind = if e.kind == Kind::Qr { "QR code" } else { "barcode" };
         if bar.is_some_and(|b| b < 0.17) {
             warn(format!("The {kind} {name} is very fine and may not scan. Make it larger"));
         }

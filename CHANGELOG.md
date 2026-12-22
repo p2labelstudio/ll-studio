@@ -12,6 +12,8 @@ Long runs print steadily and can be stopped, and the app warns before a label is
 - **Long runs go out in parts,** on the PC and the phone. Thousands of labels need no more memory than a few dozen, and the whole run is checked before the first label prints.
 - **Stop on the phone.** A long print can be stopped between parts. The app says how many labels were sent, and only those are counted.
 - **Zebra printers get much smaller jobs,** so labels start sooner over Bluetooth and slow networks. If a printer prints rubbish from them, turn on “Plain picture data” in its settings, or “Reliable sending” on the phone.
+- **Ready-made labels scan on every printer.** Eighteen of them, mostly small jewellery and price labels, had bars too fine for an ordinary printer.
+- **A server’s own error text is no longer shown.** With a server older than the app, it could repeat what you had just typed. You now see what to do instead.
 - **Printer files** hold as many labels as you like, and picture exports no longer fill the memory.
 
 ## 0.9.8 (2026-12-23)
