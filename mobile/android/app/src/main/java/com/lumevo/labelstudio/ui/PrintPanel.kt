@@ -355,7 +355,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                 else -> "Print ${unit}s ${s.from}–${s.to}"
             }
             // Stays until the next print, so nobody prints the same labels twice by mistake.
-            s.cutShort?.let { Text("Last print: $it.", color = pal.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp)) }
+            s.cutShort?.let { Text(it, color = pal.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp)) }
             val total = labels * s.copies
             Button(
                 // Without a printer this is the way to one, and says so.
@@ -390,7 +390,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                     // A print another device has started can only be stopped there.
                     if (s.remoteStage == null || s.remoteWaits) {
                         val asked = s.stopping || s.cancelRemote
-                        TextButton({ s.stopPrint() }, enabled = !asked) { Text(T(if (asked) "Stopping…" else if (s.remoteStage != null) "Cancel" else "Stop")) }
+                        TextButton({ s.stopPrint() }, enabled = !asked) { Text(if (s.remoteStage == null) T(if (asked) "Stopping…" else "Stop") else if (asked) "Cancelling…" else T("Cancel")) }
                     }
                 }
             }

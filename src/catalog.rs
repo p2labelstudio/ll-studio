@@ -252,7 +252,8 @@ impl Sheet {
     }
     fn qr(&mut self, s: &str, x: f32, y: f32, side: f32) -> &mut Element {
         let mut e = Element::new(Kind::Qr, s, x, y, side.max(5.), side.max(5.));
-        e.qr_margin = 1;
+        // The clear space the standard asks for belongs to the code.
+        e.qr_margin = 4;
         self.push(e)
     }
     fn hline(&mut self, x: f32, y: f32, w: f32) -> &mut Element {
@@ -434,7 +435,7 @@ fn parcel_wide(s: &mut Sheet) {
     let (m, iw, ih) = (s.m, s.iw(), s.ih());
     s.frame();
     let x = m * 1.4;
-    let left = iw * 0.58;
+    let left = iw * 0.53;
     s.band("SHIP TO", x, m * 1.4, left * 0.4, ih * 0.11);
     s.bold("Recipient name", x, m + ih * 0.18, left, ih * 0.13);
     s.para(
@@ -452,12 +453,12 @@ fn parcel_wide(s: &mut Sheet) {
         left,
         ih * 0.09,
     );
-    s.vline(m + iw * 0.62, m, ih);
-    let rx = m + iw * 0.65;
-    let rw = iw * 0.33;
+    s.vline(m + iw * 0.57, m, ih);
+    let rx = m + iw * 0.6;
+    let rw = iw * 0.38;
     s.text("Order", rx, m + ih * 0.04, rw, ih * 0.08);
     s.bold("OD-000123", rx, m + ih * 0.13, rw, ih * 0.13);
-    s.code128("OD000123", rx, m + ih * 0.32, rw, ih * 0.4);
+    s.code128("OD000123", rx + iw * 0.01, m + ih * 0.32, rw, ih * 0.4);
     s.band("PREPAID", rx, m + ih * 0.78, rw, ih * 0.16);
 }
 
@@ -597,7 +598,7 @@ fn shelf_edge(s: &mut Sheet) {
     let (m, iw, ih) = (s.m, s.iw(), s.ih());
     s.bold("Product name 500 g", m, m, iw * 0.6, ih * 0.34);
     s.text("₹ 39.80 / 100 g", m, m + ih * 0.4, iw * 0.6, ih * 0.22);
-    s.code128("100234", m, m + ih * 0.66, iw * 0.42, ih * 0.34)
+    s.code128("100234", m + iw * 0.04, m + ih * 0.66, iw * 0.42, ih * 0.34)
         .human_readable = false;
     s.heading("₹ 199", m + iw * 0.62, m, iw * 0.38, ih);
 }
@@ -733,12 +734,12 @@ fn jewel_tail(s: &mut Sheet) {
         let x = m + half + iw * 0.03;
         let half = iw * 0.53;
         s.code128("4501", x, m, half, ih * 0.56).human_readable = false;
-        s.centre("RNG 4501", x, m + ih * 0.64, half, ih * 0.32);
+        s.centre("4501", x, m + ih * 0.64, half, ih * 0.32);
     } else {
         s.heading("22K 916", m, m, iw, ih * 0.16);
         let side = (ih * 0.3).min(iw);
         s.qr("RNG-4501", m + (iw - side) / 2., m + ih * 0.2, side);
-        s.centre("RNG 4501", m, m + ih * 0.54, iw, ih * 0.13);
+        s.centre("RNG-4501", m, m + ih * 0.54, iw, ih * 0.13);
         s.text("G.Wt 3.450", m, m + ih * 0.7, iw, ih * 0.13);
         s.text("N.Wt 3.280", m, m + ih * 0.85, iw, ih * 0.13);
     }
@@ -1041,15 +1042,15 @@ fn location(s: &mut Sheet) {
 
 fn location_arrow(s: &mut Sheet) {
     let (m, iw, ih) = (s.m, s.iw(), s.ih());
-    let side = ih.min(iw * 0.25);
+    let side = ih.min(iw * 0.18);
     s.shape(ShapeKind::Arrow, m, m + (ih - side) / 2., side, side, true)
         .rotation = 270;
-    s.heading("B-12-04", m + side + m, m, iw * 0.5, ih);
+    s.heading("B-12-04", m + side + m, m, iw * 0.42, ih);
     s.code128(
-        "1204",
-        m + side + iw * 0.54,
+        "B1204",
+        m + side + iw * 0.5,
         m + ih * 0.1,
-        iw * 0.44 - side,
+        iw * 0.46 - side,
         ih * 0.8,
     );
 }
@@ -1082,7 +1083,7 @@ fn material(s: &mut Sheet) {
     s.text("Material: Steel 8.8", m, m + ih * 0.3, iw * 0.56, ih * 0.17);
     s.text("Qty: 500 pcs", m, m + ih * 0.5, iw * 0.56, ih * 0.17);
     s.text("Bin: C-07", m, m + ih * 0.7, iw * 0.56, ih * 0.17);
-    s.code128("006030", m + iw * 0.6, m + ih * 0.32, iw * 0.4, ih * 0.62);
+    s.code128("006030", m + iw * 0.6, m + ih * 0.32, iw * 0.36, ih * 0.62);
 }
 
 fn batch(s: &mut Sheet) {

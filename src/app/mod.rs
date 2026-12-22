@@ -1829,6 +1829,7 @@ impl eframe::App for App {
                     &done.name,
                     &format!("{} (sent from {})", done.printer, done.from),
                     None,
+                    done.labels,
                 );
                 self.say(
                     format!(
@@ -1843,7 +1844,6 @@ impl eframe::App for App {
                     true,
                 );
             }
-            let _ = done.labels;
         }
         if let Some((error, text)) = self.print.poll(ctx) {
             if !error {
@@ -1857,6 +1857,7 @@ impl eframe::App for App {
                     &self.doc.project.name,
                     &printer,
                     self.doc.library_id.as_deref(),
+                    self.print.job_labels as usize,
                 );
             }
             self.say(text, error);

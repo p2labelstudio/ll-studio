@@ -561,7 +561,7 @@ impl Engine {
             "qr" => {
                 let side = fit(w.min(h) * 0.6, w.min(h));
                 let mut e = Element::new(Kind::Qr, content.unwrap_or("https://example.com"), 0., 0., side, side);
-                e.qr_margin = 1;
+                e.qr_margin = 4;
                 e
             }
             "rect" => shape(ShapeKind::Rectangle, 0.7),

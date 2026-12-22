@@ -1,6 +1,6 @@
 //! A look at the label before it prints: things that waste a roll. It only warns, and
 //! names the object, so the person decides.
-use crate::model::{Calibration, Element, Kind, Project, ShapeKind};
+use crate::model::{BarcodeFormat, Calibration, Element, Kind, Project, ShapeKind};
 use crate::render;
 use ab_glyph::FontArc;
 
@@ -54,15 +54,22 @@ impl Ink {
         })
     }
 
-    /// Whether this object prints anything between the given edges (mm).
-    fn prints_in(&self, left: f32, top: f32, right: f32, bottom: f32) -> bool {
+    /// Whether this object prints anything between the given edges (mm) that `over`, drawn on
+    /// top of it, does not hide with its own white.
+    fn prints_in(&self, [left, top, right, bottom]: [f32; 4], over: Option<&Ink>) -> bool {
         if self.right <= left || self.left >= right || self.bottom <= top || self.top >= bottom {
             return false;
         }
         let px = |mm: f32| (mm * DPI / 25.4).round() as i64;
         let (w, h) = (i64::from(self.image.width()), i64::from(self.image.height()));
         let xs = (px(left) - self.x).clamp(0, w)..(px(right) - self.x).clamp(0, w);
-        ((px(top) - self.y).clamp(0, h)..(px(bottom) - self.y).clamp(0, h)).any(|y| xs.clone().any(|x| dark(self.image.get_pixel(x as u32, y as u32))))
+        let hidden = |x: i64, y: i64| {
+            over.is_some_and(|o| {
+                let (x, y) = (x + self.x - o.x, y + self.y - o.y);
+                x >= 0 && y >= 0 && x < i64::from(o.image.width()) && y < i64::from(o.image.height()) && o.image.get_pixel(x as u32, y as u32)[3] > 250
+            })
+        };
+        ((px(top) - self.y).clamp(0, h)..(px(bottom) - self.y).clamp(0, h)).any(|y| xs.clone().any(|x| dark(self.image.get_pixel(x as u32, y as u32)) && !hidden(x, y)))
     }
 }
 
@@ -122,6 +129,22 @@ fn cut_by_its_box(e: &Element, content: &str, font: &FontArc) -> bool {
     rows(&plain) + 2 < room
 }
 
+/// The clear space a code needs before its first bar and after its last, in bars' widths.
+fn quiet_zone(format: &BarcodeFormat) -> (f32, f32) {
+    match format {
+        BarcodeFormat::Ean13 => (11., 7.),
+        BarcodeFormat::Ean8 => (7., 7.),
+        BarcodeFormat::UpcA => (9., 9.),
+        BarcodeFormat::UpcE => (9., 7.),
+        BarcodeFormat::Msi | BarcodeFormat::Plessey => (12., 12.),
+        // DataBar and Aztec need none; a little keeps them apart from other print.
+        BarcodeFormat::DataBar | BarcodeFormat::DataBarLimited | BarcodeFormat::DataBarExpanded | BarcodeFormat::Aztec => (1., 1.),
+        BarcodeFormat::DataMatrix | BarcodeFormat::Gs1DataMatrix | BarcodeFormat::MicroPdf417 | BarcodeFormat::MaxiCode => (1., 1.),
+        BarcodeFormat::Pdf417 => (2., 2.),
+        _ => (10., 10.),
+    }
+}
+
 /// What may spoil page `row`, at most one warning per object and kind.
 pub fn check(project: &Project, row: usize, font: &FontArc) -> Vec<Warning> {
     let inks: Vec<Ink> = (0..project.elements.len())
@@ -147,43 +170,52 @@ pub fn check(project: &Project, row: usize, font: &FontArc) -> Vec<Warning> {
         }
         // The number printed under a code may be wider than its bars, and may stand anywhere.
         let bars = (e.human_readable && matches!(e.kind, Kind::Barcode | Kind::Qr)).then(|| Ink::of(project, ink.index, &Element { human_readable: false, ..e.clone() }, row, font)).flatten();
+        let drawn = ink;
         let ink = bars.as_ref().unwrap_or(ink);
-        // Clear space a scanner needs around the code, in millimetres.
-        let (clear, bar) = match e.kind {
+        // Clear space a scanner needs before and after the code, in millimetres.
+        let (before, after, bar) = match e.kind {
             Kind::Barcode => {
                 let modules = render::barcode_modules(&e.barcode_format, &content).unwrap_or(100) as f32;
                 let bar = (if matches!(e.rotation % 360, 90 | 270) { ink.bottom - ink.top } else { ink.right - ink.left }) / modules;
-                (bar * if e.barcode_format.is_2d() { 1. } else { 5. }, Some(bar))
+                let (before, after) = quiet_zone(&e.barcode_format);
+                (bar * before, bar * after, bar)
             }
             Kind::Qr => {
                 let modules = render::qr_code(e, &content).map_or(29, |c| c.width()) as f32;
                 let bar = (ink.right - ink.left) / modules;
-                (bar * 2., Some(bar))
+                (bar * 4., bar * 4., bar)
             }
             _ => continue,
         };
-        if bar.is_some_and(|b| b < 0.17) {
+        if bar < 0.17 {
             warn(format!("The {kind} {name} is very fine and may not scan. Make it larger"));
         }
         if words && over > 0.4 {
             continue;
         }
-        let turned = matches!(e.rotation % 360, 90 | 270);
-        // Bars need room at their ends only; square codes all round.
-        let (dx, dy) = match e.kind {
-            Kind::Barcode if !e.barcode_format.is_2d() => if turned { (0., clear) } else { (clear, 0.) },
-            _ => (clear, clear),
+        // Bars need room at their ends only; square codes all round. Left, top, right, bottom.
+        let room = match e.rotation % 360 {
+            _ if e.kind == Kind::Qr || e.barcode_format.is_2d() => [before; 4],
+            90 => [0., before, 0., after],
+            180 => [after, 0., before, 0.],
+            270 => [0., after, 0., before],
+            _ => [before, 0., after, 0.],
         };
-        let edge = [ink.left - dx, ink.top - dy, project.width - ink.right - dx, project.height - ink.bottom - dy];
-        if (dx > 0. && (edge[0] < -0.05 || edge[2] < -0.05)) || (dy > 0. && (edge[1] < -0.05 || edge[3] < -0.05)) {
-            warn(format!("The {kind} {name} is too close to the edge to scan well. Leave {clear:.1} mm"));
+        let free = [ink.left, ink.top, project.width - ink.right, project.height - ink.bottom];
+        // Half a dot is lost when bars become whole dots.
+        let short = room.iter().zip(free).filter(|(room, free)| **room > 0. && free + 0.07 < **room).map(|(room, _)| *room).fold(0f32, f32::max);
+        if short > 0. {
+            warn(format!("The {kind} {name} is too close to the edge to scan well. Leave {short:.1} mm, or make it smaller"));
         }
-        let near = inks.iter().filter(|o| o.index != ink.index).find(|o| o.prints_in(ink.left - dx, ink.top - dy, ink.right + dx, ink.bottom + dy));
+        let near = inks.iter().filter(|o| o.index != ink.index).find(|o| {
+            let around = [ink.left - room[0] + 0.07, ink.top - room[1], ink.right + room[2] - 0.07, ink.bottom + room[3]];
+            o.prints_in(around, (o.index < ink.index).then_some(drawn))
+        });
         if let Some(other) = near {
             let o = &project.elements[other.index];
             let text = render::resolved_content(project, o, row).ok().flatten().unwrap_or_default();
             let what = if matches!(o.kind, Kind::Rectangle) && matches!(o.shape, ShapeKind::Border(_)) { "The border".to_string() } else { called(o, &text) };
-            let over_it = other.prints_in(ink.left, ink.top, ink.right, ink.bottom);
+            let over_it = other.prints_in([ink.left, ink.top, ink.right, ink.bottom], None);
             warn(format!("{what} {} the {kind} {name}", if over_it { "prints over" } else { "is too close to" }));
         }
     }
@@ -217,6 +249,29 @@ mod tests {
             Element::new(Kind::Qr, "https://a.test", 22., 26., 11., 11.),
         ]);
         assert_eq!(texts(&p), Vec::<String>::new());
+    }
+
+    #[test]
+    fn codes_get_the_clear_space_their_kind_needs() {
+        let code = |format: BarcodeFormat, content: &str, x: f32| {
+            let mut e = Element::new(Kind::Barcode, content, x, 8., 40., 12.);
+            e.barcode_format = format;
+            e
+        };
+        let warned = |e: Element| texts(&label(vec![e])).iter().any(|t| t.contains("too close to the edge"));
+        // Bars of about half a millimetre: Code 128 wants five millimetres.
+        assert!(warned(code(BarcodeFormat::Code128, "12345678", 2.)));
+        assert!(!warned(code(BarcodeFormat::Code128, "12345678", 10.)));
+        // An EAN needs more room before its first bar than after its last.
+        assert!(!warned(code(BarcodeFormat::Ean13, "8901234567890", 15.)) && warned(code(BarcodeFormat::Ean13, "8901234567890", 1.)));
+        let mut turned = code(BarcodeFormat::Ean13, "8901234567890", 15.);
+        turned.rotation = 180;
+        assert!(warned(Element { x: 19., ..turned.clone() }) && !warned(Element { x: 5., ..turned }));
+        // A QR code hides what lies under its white margin; what lies on top prints over it.
+        let under = Element::new(Kind::Text, "Under", 22., 14., 10., 5.);
+        let qr = Element::new(Kind::Qr, "https://a.test", 18., 8., 20., 20.);
+        assert_eq!(texts(&label(vec![under.clone(), qr.clone()])), Vec::<String>::new());
+        assert!(texts(&label(vec![qr, under]))[0].contains("prints over"));
     }
 
     #[test]

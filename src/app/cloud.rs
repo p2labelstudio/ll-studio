@@ -600,11 +600,11 @@ impl CloudPanel {
     }
 
     /// Notes a finished print job in the shared history.
-    pub fn record_print(&mut self, label: &str, printer: &str, template: Option<&str>) {
+    pub fn record_print(&mut self, label: &str, printer: &str, template: Option<&str>, labels: usize) {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
-        let body = json!({ "name": label, "printer": printer, "labels": 1, "copies": 1, "time": now, "device": device_name(), "template": template.unwrap_or("") });
+        let body = json!({ "name": label, "printer": printer, "labels": labels.max(1), "copies": 1, "time": now, "device": device_name(), "template": template.unwrap_or("") });
         self.waiting.push((format!("h{now}"), body));
         if !self.busy() {
             self.refresh();

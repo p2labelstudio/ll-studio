@@ -705,17 +705,17 @@ impl PrintDialog {
                     // What may spoil the label. It never stops the print; a click shows the object.
                     let many = self.warnings.len() > 3 && !self.all_warnings;
                     // A long list scrolls, so the Print button stays in reach.
-                    egui::ScrollArea::vertical().id_salt("print-warnings").max_height(130.).auto_shrink([false, true]).show(ui, |ui| for w in self.warnings.iter().take(if many { 2 } else { usize::MAX }) {
+                    if !self.warnings.is_empty() { egui::ScrollArea::vertical().id_salt("print-warnings").max_height(130.).auto_shrink([false, true]).show(ui, |ui| for w in self.warnings.iter().take(if many { 2 } else { usize::MAX }) {
                         let link = ui.add(egui::Button::image_and_text(theme::icon_image(ui, "alert", 14., pal.warning), RichText::new(&w.text).color(pal.warning).small().underline()).frame(false).wrap());
                         theme::focus_ring(ui, &link);
                         if link.on_hover_text("Click to select it").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                             self.show_object = Some(w.element);
                         }
-                    });
+                    }); }
                     if many {
                         let more = ui.add(egui::Button::new(RichText::new(format!("Show {} more", self.warnings.len() - 2)).color(pal.warning).small().underline()).frame(false));
                         theme::focus_ring(ui, &more);
-                        self.all_warnings = more.clicked();
+                        self.all_warnings |= more.clicked();
                     }
                     let button = ui
                         .add_enabled_ui(enabled, |ui| {
@@ -1519,7 +1519,7 @@ pub(super) fn run_job(
     let parts = crate::print_plan::Parts::new(pages, copies, print::repeats(language), part, &profile.output);
     let total = parts.total();
     let _ = tx.send(Msg::Progress(0, total, "Preparing"));
-    if parts.count() > 1 {
+    if parts.count() > 1 && !calibration_sheet {
         render::check_rows(project, calibration, dpi as f32, font, pages).map_err(|e| format!("{e}. Nothing was sent."))?;
     }
     let stopped = |sent: usize| match sent {
