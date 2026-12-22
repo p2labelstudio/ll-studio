@@ -65,3 +65,15 @@ pub fn system_font_dirs() -> Vec<PathBuf> {
     }
     dirs
 }
+
+/// Opens a folder in the system's file manager.
+pub fn show_folder(dir: &std::path::Path) {
+    let program = match () {
+        _ if cfg!(windows) => "explorer",
+        _ if cfg!(target_os = "macos") => "open",
+        _ => "xdg-open",
+    };
+    if let Err(e) = std::process::Command::new(program).arg(dir).spawn() {
+        eprintln!("Could not open {}: {e}", dir.display());
+    }
+}

@@ -130,10 +130,9 @@ fn letters(s: &str) -> f32 {
     let mut rest = s;
     while let Some(start) = rest.find("{{") {
         n += rest[..start].chars().count() as f32;
-        let end = rest[start..]
-            .find("}}")
-            .map_or(rest.len(), |e| start + e + 2);
-        let field = &rest[start + 2..end.saturating_sub(2).max(start + 2)];
+        let inside = &rest[start + 2..];
+        let field = &inside[..inside.find("}}").unwrap_or(inside.len())];
+        let end = (start + 2 + field.len() + 2).min(rest.len());
         n += match field.split_once(':') {
             Some((name, format)) if name.starts_with("serial") => {
                 format.split('/').next().unwrap_or("").len() as f32

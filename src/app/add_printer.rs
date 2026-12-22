@@ -138,10 +138,10 @@ impl AddPrinter {
                 match self.tab {
                     Tab::Network => {
                         ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(&mut self.host).hint_text("IP address, e.g. 192.168.1.50").desired_width(260.));
-                            ui.add(egui::TextEdit::singleline(&mut self.port).hint_text("Port").desired_width(60.)).on_hover_text("Usually 9100");
+                            ui.add(egui::TextEdit::singleline(&mut self.host).hint_text(theme::hint(ui, "IP address, e.g. 192.168.1.50")).desired_width(260.));
+                            ui.add(egui::TextEdit::singleline(&mut self.port).hint_text(theme::hint(ui, "Port")).desired_width(60.)).on_hover_text("Usually 9100");
                         });
-                        ui.add(egui::TextEdit::singleline(&mut self.name).hint_text("Name (optional)").desired_width(330.));
+                        ui.add(egui::TextEdit::singleline(&mut self.name).hint_text(theme::hint(ui, "Name (optional)")).desired_width(330.));
                         let ok = !self.host.trim().is_empty();
                         if ui.add_enabled(ok, egui::Button::new("Add network printer")).on_hover_text("Sends jobs to this address on port 9100").clicked() {
                             let address = format!("tcp://{}:{}", self.host.trim(), self.port.trim());
@@ -151,7 +151,7 @@ impl AddPrinter {
                     }
                     Tab::Ipp => {
                         ui.horizontal(|ui| {
-                            ui.add(egui::TextEdit::singleline(&mut self.ipp).hint_text("ipp://printer-address/ipp/print").desired_width(330.));
+                            ui.add(egui::TextEdit::singleline(&mut self.ipp).hint_text(theme::hint(ui, "ipp://printer-address/ipp/print")).desired_width(330.));
                             let ok = !self.ipp.trim().is_empty();
                             if ui.add_enabled(ok, egui::Button::new("Add")).on_hover_text("Add this IPP address").clicked() {
                                 match crate::print::ipp::Target::parse(&self.ipp) {

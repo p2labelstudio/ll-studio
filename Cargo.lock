@@ -2879,7 +2879,7 @@ dependencies = [
 
 [[package]]
 name = "label-studio"
-version = "0.9.6"
+version = "0.9.7"
 dependencies = [
  "ab_glyph",
  "anyd",
@@ -2894,6 +2894,7 @@ dependencies = [
  "egui_extras",
  "egui_kittest",
  "embed-resource",
+ "encoding_rs",
  "flate2",
  "futures",
  "getrandom 0.2.17",
@@ -2902,6 +2903,7 @@ dependencies = [
  "mdns-sd",
  "pdfium-render",
  "qrcode",
+ "quick-xml 0.41.0",
  "raw-window-handle",
  "rfd",
  "roxmltree 0.20.0",
@@ -2914,6 +2916,7 @@ dependencies = [
  "ttf-parser",
  "ureq",
  "uuid",
+ "zip",
 ]
 
 [[package]]

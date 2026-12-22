@@ -164,7 +164,7 @@ impl StartDialog {
                     section(ui, "Your templates");
                     ui.add(
                         egui::TextEdit::singleline(&mut self.query)
-                            .hint_text("Search by name or tag")
+                            .hint_text(theme::hint(ui, "Search by name or tag"))
                             .desired_width(f32::INFINITY),
                     );
                     let q = self.query.to_lowercase();

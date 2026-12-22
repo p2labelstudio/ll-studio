@@ -93,7 +93,7 @@ impl Sidebar {
                 }
             }
             // Decorative borders, by group; one goes round each label of the row.
-            ui.menu_image_button(theme::icon("frame"), |ui| {
+            ui.menu_image_button(theme::icon_image(ui, "frame", 16., pal.text), |ui| {
                 ui.set_min_width(180.);
                 for group in crate::borders::CATEGORIES {
                     ui.menu_button(*group, |ui| {

@@ -24,7 +24,7 @@ fn mm_field(
     range: std::ops::RangeInclusive<f32>,
 ) -> egui::Response {
     ui.add_sized(
-        [86., 24.],
+        [86., 28.],
         DragValue::new(value)
             .range(range)
             .speed(0.1)
@@ -84,7 +84,7 @@ impl Inspector {
             if ui
                 .add(
                     egui::TextEdit::singleline(&mut tag)
-                        .hint_text("for searching templates")
+                        .hint_text(theme::hint(ui, "for searching templates"))
                         .desired_width(f32::INFINITY),
                 )
                 .changed()
@@ -278,7 +278,7 @@ impl Inspector {
                 if ui
                     .add(
                         egui::TextEdit::singleline(&mut name)
-                            .hint_text(hint)
+                            .hint_text(theme::hint(ui, hint))
                             .desired_width(ui.available_width() - 70.)
                             .font(egui::TextStyle::Heading),
                     )
@@ -1024,7 +1024,7 @@ impl Inspector {
             .show_ui(ui, |ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.font_query)
-                        .hint_text("Search fonts")
+                        .hint_text(theme::hint(ui, "Search fonts"))
                         .desired_width(f32::INFINITY),
                 );
                 if ui
@@ -1111,7 +1111,7 @@ impl Inspector {
                 }
             });
             let field = |ui: &mut egui::Ui, label: &str, v: &mut String| {
-                ui.add(egui::TextEdit::singleline(v).hint_text(label).desired_width(f32::INFINITY));
+                ui.add(egui::TextEdit::singleline(v).hint_text(theme::hint(ui, label)).desired_width(f32::INFINITY));
             };
             match &mut self.qr_form {
                 Q::Url { url } => field(ui, "https://…", url),

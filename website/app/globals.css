@@ -1509,6 +1509,17 @@ button.ui-btn:hover {
   color: #000;
   border-radius: 0 0 0 0;
 }
+.phead.phead-compact {
+  min-height: 0;
+  padding-block: clamp(36px, 5vw, 64px);
+}
+.phead.phead-compact h1 {
+  font-size: clamp(2.5rem, 5vw, 5rem);
+}
+.phead.phead-compact .phead-lead {
+  margin-top: 18px;
+  max-width: 52ch;
+}
 .phead h1 {
   font-size: clamp(2.75rem, 7.4vw, 8rem);
   line-height: 0.96;
@@ -2199,24 +2210,12 @@ table.compare {
     padding-top: 40px;
     padding-bottom: 40px;
   }
-  /* Feature lists: the heading plus the first lines of its description. */
-  .row-list p {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-    overflow: hidden;
-  }
   .incl li:nth-child(n + 7) {
     display: none;
   }
   .band {
     padding-top: 48px;
     padding-bottom: 48px;
-  }
-  .row-list p {
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
   }
   /* The product-area names scroll sideways inside the list instead of widening it (which
      pushed "What it does" off the left edge). */

@@ -133,7 +133,7 @@ pub fn apply(ctx: &egui::Context, dark: bool) {
     v.selection.bg_fill = p.accent;
     v.selection.stroke = Stroke::new(1.0_f32, p.on_accent);
     v.hyperlink_color = p.accent;
-    v.override_text_color = Some(p.text);
+    // No override colour: it would also paint hints, links and chosen rows as plain text.
     let radius = CornerRadius::same(7);
     for (w, fill, stroke) in [
         (&mut v.widgets.noninteractive, p.panel, p.border),
@@ -397,13 +397,34 @@ pub fn section(ui: &mut egui::Ui, title: &str) {
 pub fn row<R>(ui: &mut egui::Ui, caption: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.horizontal(|ui| {
         let p = palette(ui.ctx());
-        ui.add_sized(
-            [72., 24.],
-            egui::Label::new(RichText::new(caption).color(p.muted)).truncate(),
-        );
+        ui.allocate_ui_with_layout(Vec2::new(72., 24.), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_width(72.);
+            ui.add(egui::Label::new(RichText::new(caption).color(p.muted)).truncate());
+        });
         add(ui)
     })
     .inner
+}
+
+/// The main action of a panel: full width, its icon and text together in the middle.
+pub fn wide_button(ui: &mut egui::Ui, icon: &str, text: &str) -> egui::Response {
+    let p = palette(ui.ctx());
+    let size = Vec2::new(ui.available_width(), 42.);
+    let response = ui.add_sized(size, egui::Button::new("").fill(p.accent).stroke(Stroke::NONE).corner_radius(CornerRadius::same(10)));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), text));
+    let color = if ui.is_enabled() { p.on_accent } else { p.on_accent.gamma_multiply(0.75) };
+    let galley = ui.painter().layout_no_wrap(text.to_string(), FontId::new(15., FontFamily::Name("strong".into())), color);
+    let (icon_size, gap) = (18., 8.);
+    let left = response.rect.center().x - (icon_size + gap + galley.size().x) / 2.;
+    let middle = response.rect.center().y;
+    icon_image(ui, icon, icon_size, color).paint_at(ui, egui::Rect::from_min_size(egui::pos2(left, middle - icon_size / 2.), Vec2::splat(icon_size)));
+    ui.painter().galley(egui::pos2(left + icon_size + gap, middle - galley.size().y / 2.), galley, color);
+    response
+}
+
+/// Example text in an empty field: muted, so it never reads as a typed value.
+pub fn hint(ui: &egui::Ui, text: impl Into<String>) -> RichText {
+    RichText::new(text).color(palette(ui.ctx()).muted)
 }
 
 /// Coloured pill used for status and file-type badges.

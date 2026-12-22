@@ -48,26 +48,31 @@ fn macro_date(spec: &str) -> Result<chrono::NaiveDateTime, String> {
         return Ok(now);
     };
     let negative = spec.starts_with('-');
-    let (amount, unit) = offset.split_at(offset.len().saturating_sub(1));
+    // The unit is the last character, in whatever script it was typed.
+    let (amount, unit) = offset.split_at(offset.char_indices().next_back().map_or(0, |(at, _)| at));
     let n: u32 = amount
         .parse()
         .map_err(|_| format!("Date offset “{spec}” should look like +30d, +2w, +6m or -1y"))?;
     let shifted = match unit {
         "d" | "w" => {
             let days = chrono::Duration::days(i64::from(n) * if unit == "w" { 7 } else { 1 });
-            Some(if negative { now - days } else { now + days })
+            if negative { now.checked_sub_signed(days) } else { now.checked_add_signed(days) }
         }
         "m" | "y" => {
-            let months = chrono::Months::new(n * if unit == "y" { 12 } else { 1 });
-            if negative {
-                now.checked_sub_months(months)
-            } else {
-                now.checked_add_months(months)
-            }
+            n.checked_mul(if unit == "y" { 12 } else { 1 }).map(chrono::Months::new).and_then(|months| {
+                if negative {
+                    now.checked_sub_months(months)
+                } else {
+                    now.checked_add_months(months)
+                }
+            })
         }
-        _ => None,
+        _ => return Err(format!("Date offset “{spec}” should use d, w, m or y")),
     };
-    shifted.ok_or_else(|| format!("Date offset “{spec}” should use d, w, m or y"))
+    // Four-digit years only: anything further is a slip of the finger.
+    shifted
+        .filter(|t| (1..=9999).contains(&chrono::Datelike::year(t)))
+        .ok_or_else(|| format!("Date offset “{spec}” is too far away"))
 }
 
 fn format_time(t: chrono::NaiveDateTime, format: &str) -> Result<String, String> {
@@ -99,6 +104,9 @@ pub fn counter(spec: &str, n: i128) -> Result<String, String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map_or(Ok(0), |w| w.parse().map_err(|_| bad()))?;
+    if width > 200 {
+        return Err("A counter can be up to 200 characters wide".into());
+    }
     let pad = parts.next().and_then(|p| p.chars().next()).unwrap_or('0');
     let chars = parts.next().unwrap_or("");
     let padded = |text: String| {
@@ -143,7 +151,7 @@ pub fn counter(spec: &str, n: i128) -> Result<String, String> {
             .and_then(|v| v.checked_add(place + i128::from(bijective)))
             .ok_or_else(bad)?;
     }
-    value = (value + step * n).max(i128::from(bijective));
+    value = step.checked_mul(n).and_then(|by| value.checked_add(by)).ok_or_else(bad)?.max(i128::from(bijective));
     let mut out = Vec::new();
     while value > 0 {
         if bijective {
@@ -168,6 +176,16 @@ pub fn counter(spec: &str, n: i128) -> Result<String, String> {
         "{}{text}",
         digits[0].to_string().repeat(short)
     )))
+}
+
+/// Whether a field is worked out by itself (counters, dates, questions) and so is not a
+/// data column.
+pub fn is_macro(field: &str) -> bool {
+    let starts = |name: &str, next: &[char]| field.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with(next));
+    field == "#"
+        || ["ask:", "serial:", "count:"].iter().any(|p| field.starts_with(p))
+        || starts("date", &[':', '+', '-'])
+        || starts("time", &[':'])
 }
 
 /// Expands `{{…}}` fields in object content.
@@ -216,7 +234,9 @@ pub fn resolve_template(
             let start = seed.parse::<u64>().map_err(|e| e.to_string())?;
             format!(
                 "{:0width$}",
-                start + source_row as u64 * step,
+                step.checked_mul(source_row as u64)
+                    .and_then(|by| start.checked_add(by))
+                    .ok_or("This counter grows too large")?,
                 width = seed.len()
             )
         } else if let Some(spec) = key.strip_prefix("count:") {
@@ -343,27 +363,76 @@ mod selected_record_tests {
         );
     }
 }
+/// A column's letters in a spreadsheet: A…Z, AA, AB…
+fn column_letters(mut n: usize) -> String {
+    let mut out = Vec::new();
+    loop {
+        out.push(b'A' + (n % 26) as u8);
+        if n < 26 {
+            break;
+        }
+        n = n / 26 - 1;
+    }
+    out.iter().rev().map(|b| *b as char).collect()
+}
+
+/// A name for column `i` that a placeholder can tell from the built-in ones: `{{date}}` is
+/// today, so the sheet's own "date" becomes "Date".
+fn column_name(headers: &[String], i: usize) -> String {
+    let own = headers[i].trim();
+    let mut plain = match own {
+        "#" => "No.".to_string(),
+        _ => own.replacen(':', " ", 1),
+    };
+    if let Some(first) = plain.chars().next() {
+        plain = first.to_uppercase().chain(plain.chars().skip(1)).collect();
+    }
+    let taken = |name: &str| headers.iter().enumerate().any(|(k, h)| k != i && h.trim() == name);
+    if !taken(&plain) {
+        return plain;
+    }
+    (2..).map(|n| format!("{plain} {n}")).find(|name| !taken(name)).unwrap_or(plain)
+}
+
 fn table(
     name: String,
     sheet: String,
-    headers: Vec<String>,
-    rows: Vec<Vec<String>>,
+    // The sheet's column the first header is in: columns without a name are called by letter.
+    first: usize,
+    mut headers: Vec<String>,
+    mut rows: Vec<Vec<String>>,
 ) -> Result<DataSource, String> {
+    // Rows with nothing in them would print blank labels.
+    rows.retain(|r| r.iter().any(|v| !v.trim().is_empty()));
+    // A column without a header is dropped when it is empty, else named by its letter.
+    let keep: Vec<bool> = headers
+        .iter()
+        .enumerate()
+        .map(|(i, h)| !h.trim().is_empty() || rows.iter().any(|r| r.get(i).is_some_and(|v| !v.trim().is_empty())))
+        .collect();
+    for (i, h) in headers.iter_mut().enumerate() {
+        if h.trim().is_empty() {
+            *h = format!("Column {}", column_letters(first + i));
+        }
+    }
+    for i in 0..headers.len() {
+        if is_macro(headers[i].trim()) {
+            headers[i] = column_name(&headers, i);
+        }
+    }
+    if keep.contains(&false) {
+        let kept = |row: Vec<String>| row.into_iter().zip(&keep).filter(|(_, k)| **k).map(|(v, _)| v).collect();
+        headers = kept(headers);
+        rows = rows.into_iter().map(kept).collect();
+    }
     if headers.is_empty() || headers.len() > 100 || rows.len() > 10_000 {
         return Err("Data limit: 1–100 columns and up to 10,000 rows".into());
     }
-    if headers
-        .iter()
-        .any(|h| h.trim().is_empty() || h.contains("{{") || h.contains("}}"))
-    {
-        return Err("Every column needs a nonempty header without braces".into());
+    if headers.iter().any(|h| h.contains("{{") || h.contains("}}")) {
+        return Err("Column names cannot contain {{ or }}".into());
     }
-    if headers
-        .iter()
-        .enumerate()
-        .any(|(i, h)| headers[..i].contains(h))
-    {
-        return Err("Column headers must be unique".into());
+    if let Some(h) = headers.iter().enumerate().find(|(i, h)| headers[..*i].contains(h)).map(|(_, h)| h) {
+        return Err(format!("Two columns are named “{h}”. Give each column its own name in the first row"));
     }
     if rows.is_empty() {
         return Err("Data file has no rows below its header".into());
@@ -388,36 +457,122 @@ fn read_csv(path: &Path) -> Result<DataSource, String> {
         &bytes,
     )
 }
+/// The encoding older programs on this computer save text in ("ANSI"), when a file is not
+/// Unicode.
+fn legacy_encoding() -> &'static encoding_rs::Encoding {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetACP() -> u32;
+        }
+        let label = match unsafe { GetACP() } {
+            874 => "windows-874",
+            932 => "shift_jis",
+            936 => "gbk",
+            949 => "euc-kr",
+            950 => "big5",
+            page @ 1250..=1258 => return encoding_rs::Encoding::for_label(format!("windows-{page}").as_bytes()).unwrap_or(encoding_rs::WINDOWS_1252),
+            _ => "windows-1252",
+        };
+        encoding_rs::Encoding::for_label(label.as_bytes()).unwrap_or(encoding_rs::WINDOWS_1252)
+    }
+    #[cfg(not(windows))]
+    encoding_rs::WINDOWS_1252
+}
+
+/// The text of a CSV file: UTF-8, UTF-16 ("Unicode text"), or the older encoding spreadsheets
+/// still use for plain "CSV".
+fn decode(bytes: &[u8]) -> String {
+    if let Some((encoding, bom)) = encoding_rs::Encoding::for_bom(bytes) {
+        return encoding.decode_without_bom_handling(&bytes[bom..]).0.into_owned();
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_string(),
+        Err(_) => legacy_encoding().decode_without_bom_handling(bytes).0.into_owned(),
+    }
+}
+
+/// The character between values: the one that splits the first lines most evenly.
+/// Spreadsheets use a semicolon where the comma is the decimal sign.
+fn delimiter(text: &str) -> u8 {
+    // One column: no separator at all, so a comma inside a value stays in it.
+    let mut best = (0usize, 0usize, 0x1f);
+    for d in [b',', b';', b'\t', b'|'] {
+        let mut reader = csv::ReaderBuilder::new()
+            .delimiter(d)
+            .has_headers(false)
+            .flexible(true)
+            .from_reader(text.as_bytes());
+        let widths: Vec<usize> = reader.records().take(20).map_while(Result::ok).map(|r| r.len()).collect();
+        let first = widths.first().copied().unwrap_or(0);
+        if first < 2 {
+            continue;
+        }
+        let even = widths.iter().filter(|w| **w == first).count();
+        if (even, first) > (best.0, best.1) {
+            best = (even, first, d);
+        }
+    }
+    best.2
+}
+
 pub fn parse_csv_bytes(name: String, bytes: &[u8]) -> Result<DataSource, String> {
     if bytes.len() > 32_000_000 {
         return Err("Data file exceeds 32 MB".into());
     }
-    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
-    let first = String::from_utf8_lossy(bytes)
-        .lines()
-        .next()
-        .unwrap_or("")
-        .to_owned();
-    let tab = first.contains('\t') && !first.contains(',');
+    let text = decode(bytes).replace("\r\n", "\n");
+    let mut text = text.as_str();
+    // Excel's own hint for the separator: a first line "sep=;".
+    let mut separator = None;
+    let mut skipped = 0;
+    if let Some(rest) = text.strip_prefix("sep=") {
+        separator = rest.bytes().next().filter(u8::is_ascii);
+        text = rest.split_once(['\n', '\r']).map_or("", |(_, body)| body);
+        skipped = 1;
+    }
     let mut rdr = csv::ReaderBuilder::new()
-        .delimiter(if tab { b'\t' } else { b',' })
-        .flexible(false)
-        .from_reader(bytes);
-    let headers = rdr
+        .delimiter(separator.unwrap_or_else(|| delimiter(text)))
+        .flexible(true)
+        .from_reader(text.as_bytes());
+    let mut headers = rdr
         .headers()
         .map_err(|e| e.to_string())?
         .iter()
         .map(|s| s.trim().to_owned())
         .collect::<Vec<_>>();
-    let mut rows = vec![];
+    let mut rows: Vec<Vec<String>> = vec![];
     for row in rdr.records() {
         let rec = row.map_err(|e| e.to_string())?;
-        rows.push(rec.iter().map(str::to_owned).collect());
+        let mut values: Vec<String> = rec.iter().map(str::to_owned).collect();
+        while values.len() > headers.len() && values.last().is_some_and(|v| v.trim().is_empty()) {
+            values.pop();
+        }
+        if values.len() > headers.len() {
+            let line = skipped + rec.position().map_or(rows.len() as u64 + 2, |p| p.line());
+            return Err(format!(
+                "Line {line} has {} values but there are {} column names. Put quotes around values that contain the separator",
+                values.len(),
+                headers.len()
+            ));
+        }
+        values.resize(headers.len(), String::new());
+        if values.iter().all(|v| v.trim().is_empty()) {
+            continue;
+        }
+        rows.push(values);
         if rows.len() > 10_000 {
             return Err("Data limit is 10,000 rows".into());
         }
     }
-    table(name, "CSV / text".into(), headers, rows)
+    // A separator at the end of the header line is not a column.
+    while headers.last().is_some_and(String::is_empty) && rows.iter().all(|r| r.last().is_some_and(|v| v.trim().is_empty())) {
+        headers.pop();
+        rows.iter_mut().for_each(|r| {
+            r.pop();
+        });
+    }
+    table(name, "CSV / text".into(), 0, headers, rows)
 }
 pub fn sheets(path: &Path) -> Result<Vec<String>, String> {
     if matches!(
@@ -435,6 +590,47 @@ pub fn sheets(path: &Path) -> Result<Vec<String>, String> {
     let wb = open_workbook_auto(path).map_err(|e| e.to_string())?;
     Ok(wb.sheet_names())
 }
+/// A workbook cell as the sheet shows it. Without a known format (older `.xls`, `.ods`)
+/// dates use this device's short date.
+fn cell_text(v: &calamine::Data, format: Option<&str>, epoch_1904: bool) -> String {
+    use crate::numfmt;
+    use calamine::Data;
+    match v {
+        Data::Empty => String::new(),
+        Data::String(s) => format.map_or_else(|| s.clone(), |f| numfmt::text(s, f)),
+        Data::Bool(b) => if *b { "TRUE" } else { "FALSE" }.into(),
+        Data::Int(n) => match format {
+            Some(f) => numfmt::apply(*n as f64, f, epoch_1904),
+            None => n.to_string(),
+        },
+        Data::Float(n) => numfmt::apply(*n, format.unwrap_or(""), epoch_1904),
+        Data::DateTime(d) => {
+            let value = d.as_f64();
+            let guess = match () {
+                _ if d.is_duration() => "[h]:mm:ss".to_string(),
+                _ if value < 1. => "hh:mm".to_string(),
+                _ if value.fract() > 1e-6 => format!("{} hh:mm", numfmt::short_date()),
+                _ => numfmt::short_date(),
+            };
+            numfmt::apply(value, format.unwrap_or(&guess), epoch_1904)
+        }
+        Data::DateTimeIso(text) => iso_text(text),
+        other => other.to_string(),
+    }
+}
+
+/// An `.ods` date ("2027-03-31" or "2027-03-31T10:30:00") in this device's short date.
+fn iso_text(text: &str) -> String {
+    let (day, time) = text.split_once('T').map_or((text, None), |(d, t)| (d, Some(t)));
+    let Ok(day) = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d") else { return text.to_string() };
+    let Some(epoch) = chrono::NaiveDate::from_ymd_opt(1899, 12, 30) else { return text.to_string() };
+    let shown = crate::numfmt::apply((day - epoch).num_days() as f64, &crate::numfmt::short_date(), false);
+    match time.and_then(|t| t.get(..5)).filter(|t| *t != "00:00") {
+        Some(t) => format!("{shown} {t}"),
+        None => shown,
+    }
+}
+
 pub fn load(path: &Path, sheet: usize) -> Result<DataSource, String> {
     if matches!(
         path.extension()
@@ -455,16 +651,31 @@ pub fn load(path: &Path, sheet: usize) -> Result<DataSource, String> {
         .ok_or("Workbook sheet is out of range")?
         .clone();
     let range = wb.worksheet_range(&name).map_err(|e| e.to_string())?;
-    let mut iter = range.rows();
+    let (top, left) = range.start().unwrap_or((0, 0));
+    let bottom = range.end().map_or(top, |(row, _)| row).min(top.saturating_add(200_000));
+    let formats = std::fs::File::open(path)
+        .ok()
+        .and_then(|f| crate::sheet_formats::read(std::io::BufReader::new(f), &name, bottom));
+    let shown = |row: usize, column: usize, v: &calamine::Data| {
+        let format = formats.as_ref().and_then(|f| f.of(top + row as u32, left + column as u32));
+        cell_text(v, format, formats.as_ref().is_some_and(|f| f.epoch_1904))
+    };
+    let mut iter = range.rows().enumerate();
     let headers = iter
         .next()
         .ok_or("Selected sheet is empty")?
+        .1
         .iter()
-        .map(|v| v.to_string().trim().to_owned())
+        .enumerate()
+        .map(|(c, v)| shown(0, c, v).trim().to_owned())
         .collect::<Vec<_>>();
-    let mut rows = vec![];
-    for row in iter {
-        rows.push(row.iter().map(ToString::to_string).collect());
+    let mut rows: Vec<Vec<String>> = vec![];
+    for (r, row) in iter {
+        let values: Vec<String> = row.iter().enumerate().map(|(c, v)| shown(r, c, v)).collect();
+        if values.iter().all(|v| v.trim().is_empty()) {
+            continue;
+        }
+        rows.push(values);
         if rows.len() > 10_000 {
             return Err("Data limit is 10,000 rows".into());
         }
@@ -475,6 +686,7 @@ pub fn load(path: &Path, sheet: usize) -> Result<DataSource, String> {
             .to_string_lossy()
             .into(),
         name,
+        left as usize,
         headers,
         rows,
     )
@@ -483,10 +695,19 @@ pub fn load(path: &Path, sheet: usize) -> Result<DataSource, String> {
 mod tests {
     use super::*;
     #[test]
+    fn a_column_named_like_a_placeholder_keeps_its_own_values() {
+        let d = parse_csv_bytes("t.csv".into(), b"date,SKU,#,ask:Batch,Date 2,time\n31/03/2027,A1,7,B9,x,10:30\n").unwrap();
+        assert_eq!(d.headers, ["Date", "SKU", "No.", "Ask Batch", "Date 2", "Time"]);
+        assert_eq!(d.resolve("{{Date}} {{No.}} {{Ask Batch}} {{Time}}", 0).unwrap(), "31/03/2027 7 B9 10:30");
+        let both = parse_csv_bytes("t.csv".into(), b"Date,date\n1,2\n").unwrap();
+        assert_eq!((both.headers.as_slice(), both.resolve("{{Date}}{{Date 2}}", 0).unwrap().as_str()), (["Date".to_string(), "Date 2".into()].as_slice(), "12"));
+    }
+
+    #[test]
     fn merge_fields_and_serial() {
         let d = table(
             "test".into(),
-            "csv".into(),
+            "csv".into(), 0,
             vec!["Name".into()],
             vec![vec!["Ann".into()], vec!["Ben".into()]],
         )
@@ -501,7 +722,7 @@ mod tests {
     fn rejects_ambiguous_headers() {
         assert!(table(
             "x".into(),
-            "x".into(),
+            "x".into(), 0,
             vec!["SKU".into(), "SKU".into()],
             vec![vec!["a".into(), "b".into()]]
         )
@@ -574,5 +795,88 @@ mod ask_tests {
         assert_eq!(answered.elements[0].content, "Batch A1 / 2.5 kg");
         assert_eq!(answered.elements[1].content, "A1");
         assert_eq!(resolve_template("{{ask:Weight}} kg", None, 0).unwrap(), "[Weight] kg");
+    }
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+
+    fn csv(bytes: &[u8]) -> Result<DataSource, String> {
+        parse_csv_bytes("t.csv".into(), bytes)
+    }
+
+    #[test]
+    fn csv_from_any_spreadsheet_program_loads() {
+        let expect = |bytes: &[u8], headers: &[&str], rows: &[&[&str]]| {
+            let t = csv(bytes).unwrap();
+            assert_eq!(t.headers, headers);
+            assert_eq!(t.rows, rows);
+        };
+        expect(b"Name;Price\r\nTea;4,50\r\nJam;5,20\r\n", &["Name", "Price"], &[&["Tea", "4,50"], &["Jam", "5,20"]]);
+        expect(b"Name;Price;Note\r\nTea;4;a\r\n", &["Name", "Price", "Note"], &[&["Tea", "4", "a"]]);
+        expect(b"Name\tPrice\r\nTea, green\t4\r\n", &["Name", "Price"], &[&["Tea, green", "4"]]);
+        expect(b"sep=|\r\nName|Price\r\nTea|4\r\n", &["Name", "Price"], &[&["Tea", "4"]]);
+        expect(b"Name,Price\r\n\"Tea; green\",4\r\n", &["Name", "Price"], &[&["Tea; green", "4"]]);
+        expect(b"Name\r\nTea, green\r\n", &["Name"], &[&["Tea, green"]]);
+        // One name per line, no separator at all.
+        expect(b"Name\r\nTea\r\nJam\r\n", &["Name"], &[&["Tea"], &["Jam"]]);
+        // UTF-16 ("Unicode text") and UTF-8 with a mark.
+        let wide: Vec<u8> = [0xFF, 0xFE].into_iter().chain("Name\tPrice\r\nCrème\t4\r\n".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        expect(&wide, &["Name", "Price"], &[&["Crème", "4"]]);
+        expect("\u{feff}Name,Price\nCrème,4\n".as_bytes(), &["Name", "Price"], &[&["Crème", "4"]]);
+        // Short rows, separators at the line end, blank rows.
+        expect(b"Name,Price\r\nTea,4,\r\nJam\r\n,\r\n", &["Name", "Price"], &[&["Tea", "4"], &["Jam", ""]]);
+        expect(b"Name,Price,\r\nTea,4,\r\n", &["Name", "Price"], &[&["Tea", "4"]]);
+    }
+
+    #[test]
+    fn older_encodings_keep_their_letters() {
+        assert_eq!(encoding_rs::WINDOWS_1252.decode_without_bom_handling(b"Caf\xe9").0, "Café");
+        // Any device reads it without an error; the letters follow its own code page.
+        let t = csv(b"Name,Price\r\nCaf\xe9 au lait,4.50\r\n").unwrap();
+        assert!(t.rows[0][0].starts_with("Caf") && t.rows[0][0].ends_with(" au lait"));
+    }
+
+    #[test]
+    fn a_line_with_too_many_values_is_named() {
+        for file in [&b"Name,Price\r\nTea,4\r\nJam,5,6\r\n"[..], b"Name,Price\nTea,4\nJam,5,6\n"] {
+            let e = csv(file).unwrap_err();
+            assert!(e.contains("Line 3"), "{e}");
+        }
+    }
+
+    #[test]
+    fn columns_without_a_name() {
+        let t = csv(b"Name,,Price\r\nTea,,4\r\n").unwrap();
+        assert_eq!((t.headers, t.rows), (vec!["Name".to_string(), "Price".into()], vec![vec!["Tea".to_string(), "4".into()]]));
+        assert_eq!(csv(b"Name,,Price\r\nTea,x,4\r\n").unwrap().headers, ["Name", "Column B", "Price"]);
+        assert_eq!([column_letters(0), column_letters(25), column_letters(26), column_letters(701)], ["A", "Z", "AA", "ZZ"]);
+    }
+
+    #[test]
+    fn a_workbook_reads_as_the_sheet_shows_it() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/formats.xlsx");
+        assert_eq!(sheets(&path).unwrap(), ["Items", "Second"]);
+        let t = load(&path, 0).unwrap();
+        assert_eq!(t.headers, ["SKU", "Expiry", "Price", "EAN", "Zip", "Packed", "Share", "Paid", "Column I"]);
+        assert_eq!(t.rows, [
+            ["A1", "31/03/2027", "12.50", "8901234567890", "00123", "2026-12-22 14:05", "25%", "TRUE", "note"],
+            ["A2", "30/04/2027", "99.00", "8901234567891", "00007", "2026-12-22 09:30", "7%", "FALSE", ""],
+        ]);
+        assert_eq!(load(&path, 1).unwrap().headers, ["SKU"]);
+    }
+
+    #[test]
+    fn far_dates_are_refused_not_a_crash() {
+        // Another script's unit, and an offset still being typed.
+        for typed in ["{{date+1日}}", "{{date+日}}", "{{date+}}", "{{date-é}}"] {
+            assert!(resolve_template(typed, None, 0).is_err(), "{typed}");
+        }
+        assert!(counter("n,1,1,4000000000", 0).unwrap_err().contains("wide"));
+        assert!(counter("n,1,170141183460469231731687303715884105727", 9).is_err());
+        for spec in ["{{date+100000000d}}", "{{date-4000000000w}}", "{{date+4000000000y}}", "{{date+9000y}}"] {
+            assert!(resolve_template(spec, None, 0).unwrap_err().contains("too far"), "{spec}");
+        }
     }
 }

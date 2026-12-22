@@ -375,9 +375,8 @@ pub fn zpl(pages: &[RgbaImage], copies: u32, media: &MediaSettings) -> Vec<u8> {
         };
         out.push_str(&format!("^MM{mode}\n"));
         out.push_str(&format!("^PW{}\n^LL{}\n", page.width(), page.height()));
-        if media.flip {
-            out.push_str("^POI\n");
-        }
+        // The printer keeps the last orientation it was told, so it is always sent.
+        out.push_str(if media.flip { "^POI\n" } else { "^PON\n" });
         if media.speed > 0 {
             out.push_str(&format!("^PR{}\n", media.speed.clamp(2, 14)));
         }

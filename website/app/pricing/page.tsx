@@ -138,6 +138,7 @@ export default async function Pricing() {
             : "Paid plans are coming soon and can't be bought yet. These are the prices we plan to launch with. Until then, LL Studio is free to use."
         }
         color="var(--field-3)"
+        compact
       >
         <a href="#compare" className="btn">
           Compare every plan

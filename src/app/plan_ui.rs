@@ -623,7 +623,7 @@ impl PlanWindow {
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.invite_email)
-                            .hint_text("Their email")
+                            .hint_text(theme::hint(ui, "Their email"))
                             .desired_width(200.),
                     );
                     egui::ComboBox::from_id_salt("invite-role")
@@ -716,7 +716,7 @@ impl PlanWindow {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.join_code)
-                    .hint_text("Invitation code")
+                    .hint_text(theme::hint(ui, "Invitation code"))
                     .desired_width(160.),
             );
             let ready = self.join_code.trim().len() >= 6 && !self.busy();

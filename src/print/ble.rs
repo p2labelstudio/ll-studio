@@ -41,9 +41,26 @@ fn known() -> Vec<(Uuid, Uuid)> {
     ]
 }
 
+/// Keeps Windows' Bluetooth libraries loaded until the app ends. They are released when the
+/// last thread using them ends, but the objects made from them are kept for the whole
+/// program: the next check for a printer nearby then called into a library that was gone.
+#[cfg(windows)]
+fn keep_windows_runtime() {
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        fn CoIncrementMTAUsage(cookie: *mut *mut std::ffi::c_void) -> i32;
+    }
+    let mut cookie = std::ptr::null_mut();
+    // Never given back on purpose. If it fails, Bluetooth works as before.
+    unsafe { CoIncrementMTAUsage(&mut cookie) };
+}
+#[cfg(not(windows))]
+fn keep_windows_runtime() {}
+
 fn runtime() -> &'static tokio::runtime::Runtime {
     static RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     RT.get_or_init(|| {
+        keep_windows_runtime();
         tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()

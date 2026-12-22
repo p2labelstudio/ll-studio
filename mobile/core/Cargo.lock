@@ -1137,7 +1137,7 @@ dependencies = [
 
 [[package]]
 name = "label-studio"
-version = "0.9.6"
+version = "0.9.7"
 dependencies = [
  "ab_glyph",
  "anyd",
@@ -1148,12 +1148,14 @@ dependencies = [
  "csv",
  "ed25519-dalek",
  "embed-resource",
+ "encoding_rs",
  "flate2",
  "getrandom",
  "image",
  "imageproc",
  "mdns-sd",
  "qrcode",
+ "quick-xml",
  "roxmltree",
  "rxing",
  "serde",
@@ -1161,6 +1163,7 @@ dependencies = [
  "sha2",
  "tray-icon",
  "ttf-parser",
+ "zip",
 ]
 
 [[package]]

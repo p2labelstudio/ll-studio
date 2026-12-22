@@ -84,6 +84,8 @@ pub struct CloudPanel {
     share_all: bool,
     /// The server field on the sign-in page, and whether "Your own server" is chosen.
     server_input: String,
+    /// The server in use, kept here so drawing never waits for a request that holds the account.
+    service: String,
     own_server: bool,
     /// Drawn as the first screen (the sign-in gate): only the form, no settings around it.
     pub in_gate: bool,
@@ -205,6 +207,7 @@ impl CloudPanel {
             share_new: false,
             share_all: false,
             server_input: String::new(),
+            service: String::new(),
             own_server: false,
             in_gate: false,
             reset: None,
@@ -222,7 +225,8 @@ impl CloudPanel {
             // starts with your own server; LL Studio Cloud is one choice away).
             let on_cloud = service.trim_end_matches('/') == crate::sync::CLOUD_SERVICE;
             panel.own_server = !on_cloud && (custom || crate::sync::default_service().is_empty());
-            panel.server_input = if custom && !on_cloud { service } else { String::new() };
+            panel.server_input = if custom && !on_cloud { service.clone() } else { String::new() };
+            panel.service = service;
         }
         panel.refresh();
         panel
@@ -293,15 +297,14 @@ impl CloudPanel {
             });
             return;
         }
-        let current = self.cloud().service().to_string();
         let mut problem = None;
         ui.horizontal(|ui| {
             let field = ui.add(
                 egui::TextEdit::singleline(&mut self.server_input)
-                    .hint_text("Server address, e.g. 192.168.1.20:3210")
+                    .hint_text(theme::hint(ui, "Server address, e.g. 192.168.1.20:3210"))
                     .desired_width(ui.available_width() - 70.),
             );
-            let changed = crate::sync::normalize_server(&self.server_input).is_ok_and(|s| s != current);
+            let changed = crate::sync::normalize_server(&self.server_input).is_ok_and(|s| s != self.service);
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (ui.add_enabled(changed, egui::Button::new("Use")).clicked() || (changed && enter)) && !self.busy() {
                 let input = self.server_input.clone();
@@ -309,7 +312,8 @@ impl CloudPanel {
                 match result {
                     Ok(()) => {
                         let now = self.cloud().service().to_string();
-                        self.server_input = now;
+                        self.service = now;
+                        self.server_input = self.service.clone();
                     }
                     Err(e) => problem = Some(e),
                 }
@@ -318,7 +322,7 @@ impl CloudPanel {
         if let Some(e) = problem {
             ui.colored_label(pal.danger, e);
         }
-        let current = self.cloud().service().to_string();
+        let current = &self.service;
         let note = if current.is_empty() || current.trim_end_matches('/') == crate::sync::CLOUD_SERVICE {
             "Your own LL Studio server (see server/README.md), then Use.".to_string()
         } else {
@@ -327,9 +331,13 @@ impl CloudPanel {
         ui.label(RichText::new(note).color(pal.muted).small());
         ui.add_space(4.);
         // LL Studio Cloud: the build's own default when that is it, else its address.
-        if ui.link("No server? Use LL Studio Cloud").clicked() {
+        if ui.link("No server? Use LL Studio Cloud").clicked() && !self.busy() {
             self.own_server = false;
-            let _ = self.cloud().set_server(if community { crate::sync::CLOUD_SERVICE } else { "" });
+            let mut cloud = self.cloud();
+            let _ = cloud.set_server(if community { crate::sync::CLOUD_SERVICE } else { "" });
+            let service = cloud.service().to_string();
+            drop(cloud);
+            self.service = service;
         }
         if community {
             ui.label(RichText::new("A 14-day trial of every feature, then the free plan.").color(pal.muted).small());
@@ -340,7 +348,7 @@ impl CloudPanel {
     fn reset_form(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let code_sent = self.reset.unwrap_or(false);
         ui.label(RichText::new("Reset your password").strong());
-        ui.add(egui::TextEdit::singleline(&mut self.email).hint_text("Email").desired_width(f32::INFINITY));
+        ui.add(egui::TextEdit::singleline(&mut self.email).hint_text(theme::hint(ui, "Email")).desired_width(f32::INFINITY));
         if !code_sent {
             let can = self.email.contains('@') && !self.busy();
             if ui.add_enabled(can, egui::Button::new("Email me a code")).clicked() {
@@ -352,18 +360,16 @@ impl CloudPanel {
                 });
             }
         } else {
-            ui.add(egui::TextEdit::singleline(&mut self.reset_code).hint_text("Code from the email").desired_width(f32::INFINITY));
+            ui.add(egui::TextEdit::singleline(&mut self.reset_code).hint_text(theme::hint(ui, "Code from the email")).desired_width(f32::INFINITY));
             ui.add(
                 egui::TextEdit::singleline(&mut self.password)
                     .password(true)
-                    .hint_text("New password (at least 8 characters)")
+                    .hint_text(theme::hint(ui, "New password (at least 8 characters)"))
                     .desired_width(f32::INFINITY),
             );
             let ready = self.reset_code.trim().len() >= 6 && self.password.len() >= 8 && !self.busy();
             if ui.add_enabled(ready, egui::Button::new("Set password and sign in")).clicked() {
                 let (email, code, password) = (self.email.trim().to_string(), self.reset_code.trim().to_string(), self.password.clone());
-                self.reset = None;
-                self.reset_code.clear();
                 self.spawn("Signing in…", ctx, move |cloud| {
                     let done = cloud.reset_password(&UreqHttp, &email, &code, &password, &device_name());
                     Done::Account(done.map(|_| "Password changed. Signed in.".to_string()))
@@ -384,11 +390,11 @@ impl CloudPanel {
             return;
         }
         theme::section(ui, "Change password");
-        ui.add(egui::TextEdit::singleline(&mut self.current_password).password(true).hint_text("Current password").desired_width(f32::INFINITY));
+        ui.add(egui::TextEdit::singleline(&mut self.current_password).password(true).hint_text(theme::hint(ui, "Current password")).desired_width(f32::INFINITY));
         ui.add(
             egui::TextEdit::singleline(&mut self.new_password)
                 .password(true)
-                .hint_text("New password (at least 8 characters)")
+                .hint_text(theme::hint(ui, "New password (at least 8 characters)"))
                 .desired_width(f32::INFINITY),
         );
         ui.horizontal(|ui| {
@@ -441,12 +447,14 @@ impl CloudPanel {
         self.plan_details.as_ref()
     }
 
+    /// Whether background work holds the account. Other windows (plan, team, Google) run
+    /// their own requests on it, and waiting for one here would freeze the app.
     pub fn busy(&self) -> bool {
-        self.working.is_some()
+        self.working.is_some() || matches!(self.cloud.try_lock(), Err(std::sync::TryLockError::WouldBlock))
     }
 
     pub fn syncing(&self) -> bool {
-        self.busy() && self.stage == "Syncing…"
+        self.working.is_some() && self.stage == "Syncing…"
     }
 
     pub fn sync_now(&mut self, ctx: &egui::Context, library: &Library) {
@@ -709,6 +717,10 @@ impl CloudPanel {
                 None
             }
             Done::Account(Ok(text)) => {
+                if self.signed_in || self.cloud().signed_in() {
+                    self.reset = None;
+                    self.reset_code.clear();
+                }
                 self.password.clear();
                 self.plan_checked = None;
                 self.dirty = true;
@@ -805,7 +817,7 @@ impl CloudPanel {
         let ctx = ui.ctx().clone();
         // Google signs in to LL Studio Cloud accounts only.
         if self.reset.is_none() && !self.own_server {
-            match self.google.ui(ui, &self.cloud, &device_name()) {
+            match self.google.ui(ui, &self.cloud, &self.service, &device_name()) {
                 Some(super::google::Outcome::Done(text)) => {
                     self.signed_in_elsewhere(&ctx, library);
                     self.note = Some((text, false));
@@ -827,29 +839,29 @@ impl CloudPanel {
         if self.creating {
             ui.add(
                 egui::TextEdit::singleline(&mut self.name)
-                    .hint_text("Your name")
+                    .hint_text(theme::hint(ui, "Your name"))
                     .desired_width(f32::INFINITY),
             );
         }
         ui.add(
             egui::TextEdit::singleline(&mut self.email)
-                .hint_text("Email")
+                .hint_text(theme::hint(ui, "Email"))
                 .desired_width(f32::INFINITY),
         );
         let entered = ui.add(
             egui::TextEdit::singleline(&mut self.password)
                 .password(true)
-                .hint_text(if self.creating {
+                .hint_text(theme::hint(ui, if self.creating {
                     "Password (at least 8 characters)"
                 } else {
                     "Password"
-                })
+                }))
                 .desired_width(f32::INFINITY),
         );
         if self.creating {
             ui.add(
                 egui::TextEdit::singleline(&mut self.company)
-                    .hint_text("Company (optional)")
+                    .hint_text(theme::hint(ui, "Company (optional)"))
                     .desired_width(f32::INFINITY),
             );
         }

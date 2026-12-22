@@ -141,7 +141,7 @@ impl SharedItems {
         }
         ui.add_space(4.);
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.query).hint_text("Search names").desired_width(190.));
+            ui.add(egui::TextEdit::singleline(&mut self.query).hint_text(theme::hint(ui, "Search names")).desired_width(190.));
             egui::ComboBox::from_id_salt("shared-kind")
                 .selected_text(KINDS.iter().find(|(k, _, _)| *k == self.kind).map_or("All items", |(_, many, _)| many))
                 .show_ui(ui, |ui| {

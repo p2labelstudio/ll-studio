@@ -161,11 +161,13 @@ fn wait_for_code(listener: &TcpListener, state: &str, cancel: &AtomicBool) -> Re
     Err("Google sign-in took too long; try again".into())
 }
 
-fn spawn<T: Send + 'static>(ctx: &egui::Context, cloud: &Arc<Mutex<Cloud>>, work: impl FnOnce(&mut Cloud) -> T + Send + 'static) -> mpsc::Receiver<T> {
+fn spawn<T: Send + 'static>(ctx: &egui::Context, cloud: &Arc<Mutex<Cloud>>, work: impl FnOnce(&crate::sync::Public) -> T + Send + 'static) -> mpsc::Receiver<T> {
     let (tx, rx) = mpsc::channel();
     let (cloud, ctx) = (cloud.clone(), ctx.clone());
     std::thread::spawn(move || {
-        let _ = tx.send(work(&mut cloud.lock().unwrap_or_else(|e| e.into_inner())));
+        // Only the address is needed: a slow server must not hold the account meanwhile.
+        let service = cloud.lock().unwrap_or_else(|e| e.into_inner()).public();
+        let _ = tx.send(work(&service));
         ctx.request_repaint();
     });
     rx
@@ -201,7 +203,8 @@ impl GoogleSignIn {
         std::thread::spawn(move || {
             let result = wait_for_code(&listener, &state, &stop).and_then(|code| {
                 let args = json!({ "code": code, "verifier": verifier, "redirectUri": redirect, "device": device });
-                let r = cloud.lock().unwrap_or_else(|e| e.into_inner()).call_public(&UreqHttp, "action", "google:withCode", args)?;
+                let service = cloud.lock().unwrap_or_else(|e| e.into_inner()).public();
+                let r = service.call(&UreqHttp, "action", "google:withCode", args)?;
                 session_of(&r)
             });
             let _ = tx.send(result);
@@ -220,9 +223,9 @@ impl GoogleSignIn {
     }
 
     /// Draws the button (or "finish in your browser"); returns once the sign-in ended.
-    pub fn ui(&mut self, ui: &mut egui::Ui, cloud: &Arc<Mutex<Cloud>>, device: &str) -> Option<Outcome> {
+    pub fn ui(&mut self, ui: &mut egui::Ui, cloud: &Arc<Mutex<Cloud>>, service: &str, device: &str) -> Option<Outcome> {
         let pal = theme::palette(ui.ctx());
-        let service = cloud.lock().map(|c| c.service().to_string()).unwrap_or_default();
+        let service = service.to_string();
         match &mut self.step {
             Step::Idle => {
                 self.ask_once(ui.ctx(), cloud, &service);
@@ -298,7 +301,7 @@ impl GoogleSignIn {
                 if rx.is_none() && Instant::now() >= *next {
                     let poll = poll.clone();
                     *rx = Some(spawn(ui.ctx(), cloud, move |c| {
-                        let r = c.call_public(&UreqHttp, "mutation", "google:claim", json!({ "poll": poll }))?;
+                        let r = c.call(&UreqHttp, "mutation", "google:claim", json!({ "poll": poll }))?;
                         Ok(r["token"].as_str().map(|t| (t.to_string(), r["email"].as_str().unwrap_or("").to_string())))
                     }));
                     *next = Instant::now() + POLL;
@@ -322,7 +325,7 @@ impl GoogleSignIn {
             return;
         }
         let rx = spawn(ctx, cloud, |c| {
-            c.call_public(&UreqHttp, "query", "google:available", json!({}))
+            c.call(&UreqHttp, "query", "google:available", json!({}))
                 .map(|r| Offer {
                     google: r["google"].as_bool().unwrap_or(false),
                     desktop: r["desktopClientId"].as_str().filter(|s| !s.is_empty()).map(str::to_string),

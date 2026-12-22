@@ -19,7 +19,20 @@ export default function Download() {
         title="Download LL Studio."
         lead="Create an account in the app and you get 14 days of the Business plan. No card. After that you pick a plan or fall back to Free."
         color="var(--field-5)"
-      />
+        compact
+      >
+        <a className="btn" href={windowsUrl ?? "/contact?topic=early"} data-track="file_download" data-track-props='{"platform":"windows","edition":"official","location":"head"}'>
+          Download for Windows
+        </a>
+        <a className="btn btn-ghost" href={androidUrl ?? "/contact?topic=early"} data-track="file_download" data-track-props='{"platform":"android","edition":"official","location":"head"}'>
+          Android app (APK)
+        </a>
+        {linuxUrl && (
+          <a className="btn btn-ghost" href={linuxUrl} data-track="file_download" data-track-props='{"platform":"linux","edition":"official","location":"head"}'>
+            Linux
+          </a>
+        )}
+      </PageHead>
 
       <section className="band" aria-labelledby="dl-h">
         <div className="dl-head" data-rv>

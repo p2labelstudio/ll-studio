@@ -30,7 +30,7 @@ use data_panel::{DataEvent, DataPanel};
 use document::{AlignTo, Document, Order, Selection};
 use eframe::egui::{self, vec2, Key, KeyboardShortcut, Modifiers, RichText};
 use inspector::Inspector;
-use crate::library::{self, Library};
+use crate::library::{self, FileState, Library};
 use crate::{
     formats::{self, Format},
     model::{Element, Kind, LabelGrid, Project, ShapeKind},
@@ -117,6 +117,13 @@ enum Pending {
     Close,
 }
 
+/// A file and the saved label made from it that were both changed since.
+struct FileDiffers {
+    path: PathBuf,
+    project: Project,
+    id: String,
+}
+
 struct Message {
     text: String,
     error: bool,
@@ -147,6 +154,8 @@ pub struct App {
     clipboard: Vec<Element>,
     dark: bool,
     pending: Option<Pending>,
+    /// Asks which of the two to open.
+    differs: Option<FileDiffers>,
     allow_close: bool,
     render_errors: Vec<String>,
     last_title: String,
@@ -306,6 +315,7 @@ impl App {
             clipboard: Vec::new(),
             dark,
             pending: None,
+            differs: None,
             allow_close: false,
             render_errors: Vec::new(),
             last_title: String::new(),
@@ -371,7 +381,7 @@ impl App {
     }
 
     fn replace_document(&mut self, doc: Document) {
-        self.print.new_document();
+        self.print.new_document(&doc.project);
         self.print_now = false;
         self.doc = doc;
         self.selection.clear();
@@ -395,6 +405,34 @@ impl App {
                     Format::Btw => self.cloud.usage.event("imported", "bartender", 0),
                     Format::Wdfx => self.cloud.usage.event("imported", "weprint", 0),
                     _ => {}
+                }
+                // A saved label that was changed since (on the phone, by a colleague) is never
+                // replaced by opening the file it once came from.
+                let state = self.library.file_state(&path, &project);
+                match state {
+                    FileState::Same(id) => {
+                        let mut doc = Document::opened(project, path);
+                        doc.library_id = Some(id);
+                        self.replace_document(doc);
+                        self.say(message, false);
+                        return;
+                    }
+                    FileState::SavedIsNewer(id) => {
+                        if let Ok(saved) = self.library.load(&id) {
+                            let mut doc = Document::opened(saved, path);
+                            doc.library_id = Some(id);
+                            self.replace_document(doc);
+                            self.say("Opened your saved label, which is newer than the file", false);
+                            return;
+                        }
+                        self.differs = Some(FileDiffers { path, project, id });
+                        return;
+                    }
+                    FileState::Differ(id) => {
+                        self.differs = Some(FileDiffers { path, project, id });
+                        return;
+                    }
+                    FileState::New => {}
                 }
                 // Opening always works; it joins Templates while the plan has room.
                 let known = self.library.find_by_source(&path).map(|m| m.id.clone());
@@ -450,17 +488,20 @@ impl App {
                         None => plan.may_add_template(labels.len()),
                     };
                 if in_plan {
-                    match self.library.store(
+                    // A label saved over the file of another one never replaces that one's entry.
+                    let free = self.library.release_source(&path, id.as_deref());
+                    match free.and_then(|()| self.library.store(
                         &self.doc.project,
                         id.as_deref(),
                         Some(&path),
                         &self.font,
-                    ) {
+                    )) {
                         Ok(id) => {
                             self.cloud.saved_label(&id);
                             self.doc.library_id = Some(id);
                         }
                         Err(e) => {
+                            self.doc.library_id = id;
                             self.doc.mark_saved(path);
                             self.say(format!("File saved. Templates could not be updated: {e}"), true);
                             return;
@@ -652,13 +693,17 @@ impl App {
                 }
             }
             Action::Undo => {
+                let table = self.doc.project.data.clone();
                 if self.doc.undo() {
+                    self.ticks_follow(table);
                     self.selection
                         .retain(|i| *i < self.doc.project.elements.len());
                 }
             }
             Action::Redo => {
+                let table = self.doc.project.data.clone();
                 if self.doc.redo() {
+                    self.ticks_follow(table);
                     self.selection
                         .retain(|i| *i < self.doc.project.elements.len());
                 }
@@ -989,13 +1034,14 @@ impl App {
         if shortcut(ctx, ctrl, Key::N) {
             out.push(Action::New);
         }
-        if shortcut(ctx, ctrl, Key::P) {
+        let fresh = fresh_press(ctx);
+        if shortcut(ctx, ctrl, Key::P) && fresh {
             out.push(Action::Print);
         }
         if ctx.wants_keyboard_input() || self.start.open {
             return out;
         }
-        if self.tab == RightTab::Print && shortcut(ctx, Modifiers::NONE, Key::Enter) {
+        if self.tab == RightTab::Print && fresh && shortcut(ctx, Modifiers::NONE, Key::Enter) {
             out.push(Action::Print);
         }
         let pairs: &[(Modifiers, Key, Action)] = &[
@@ -1321,7 +1367,7 @@ impl App {
                                     .desired_width((room - 30.).min(220.))
                                     .frame(false)
                                     .font(egui::TextStyle::Heading)
-                                    .hint_text("Untitled label"),
+                                    .hint_text(theme::hint(ui, "Untitled label")),
                             );
                             if r.changed() {
                                 self.doc.edit().name = name;
@@ -1488,6 +1534,97 @@ impl App {
                     });
                 });
             });
+    }
+
+    /// Undo and redo can bring back another table: ticked rows belong to the one before.
+    fn ticks_follow(&mut self, before: Option<std::sync::Arc<crate::data::DataSource>>) {
+        let same = match (&before, &self.doc.project.data) {
+            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b) || (&a.name, &a.sheet, &a.headers, &a.rows) == (&b.name, &b.sheet, &b.headers, &b.rows),
+            _ => false,
+        };
+        if !same {
+            self.data.picked.clear();
+        }
+    }
+
+    /// The file and the saved label both changed: the person chooses, nothing is replaced
+    /// unless they say so.
+    fn differs_modal(&mut self, ctx: &egui::Context) {
+        let Some(asked) = self.differs.take() else { return };
+        #[derive(Clone, Copy, PartialEq)]
+        enum Choice {
+            Saved,
+            Copy,
+            Replace,
+            Cancel,
+        }
+        let pal = theme::palette(ctx);
+        let saved = self.library.get(&asked.id).cloned();
+        let mut choice = None;
+        let modal = egui::Modal::new(egui::Id::new("file-differs")).show(ctx, |ui| {
+            ui.set_width(460.);
+            ui.heading("Which version do you want?");
+            let name = saved.as_ref().map_or(asked.project.name.as_str(), |m| m.name.as_str());
+            ui.label(RichText::new(format!("The file and the label saved in Templates as “{name}” are different.")).color(pal.muted));
+            if let Some(when) = saved.as_ref().and_then(|m| chrono::DateTime::from_timestamp_millis(Library::stamp_of(m) as i64)) {
+                ui.label(RichText::new(format!("Saved label: changed {}", when.with_timezone(&chrono::Local).format("%d %b %Y, %H:%M"))).color(pal.muted));
+            }
+            if let Ok(when) = std::fs::metadata(&asked.path).and_then(|m| m.modified()) {
+                ui.label(RichText::new(format!("File: changed {}", chrono::DateTime::<chrono::Local>::from(when).format("%d %b %Y, %H:%M"))).color(pal.muted));
+            }
+            ui.add_space(12.);
+            ui.horizontal_wrapped(|ui| {
+                if theme::primary_button(ui, None, "Open the saved label").clicked() {
+                    choice = Some(Choice::Saved);
+                }
+                if theme::secondary_button(ui, None, "Open the file as a copy").on_hover_text("Keeps both. The copy is a label of its own").clicked() {
+                    choice = Some(Choice::Copy);
+                }
+                if theme::secondary_button(ui, None, "Use the file instead").on_hover_text("Replaces the saved label, also on your other devices").clicked() {
+                    choice = Some(Choice::Replace);
+                }
+                if theme::secondary_button(ui, None, "Cancel").clicked() {
+                    choice = Some(Choice::Cancel);
+                }
+            });
+        });
+        if choice.is_none() && modal.should_close() {
+            choice = Some(Choice::Cancel);
+        }
+        let Some(choice) = choice else {
+            self.differs = Some(asked);
+            return;
+        };
+        let FileDiffers { path, mut project, id } = asked;
+        match choice {
+            Choice::Cancel => {}
+            Choice::Saved => self.open_template(id),
+            Choice::Copy => {
+                project.name = format!("{} (from file)", project.name);
+                let mut doc = Document::new(project);
+                if Format::of(&path) == Format::Btw {
+                    doc.native_source = Some(path);
+                }
+                doc.restore_dirty();
+                self.replace_document(doc);
+                self.say("Opened the file as a copy. Save it to keep it in Templates", false);
+            }
+            Choice::Replace => {
+                if !self.library_write_allowed(Some(&id)) {
+                    return;
+                }
+                match self.library.store(&project, Some(&id), Some(&path), &self.font) {
+                    Ok(id) => {
+                        self.cloud.saved_label(&id);
+                        let mut doc = Document::opened(project, path);
+                        doc.library_id = Some(id);
+                        self.replace_document(doc);
+                        self.say("The saved label now matches the file", false);
+                    }
+                    Err(e) => self.say(format!("Could not update Templates: {e}"), true),
+                }
+            }
+        }
     }
 
     fn unsaved_modal(&mut self, ctx: &egui::Context) {
@@ -1708,7 +1845,9 @@ impl eframe::App for App {
             if self.doc.library_id.as_deref() == Some(&id) {
                 refreshed = true;
                 if self.doc.is_dirty() || self.tab == RightTab::Print || self.print_now || self.print.busy() {
-                    self.say("A newer version is in Templates. Your open label was kept.", false);
+                    // Saved later, the open one becomes a label of its own: neither is lost.
+                    self.doc.library_id = None;
+                    self.say("A newer version is in Templates. Your open label was kept and saves as its own copy.", false);
                 } else {
                     self.open_template(id);
                 }
@@ -2027,6 +2166,7 @@ impl eframe::App for App {
             }
         }
         self.unsaved_modal(ctx);
+        self.differs_modal(ctx);
 
         for action in actions {
             self.apply(ctx, action);
@@ -2390,4 +2530,10 @@ impl App {
             false,
         );
     }
+}
+
+/// A key held down repeats by itself: only a new press prints, or one long press would confirm
+/// its own question.
+fn fresh_press(ctx: &egui::Context) -> bool {
+    !ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: Key::Enter | Key::P | Key::Space, pressed: true, repeat: true, .. })))
 }

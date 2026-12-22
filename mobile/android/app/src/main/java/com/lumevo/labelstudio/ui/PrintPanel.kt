@@ -319,12 +319,10 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
 
         // ---------------- print ----------------
         Column(Modifier.fillMaxWidth().background(pal.panel).padding(horizontal = 12.dp, vertical = 8.dp)) {
-            val labels = when {
-                info.pages <= 1 -> 1
-                s.range == Range.Current -> 1
-                s.range == Range.All -> info.pages
-                else -> (s.to - s.from + 1).coerceAtLeast(1)
-            }
+            var run by remember { mutableStateOf<Pair<Int, String?>>(1 to null) }
+            LaunchedEffect(info, s.range, s.from, s.to, s.page) { run = s.labelsToPrint(info) }
+            val (labels, problem) = run
+            problem?.let { Text(it, color = pal.danger, modifier = Modifier.padding(bottom = 6.dp)) }
             val what = when {
                 info.pages <= 1 -> T("Print")
                 s.range == Range.Current -> "Print $unit ${s.page + 1}"
@@ -334,7 +332,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
             val total = labels * s.copies
             Button(
                 onClick = { s.print() },
-                enabled = !s.printing,
+                enabled = !s.printing && labels > 0 && problem == null,
                 modifier = Modifier.fillMaxWidth().height(56.dp),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = pal.accent),
@@ -345,7 +343,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                     Ic(R.drawable.ic_printer, null, tint = Color.White)
                     Spacer(Modifier.width(8.dp))
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(what, fontWeight = FontWeight.SemiBold)
+                        Text(if (labels == 0 && problem == null) "The quantity is 0 for this" else what, fontWeight = FontWeight.SemiBold)
                         if (s.copies > 1 || labels > 1) {
                             Text(
                                 (if (s.copies > 1) "${s.copies} copies each · " else "") + "$total label${if (total == 1) "" else "s"} in all",

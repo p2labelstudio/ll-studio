@@ -771,6 +771,64 @@ impl Default for Calibration {
 pub const MAX_ELEMENTS: usize = 500;
 /// Most labels in one numbered series.
 pub const MAX_SERIES: u32 = 5000;
+/// A quantity as a sheet shows it: "12", "1,200", "1 200", "3.00", "5 pcs"; blank or a dash is
+/// 0. None for anything that is not a whole number, so nobody has to guess what was meant.
+pub fn quantity(cell: &str) -> Option<u32> {
+    let chars: Vec<char> = cell.trim().chars().collect();
+    let gap = |c: &char| c.is_whitespace() || *c == '\'';
+    let is_digit = |c: &&char| c.is_ascii_digit();
+    // A gap between digits groups thousands ("1 200"); "1 2" is two numbers.
+    for (i, _) in chars.iter().enumerate().filter(|(i, c)| gap(c) && !chars[..*i].last().is_some_and(gap)) {
+        let wide = chars[i..].iter().take_while(|c| gap(c)).count();
+        let before = chars[..i].iter().rev().take_while(is_digit).count();
+        let after = chars[i + wide..].iter().take_while(is_digit).count();
+        if before > 0 && after > 0 && (wide > 1 || before > 3 || after != 3) {
+            return None;
+        }
+    }
+    let text: String = chars.iter().filter(|c| !gap(c)).collect();
+    // A unit after the number: "5 pcs", "7 Stk.". Any other letters may mean something
+    // ("10k", "2 dozen"), so they are not guessed at.
+    const UNITS: [&str; 16] = ["pcs", "pc", "pieces", "piece", "units", "unit", "labels", "label", "stk", "stück", "st", "szt", "nos", "no", "ea", "ks"];
+    let digits_end = text.trim_end_matches(|c: char| c.is_alphabetic() || c == '.');
+    let unit = text[digits_end.len()..].trim_matches('.').to_lowercase();
+    let text = if unit.is_empty() || UNITS.contains(&unit.as_str()) { digits_end } else { text.as_str() };
+    if text.is_empty() {
+        return cell.trim().is_empty().then_some(0);
+    }
+    if matches!(text, "-" | "–" | "—") {
+        return Some(0);
+    }
+    let mut groups = text.split(',');
+    let first = groups.next().unwrap_or_default();
+    let rest: Vec<&str> = groups.collect();
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let plain = match rest.as_slice() {
+        [] => text.to_string(),
+        // "2,00": a decimal comma with nothing after it.
+        [zeros] if digits(zeros) && zeros.len() < 3 => format!("{first}.{zeros}"),
+        // "1,200" and "1,200,000.00": thousands.
+        _ => {
+            let (last, middle) = rest.split_last()?;
+            let (last, decimals) = last.split_once('.').unwrap_or((last, "0"));
+            let grouped = (1..=3).contains(&first.len()) && middle.iter().chain([&last]).all(|g| g.len() == 3 && digits(g));
+            if !grouped {
+                return None;
+            }
+            format!("{first}{}{last}.{decimals}", middle.concat())
+        }
+    };
+    let (whole, decimals) = plain.split_once('.').unwrap_or((&plain, "0"));
+    if !digits(whole) || !digits(decimals) || decimals.bytes().any(|b| b != b'0') {
+        return None;
+    }
+    // "3.000" is three in one country and three thousand in the next: ask, never guess.
+    if rest.is_empty() && decimals.len() == 3 {
+        return None;
+    }
+    whole.parse().ok().filter(|n| *n <= 1_000_000)
+}
+
 impl Project {
     /// How many different labels this prints: one per data record, else the length of
     /// its numbered series.
@@ -781,23 +839,19 @@ impl Project {
         }
     }
 
-    /// Copies to print of record `row`, from the copies column (1 without one).
-    pub fn copies_of(&self, row: usize) -> u32 {
+    /// Copies to print of record `row`, from the copies column (1 without one). The cell's
+    /// text when it is not a whole number: such a row must never be skipped in silence.
+    pub fn copies_of(&self, row: usize) -> Result<u32, &str> {
         let (Some(data), Some(column)) = (&self.data, &self.copies_column) else {
-            return 1;
+            return Ok(1);
         };
-        let Some(i) = data
-            .headers
-            .iter()
-            .position(|h| h.eq_ignore_ascii_case(column))
-        else {
-            return 1;
+        // Exactly this column; its name in other capitals only when there is none.
+        let find = |same: fn(&str, &str) -> bool| data.headers.iter().position(|h| same(h, column));
+        let Some(i) = find(|a, b| a == b).or_else(|| find(|a, b| a.eq_ignore_ascii_case(b))) else {
+            return Ok(1);
         };
-        data.rows.get(row).and_then(|r| r.get(i)).map_or(0, |v| {
-            v.trim()
-                .parse::<f64>()
-                .map_or(0, |n| n.clamp(0., 9999.) as u32)
-        })
+        let cell = data.rows.get(row).and_then(|r| r.get(i)).map_or("", String::as_str);
+        quantity(cell).ok_or(cell)
     }
 
     /// Upgrades documents written by earlier versions. Call after deserializing.

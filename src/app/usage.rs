@@ -342,7 +342,7 @@ impl Usage {
                 );
                 ui.add(
                     egui::TextEdit::singleline(&mut self.email)
-                        .hint_text("Your email, if you'd like a reply (optional)")
+                        .hint_text(theme::hint(ui, "Your email, if you'd like a reply (optional)"))
                         .desired_width(f32::INFINITY),
                 );
                 ui.add_space(4.);

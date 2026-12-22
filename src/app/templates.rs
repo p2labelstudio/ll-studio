@@ -290,11 +290,11 @@ impl TemplatesPanel {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.query)
-                    .hint_text(if self.source == Source::Ready {
+                    .hint_text(theme::hint(ui, if self.source == Source::Ready {
                         "Search templates: price 50x30, cable…"
                     } else {
                         "Search names, tags, label text and data"
-                    })
+                    }))
                     .desired_width(ui.available_width() - 40.),
             );
             if theme::icon_button(ui, "plus", "Add the label you are editing").clicked() {
@@ -431,7 +431,7 @@ impl TemplatesPanel {
                 }
             }
             if theme::icon_button(ui, "folder-open", &format!("Open library folder\n{}", library.dir().display())).clicked() {
-                let _ = std::process::Command::new("explorer").arg(library.dir()).spawn();
+                crate::paths::show_folder(library.dir());
             }
         });
     }
@@ -547,12 +547,12 @@ impl TemplatesPanel {
                 if *id == meta.id {
                     ui.add(
                         egui::TextEdit::singleline(name)
-                            .hint_text("Name")
+                            .hint_text(theme::hint(ui, "Name"))
                             .desired_width(f32::INFINITY),
                     );
                     ui.add(
                         egui::TextEdit::singleline(tag)
-                            .hint_text("Tag")
+                            .hint_text(theme::hint(ui, "Tag"))
                             .desired_width(f32::INFINITY),
                     );
                     let mut done = None;
@@ -670,7 +670,7 @@ impl TemplatesPanel {
                         Err(e) => events.push(TemplateEvent::Message(e, true)),
                     }
                 }
-                let menu = ui.menu_image_button(theme::icon("file-down"), |ui| {
+                let menu = ui.menu_image_button(theme::icon_image(ui, "file-down", 16., pal.text), |ui| {
                     ui.set_min_width(190.);
                     if ui.button("LL Studio project…").on_hover_text("Also Weida, or BarTender for imported .btw files").clicked() {
                         self.export(library, meta, font, events);

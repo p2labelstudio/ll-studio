@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { BrandMark } from "./LabelMark";
 import { PORTAL, REPO } from "@/lib/site";
 
@@ -19,14 +19,31 @@ export default function SiteNav() {
   const [open, setOpen] = useState(false);
   const path = usePathname();
   const overlay = path === "/";
+  const toggle = useRef<HTMLButtonElement>(null);
   useEffect(() => setOpen(false), [path]);
+  // Esc closes the menu and goes back to its button.
+  function keys(e: KeyboardEvent) {
+    if (e.key !== "Escape" || !open) return;
+    setOpen(false);
+    toggle.current?.focus();
+  }
 
   return (
-    <header className={`nav${overlay ? " nav-overlay" : ""}${open ? " is-open" : ""}`}>
+    <header className={`nav${overlay ? " nav-overlay" : ""}${open ? " is-open" : ""}`} onKeyDown={keys}>
       <Link href="/" className="wordmark" aria-label="LL Studio home">
         <BrandMark className="wordmark-mark" />
         LL Studio
       </Link>
+      <button
+        className="nav-toggle"
+        type="button"
+        ref={toggle}
+        aria-expanded={open}
+        aria-controls="main-nav"
+        onClick={() => setOpen((v) => !v)}
+      >
+        {open ? "Close" : "Menu"}
+      </button>
       <nav aria-label="Main" className="nav-links" id="main-nav">
         {links.map((l) => (
           <Link
@@ -53,15 +70,6 @@ export default function SiteNav() {
           Download
         </Link>
       </nav>
-      <button
-        className="nav-toggle"
-        type="button"
-        aria-expanded={open}
-        aria-controls="main-nav"
-        onClick={() => setOpen((v) => !v)}
-      >
-        {open ? "Close" : "Menu"}
-      </button>
     </header>
   );
 }
