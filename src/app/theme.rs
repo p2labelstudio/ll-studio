@@ -359,7 +359,7 @@ pub fn icon_toggle_enabled(
 }
 
 /// Icon buttons have no frame of their own that could show where the keyboard is.
-fn focus_ring(ui: &egui::Ui, response: &egui::Response) {
+pub fn focus_ring(ui: &egui::Ui, response: &egui::Response) {
     if response.has_focus() {
         let accent = palette(ui.ctx()).accent;
         ui.painter().rect_stroke(response.rect, CornerRadius::same(6), Stroke::new(2.0_f32, accent), egui::StrokeKind::Inside);

@@ -117,7 +117,7 @@ impl SharedItems {
                 }
             }
             // A server of one's own from before this.
-            Err(e) if e.contains("Could not find public function") => {
+            Err(e) if e == crate::sync::NOT_THERE_YET => {
                 self.message = Some(("This server needs an update to share items with a team.".into(), true));
                 self.list = Some(Value::Null);
             }

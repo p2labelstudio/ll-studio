@@ -97,6 +97,8 @@ data class Printer(
     /** The shared core's `print::Output`: cutter, peeler, sensing, media type. */
     fun outputJson(): JSONObject = JSONObject().put("finish", finish).put("cut_every", cutEvery.coerceAtLeast(1))
         .put("sensing", sensing).put("mark_mm", markMm.toDouble()).put("media_type", mediaType)
+        // Reliable sending also keeps Zebra pictures in the long form every copy of ZPL reads.
+        .put("plain", safeMode)
 
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("name", name).put("link", link.name).put("address", address)

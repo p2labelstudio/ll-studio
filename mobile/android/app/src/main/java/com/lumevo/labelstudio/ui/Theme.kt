@@ -45,7 +45,7 @@ val Light = Palette(
     canvasDot = Color(0xFFD0D4DB),
     danger = Color(0xFFD63333),
     success = Color(0xFF188C54),
-    warning = Color(0xFFC47A08),
+    warning = Color(0xFF9A5B00),
 )
 
 val Dark = Palette(

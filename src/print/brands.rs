@@ -74,7 +74,7 @@ fn raster(out: &mut Vec<u8>, bits: &[u8], row_bytes: usize, rows: usize) {
 }
 
 /// Phomemo M02 / M02S / M02 Pro / T02 / M03 (continuous mini printers, 384 dots).
-pub fn phomemo_mini(pages: &[RgbaImage], copies: u32) -> Vec<u8> {
+pub fn phomemo_mini(pages: &[RgbaImage], copies: u32, more: bool) -> Vec<u8> {
     let mut out = vec![0x1B, 0x40, 0x1B, 0x61, 0x01, 0x1F, 0x11, 0x02, 0x04];
     for page in pages {
         let (bits, row_bytes) = rows(page);
@@ -84,6 +84,10 @@ pub fn phomemo_mini(pages: &[RgbaImage], copies: u32) -> Vec<u8> {
             }
             out.extend([0x1B, 0x64, 0x02]);
         }
+    }
+    // The paper is pushed out once, after the last part.
+    if more {
+        return out;
     }
     out.extend([
         0x1B, 0x64, 0x02, 0x1F, 0x11, 0x08, 0x1F, 0x11, 0x0E, 0x1F, 0x11, 0x07, 0x1F, 0x11, 0x09,
@@ -205,7 +209,8 @@ mod tests {
             .windows(8)
             .any(|w| w == [0x1D, 0x76, 0x30, 0x00, 2, 0, 2, 0]));
         assert!(job.ends_with(&[0x1F, 0xF0, 0x03, 0x00]));
-        let mini = phomemo_mini(&[page(16, 2)], 1);
+        let mini = phomemo_mini(&[page(16, 2)], 1, false);
+        assert!(phomemo_mini(&[page(16, 2)], 1, true).len() < mini.len());
         assert!(mini.starts_with(&[0x1B, 0x40]));
     }
 

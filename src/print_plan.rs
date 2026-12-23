@@ -6,6 +6,75 @@ use std::sync::Arc;
 /// Most labels one print makes before copies.
 pub const MAX_LABELS: usize = 10_000;
 
+/// How many pages of `width` × `height` mm go to the printer at a time, so a long run needs
+/// no more than `megabytes` of memory for its pictures.
+pub fn part_size(width: f32, height: f32, dpi: u32, megabytes: usize) -> usize {
+    let dots = |mm: f32| (mm.max(1.) * dpi as f32 / 25.4).ceil() as usize;
+    (megabytes * 1_000_000 / (dots(width) * dots(height) * 4).max(1)).clamp(1, 250)
+}
+
+/// A part ends where a group of labels is cut, so cutting every so many goes on evenly.
+pub fn whole_groups(part: usize, output: &crate::print::Output, copies: u32) -> usize {
+    if output.finish != crate::print::Finish::Cut {
+        return part;
+    }
+    // Pages after which the labels come out as whole groups.
+    let every = output.cut_every.max(1) as usize;
+    let pages = (1..=every).find(|n| n * copies.max(1) as usize % every == 0).unwrap_or(every);
+    if pages <= part { part / pages * pages } else { part }
+}
+
+/// A run cut into parts. A printer that repeats a page by itself gets each page once; for
+/// the others every copy is sent, so copies count towards the size of a part as well.
+pub struct Parts<'a> {
+    pages: &'a [usize],
+    copies: u32,
+    repeats: bool,
+    size: usize,
+}
+
+/// One part: its pages, how often the printer repeats each, the labels (with copies) sent
+/// before it, and whether another part follows.
+#[derive(Debug, PartialEq)]
+pub struct Part {
+    pub pages: Vec<usize>,
+    pub copies: u32,
+    pub before: u32,
+    pub more: bool,
+}
+
+impl<'a> Parts<'a> {
+    pub fn new(pages: &'a [usize], copies: u32, repeats: bool, size: usize, output: &crate::print::Output) -> Self {
+        let copies = copies.max(1);
+        Self { pages, copies, repeats, size: whole_groups(size, output, if repeats { copies } else { 1 }) }
+    }
+
+    /// Pages to send, each copy counted when it is sent on its own.
+    pub fn total(&self) -> usize {
+        if self.repeats { self.pages.len() } else { self.pages.len().saturating_mul(self.copies as usize) }
+    }
+
+    pub fn count(&self) -> usize {
+        self.total().div_ceil(self.size)
+    }
+
+    pub fn get(&self, n: usize) -> Option<Part> {
+        let from = n.checked_mul(self.size).filter(|from| *from < self.total())?;
+        let to = (from + self.size).min(self.total());
+        let more = to < self.total();
+        let part = |pages, copies, before| Part { pages, copies, before, more };
+        Some(if self.repeats {
+            part(self.pages[from..to].to_vec(), self.copies, (from as u32).saturating_mul(self.copies))
+        } else {
+            part((from..to).map(|i| self.pages[i / self.copies as usize]).collect(), 1, from as u32)
+        })
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = Part> + '_ {
+        (0..self.count()).filter_map(|n| self.get(n))
+    }
+}
+
 /// The records on `pages`, in order.
 fn rows_on(project: &Project, pages: &[usize]) -> Vec<usize> {
     let per_page = project.grid.count().max(1);
@@ -154,6 +223,51 @@ mod tests {
         assert_eq!(totals(&p, &[0, 1]), (3, 5));
         let (e, pages) = expand(&p, &[0, 1]).unwrap();
         assert_eq!((pages, e.data.as_ref().unwrap().count()), (vec![0, 1, 2], 5));
+    }
+
+    #[test]
+    fn long_runs_go_out_in_parts_that_fit_the_memory() {
+        // 4 × 6 inches at 203 dpi is 4 MB a page; a small tag is limited by the count.
+        assert_eq!(part_size(101.6, 152.4, 203, 256), 64);
+        assert_eq!(part_size(50., 25., 203, 256), 250);
+        assert_eq!(part_size(300., 1000., 600, 64), 1);
+        // Cut every 7: a part holds whole groups of 7 labels.
+        let cut = |cut_every| crate::print::Output { finish: crate::print::Finish::Cut, cut_every, ..Default::default() };
+        assert_eq!((whole_groups(100, &cut(7), 1), whole_groups(100, &cut(6), 4), whole_groups(20, &cut(50), 1)), (98, 99, 20));
+        assert_eq!(whole_groups(100, &Default::default(), 1), 100);
+    }
+
+    #[test]
+    fn parts_hold_every_copy_in_order() {
+        let plain = crate::print::Output::default();
+        // The printer repeats: 5 pages in parts of 2, three copies each.
+        let parts = Parts::new(&[4, 5, 6, 7, 8], 3, true, 2, &plain);
+        assert_eq!((parts.total(), parts.count()), (5, 3));
+        assert_eq!(parts.get(1), Some(Part { pages: vec![6, 7], copies: 3, before: 6, more: true }));
+        assert_eq!(parts.get(2), Some(Part { pages: vec![8], copies: 3, before: 12, more: false }));
+        assert_eq!(parts.get(3), None);
+        // It does not: two pages, 999 copies of each, never more than 100 in one part.
+        let parts = Parts::new(&[1, 2], 999, false, 100, &plain);
+        let all: Vec<usize> = parts.iter().flat_map(|p| { assert!(p.pages.len() <= 100 && p.copies == 1); p.pages }).collect();
+        assert_eq!((all.len(), all[998], all[999], parts.count()), (1998, 1, 2, 20));
+        assert_eq!(Parts::new(&[], 1, true, 10, &plain).count(), 0);
+    }
+
+    #[test]
+    fn a_zebra_cuts_every_so_many_labels_also_with_copies() {
+        use crate::print::{encode, repeats, Finish, Language, MediaSettings, Output};
+        let output = Output { finish: Finish::Cut, cut_every: 3, ..Default::default() };
+        assert!(repeats(Language::Zpl, &output, 6) && !repeats(Language::Zpl, &output, 2));
+        // Three records, two copies each: six labels, cut after the third and the sixth.
+        let parts = Parts::new(&[0, 1, 2], 2, repeats(Language::Zpl, &output, 2), 4, &output);
+        let mut modes = String::new();
+        for part in parts.iter() {
+            let media = MediaSettings { width_mm: 10., height_mm: 5., gap_mm: 2., darkness: 7, speed: 0, dpi: 203, flip: false, output, before: part.before, more: part.more };
+            let images = vec![image::RgbaImage::from_pixel(8, 4, image::Rgba([0, 0, 0, 255])); part.pages.len()];
+            let job = String::from_utf8(encode(Language::Zpl, &images, part.copies, &media).unwrap()).unwrap();
+            modes.extend(job.lines().filter_map(|l| l.strip_prefix("^MM")));
+        }
+        assert_eq!(modes, "TTCTTC");
     }
 
     #[test]

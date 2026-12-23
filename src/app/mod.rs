@@ -1829,6 +1829,7 @@ impl eframe::App for App {
                     &done.name,
                     &format!("{} (sent from {})", done.printer, done.from),
                     None,
+                    done.labels,
                 );
                 self.say(
                     format!(
@@ -1842,21 +1843,28 @@ impl eframe::App for App {
                     format!("A print from {} failed here: {}", done.from, done.message),
                     true,
                 );
+                // What went out is written down, also when the rest did not.
+                if done.labels > 0 {
+                    self.cloud.record_print(&done.name, &format!("{} (sent from {})", done.printer, done.from), None, done.labels);
+                }
             }
-            let _ = done.labels;
         }
         if let Some((error, text)) = self.print.poll(ctx) {
-            if !error {
+            // Cut short, what went out is written down as printed.
+            if !error || self.print.job_labels > 0 {
                 self.cloud.usage.event("printed", &self.print.job_kind, self.print.job_labels);
                 let printer = self.print.printer_label();
                 // A spreadsheet printed from is kept in the account, as the phone does.
                 if let Some(table) = self.doc.project.data.clone() {
                     self.cloud.keep_data(&table);
                 }
+                // Another label may have been opened meanwhile.
+                let same = self.print.job_name == self.doc.project.name;
                 self.cloud.record_print(
-                    &self.doc.project.name,
+                    &self.print.job_name,
                     &printer,
-                    self.doc.library_id.as_deref(),
+                    self.doc.library_id.as_deref().filter(|_| same),
+                    self.print.job_labels as usize,
                 );
             }
             self.say(text, error);
@@ -2074,6 +2082,11 @@ impl eframe::App for App {
                             now,
                         ) {
                             self.say(text, error);
+                        }
+                        // A warning about an object was clicked: go to it.
+                        if let Some(i) = self.print.show_object.take().filter(|i| *i < self.doc.project.elements.len()) {
+                            self.selection = Selection::from([i]);
+                            self.tab = RightTab::Properties;
                         }
                         let data_changed = match (&project.data, &self.doc.project.data) {
                             (Some(a), Some(b)) => !std::sync::Arc::ptr_eq(a, b),

@@ -1545,6 +1545,30 @@ mod audit_2026_12 {
     }
 
     #[test]
+    fn a_warning_names_what_would_waste_the_label_and_leads_to_it() {
+        let _gpu = gpu();
+        let mut long = Element::new(Kind::Text, "Best before 31/03/2027", 44., 4., 14., 6.);
+        long.style.fit = false;
+        let mut p = Project { width: 60., height: 40., elements: vec![Element::new(Kind::Text, "Sourdough", 4., 4., 30., 6.), long], ..Default::default() };
+        p.elements.push(Element::new(Kind::Barcode, "12345678", 0.3, 16., 59.4, 16.));
+        let mut h = printing(p);
+        assert!(h.query_by_label_contains("too close to the edge").is_some());
+        shot(&mut h, "35-print-warnings");
+        h.get_by_label_contains("too close to the edge").simulate_click();
+        h.run_steps(6);
+        assert_eq!((h.state().tab, h.state().selection.iter().copied().collect::<Vec<_>>()), (RightTab::Properties, vec![2]));
+        // Moved away from the edge, it is quiet.
+        h.state_mut().doc.apply(|p| {
+            p.elements[2].x = 8.;
+            p.elements[2].width = 44.;
+            p.elements.remove(1);
+        });
+        h.state_mut().tab = RightTab::Print;
+        h.run_steps(6);
+        assert!(h.query_by_label_contains("too close to the edge").is_none());
+    }
+
+    #[test]
     fn the_print_button_counts_real_labels() {
         let _gpu = gpu();
         let mut p = stock();

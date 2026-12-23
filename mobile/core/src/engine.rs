@@ -38,6 +38,22 @@ pub struct Engine {
     pub(crate) cache: PathBuf,
     /// Unsaved work, written while editing: the system may close the app at any time.
     draft: PathBuf,
+    /// Prints under way, as they were when they started.
+    runs: Vec<Run>,
+    last_run: u64,
+}
+
+/// What a print makes, kept from its first part to its last: editing the label meanwhile
+/// changes nothing on the labels still to come.
+#[derive(Clone)]
+struct Run {
+    id: u64,
+    project: Project,
+    pages: Vec<usize>,
+    copies: u32,
+    alignment: bool,
+    /// The date and time its labels carry.
+    at: label_studio::clock::Moment,
 }
 
 fn meta_json(m: &Meta, library: &Library) -> Value {
@@ -95,6 +111,8 @@ impl Engine {
             doc: None,
             cache: cache.to_path_buf(),
             draft: files.join("draft.json"),
+            runs: Vec::new(),
+            last_run: 0,
         })
     }
 
@@ -535,13 +553,12 @@ impl Engine {
         Ok(())
     }
 
-    /// A complete print job in the printer's language.
-    ///
-    /// Options: `language` ("tspl" | "zpl" | "escpos"), `dpi`, `copies`, `pages` (page
-    /// indexes), `darkness`, `speed`, `flip`, `offset_x`/`offset_y` (mm), `max_width_mm`
-    /// (print-head width; wider labels are cropped around the centre, as the media is
-    /// centred on the head), `alignment` (print the numbered ruler instead).
-    pub fn encode(&self, opts: &Value) -> Result<Vec<u8>, String> {
+    /// The label a job prints, filled in, with its pages, copies and whether it is the
+    /// alignment sheet.
+    fn run_of(&self, opts: &Value) -> Result<Run, String> {
+        if let Some(id) = opts.get("run").and_then(Value::as_u64) {
+            return self.runs.iter().find(|r| r.id == id).cloned().ok_or_else(|| "This print is over. Start it again".into());
+        }
         // A job from another device brings its own label (with its data and pictures);
         // the label open here is left alone.
         let sent = match opts.get("project") {
@@ -570,8 +587,7 @@ impl Engine {
             None => p,
         };
         let num = |k: &str, d: f64| opts.get(k).and_then(Value::as_f64).unwrap_or(d);
-        let dpi = num("dpi", 203.).clamp(100., 600.) as u32;
-        let (mut list, copies, alignment) = if sent.is_some() {
+        let (list, copies, alignment) = if sent.is_some() {
             let selected = relay::selection(opts)?;
             selected.check_bounds(p)?;
             (selected.pages, selected.copies, selected.alignment)
@@ -591,14 +607,102 @@ impl Engine {
             (list, num("copies", 1.).clamp(1., 999.) as u32, alignment)
         };
         // A copies column prints each record its own number of times (0 skips it).
-        let expanded;
-        let p = if alignment {
-            p
-        } else {
-            let (filled, pages) = label_studio::print_plan::expand(p, &list)?;
-            list = pages;
-            expanded = filled;
-            &expanded
+        if alignment {
+            return Ok(Run { id: 0, project: p.clone(), pages: list, copies, alignment: true, at: label_studio::clock::now() });
+        }
+        let (filled, pages) = label_studio::print_plan::expand(p, &list)?;
+        Ok(Run { id: 0, project: filled, pages, copies, alignment: false, at: label_studio::clock::now() })
+    }
+
+    /// A run in parts. Label makers over Bluetooth get few labels at a time, so Stop acts soon.
+    fn parts_of<'a>(run: &'a Run, opts: &Value) -> label_studio::print_plan::Parts<'a> {
+        let p = &run.project;
+        let dpi = opts.get("dpi").and_then(Value::as_f64).unwrap_or(203.).clamp(100., 600.) as u32;
+        use label_studio::print::{repeats, Language};
+        let output = opts.get("output").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+        let (most, repeats) = match opts.get("language").and_then(Value::as_str).unwrap_or("tspl") {
+            "zpl" => (100, repeats(Language::Zpl, &output, run.copies)),
+            "tspl" | "ipp" => (100, true),
+            "escpos" => (100, false),
+            _ => (20, false),
+        };
+        let size = label_studio::print_plan::part_size(p.width, p.height, dpi, 64).min(most);
+        label_studio::print_plan::Parts::new(&run.pages, run.copies, repeats, size, &output)
+    }
+
+    /// Keeps what a print will make, as it is now: its number, and its labels before copies.
+    /// `end_run` lets it go.
+    pub fn freeze_run(&mut self, opts: &Value) -> Result<(u64, usize), String> {
+        let run = self.run_of(opts)?;
+        let labels = if run.alignment { 1 } else { label_studio::print_plan::totals(&run.project, &run.pages).1 };
+        self.last_run += 1;
+        self.runs.push(Run { id: self.last_run, ..run });
+        Ok((self.last_run, labels))
+    }
+
+    /// Starts a print that goes out in parts (of a kept `run`, or of what `opts` name): its
+    /// number, and the labels in each part, copies included. `encode` with `run` and `part`
+    /// makes each. A phone sends a long run part by part: it can be stopped, and it never fills
+    /// the memory. The whole run is checked here, before the first part goes out.
+    pub fn start_run(&mut self, opts: &Value) -> Result<(u64, Vec<usize>), String> {
+        let id = match opts.get("run").and_then(Value::as_u64) {
+            Some(id) => id,
+            None => self.freeze_run(opts)?.0,
+        };
+        // The labels carry the moment the print begins, not when it was asked for.
+        if let Some(run) = self.runs.iter_mut().find(|r| r.id == id) {
+            run.at = label_studio::clock::now();
+        }
+        let checked = self.parts_checked(id, opts);
+        if checked.is_err() {
+            self.end_run(id);
+        }
+        checked.map(|labels| (id, labels))
+    }
+
+    fn parts_checked(&self, id: u64, opts: &Value) -> Result<Vec<usize>, String> {
+        let run = self.run_of(&json!({ "run": id }))?;
+        let _clock = label_studio::clock::stop_at(run.at);
+        let dpi = opts.get("dpi").and_then(Value::as_f64).unwrap_or(203.).clamp(100., 600.) as f32;
+        let parts = Self::parts_of(&run, opts);
+        if parts.count() == 0 {
+            return Err("There is nothing to print".into());
+        }
+        if parts.count() > 1 && !run.alignment {
+            render::check_rows(&run.project, Calibration::default(), dpi, &self.font, &run.pages)?;
+        }
+        // A sheet’s last row may hold fewer labels.
+        let labels = |part: label_studio::print_plan::Part| {
+            let each = if run.alignment { part.pages.len() } else { label_studio::print_plan::totals(&run.project, &part.pages).1 };
+            each * part.copies as usize
+        };
+        Ok(parts.iter().map(labels).collect())
+    }
+
+    /// The print is over: sent, stopped or failed.
+    pub fn end_run(&mut self, id: u64) {
+        self.runs.retain(|r| r.id != id);
+    }
+
+    /// A complete print job in the printer's language.
+    ///
+    /// Options: `language` ("tspl" | "zpl" | "escpos"), `dpi`, `copies`, `pages` (page
+    /// indexes), `darkness`, `speed`, `flip`, `offset_x`/`offset_y` (mm), `max_width_mm`
+    /// (print-head width; wider labels are cropped around the centre, as the media is
+    /// centred on the head), `alignment` (print the numbered ruler instead).
+    /// With `run` and `part` (from 0) only that part of a print; see `start_run`.
+    pub fn encode(&self, opts: &Value) -> Result<Vec<u8>, String> {
+        let num = |k: &str, d: f64| opts.get(k).and_then(Value::as_f64).unwrap_or(d);
+        let dpi = num("dpi", 203.).clamp(100., 600.) as u32;
+        let run = self.run_of(opts)?;
+        let _clock = label_studio::clock::stop_at(run.at);
+        let (p, alignment) = (&run.project, run.alignment);
+        let (before, list, copies, more) = match opts.get("part").and_then(Value::as_u64) {
+            Some(part) => {
+                let part = Self::parts_of(&run, opts).get(part as usize).ok_or("This job has no such part")?;
+                (part.before, part.pages, part.copies, part.more)
+            }
+            None => (0, run.pages.clone(), run.copies, false),
         };
         let cal = Calibration {
             // The label's own offsets (from Weida files) plus the printer's adjustment.
@@ -606,10 +710,13 @@ impl Engine {
             y: p.offset_y + num("offset_y", 0.) as f32,
             scale: 100.,
         };
-        let mut images = list
-            .iter()
-            .map(|row| render::render_row(p, cal, dpi as f32, &self.font, alignment, *row))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut images: Vec<image::RgbaImage> = Vec::with_capacity(list.len());
+        for (i, row) in list.iter().enumerate() {
+            // Another copy of the label before it is drawn already.
+            let again = i > 0 && list[i - 1] == *row;
+            let image = if again { images[i - 1].clone() } else { render::render_row(p, cal, dpi as f32, &self.font, alignment, *row)? };
+            images.push(image);
+        }
         let mut media = MediaSettings {
             width_mm: p.width,
             height_mm: p.height,
@@ -621,6 +728,8 @@ impl Engine {
             flip: opts.get("flip").and_then(Value::as_bool).unwrap_or(false) ^ p.print_flip,
             // The printer's cutter, peeler, label sensing and media type (its settings in the app).
             output: opts.get("output").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
+            before,
+            more,
         };
         let head = num("max_width_mm", 0.) as f32;
         let language = opts.get("language").and_then(Value::as_str).unwrap_or("tspl");
@@ -669,7 +778,7 @@ impl Engine {
                 use label_studio::print::brands;
                 return Ok(match language {
                     "niimbot" => brands::niimbot(&images, copies, media.darkness.div_ceil(3)).concat(),
-                    "phomemo_mini" => brands::phomemo_mini(&images, copies),
+                    "phomemo_mini" => brands::phomemo_mini(&images, copies, media.more),
                     "phomemo_label" => brands::phomemo_label(&images, copies, media.darkness),
                     _ => brands::cat(&images, copies, media.darkness),
                 });
