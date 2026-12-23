@@ -12,8 +12,8 @@ export default function NxgnBadge() {
       <img
         src={`https://www.nxgntools.com/api/embed/ll-studio?type=${launched ? "FEATURED_ON" : "FIND_US_ON"}`}
         alt={launched ? "Featured on NxGn Tools" : "Find us on NxGn Tools"}
-        width={260}
-        height={48}
+        width={217}
+        height={40}
         loading="lazy"
         decoding="async"
       />

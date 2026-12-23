@@ -196,6 +196,7 @@ ol {
   background: transparent;
 }
 .wordmark {
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -216,6 +217,7 @@ ol {
   font-size: 1.0625rem;
 }
 .nav-links a {
+  white-space: nowrap;
   text-decoration: none;
   transition: color 0.2s;
 }
@@ -800,7 +802,7 @@ ol {
   padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 .ui-side-h,
 .ui-card-h,
@@ -868,7 +870,7 @@ ol {
 .ui-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   padding: 10px 14px;
 }
 .ui-seg {
@@ -889,7 +891,7 @@ ol {
 .ui-step {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
 }
 .ui-btn {
   display: inline-grid;
@@ -910,7 +912,7 @@ button.ui-btn:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   padding: 4px 2px 0;
 }
 .ui-go {
@@ -1217,7 +1219,7 @@ button.ui-btn:hover {
   border-radius: 20px;
   padding: 20px;
   display: grid;
-  gap: 14px;
+  gap: 10px;
 }
 .calc-ctl label {
   display: flex;
@@ -1865,6 +1867,13 @@ table.compare {
 }
 
 /* ---------- responsive ---------- */
+/* Just above the menu button's width the full bar needs closer links to fit. */
+@media (min-width: 821px) and (max-width: 1060px) {
+  .nav-links {
+    gap: 10px;
+    font-size: 1rem;
+  }
+}
 @media (max-width: 1100px) {
   .footer-grid > div {
     grid-column: span 4;
@@ -2470,7 +2479,7 @@ table.compare {
 .docs-pager {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
   margin-top: 56px;
   padding-top: 24px;
   border-top: 1px solid #1f1f1f; /* taste-skill-ignore */
@@ -2592,27 +2601,52 @@ table.compare {
 .footer-review {
   margin-top: 14px;
 }
-.footer-h-gap {
-  margin-top: 28px;
-}
-.footer-inline {
+/* Listings and badges: one ruled strip under the columns. */
+.footer-found {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 16px;
+  align-items: center;
+  gap: 16px 32px;
+  margin-top: 48px;
+  padding-block: 24px;
+  border-block: 1px solid #262626; /* taste-skill-ignore */
+  font-size: 0.9375rem;
 }
-.footer-grid .footer-inline li + li {
-  margin-top: 0;
+.footer-found .footer-h {
+  margin-bottom: 0;
+}
+.footer-inline {
+  flex: 1 1 24rem;
+  display: flex;
+  flex-wrap: wrap;
+  flex-wrap: balance;
+  gap: 10px 24px;
+}
+.footer-inline a {
+  display: inline-block;
+  min-width: 24px;
+  padding-block: 2px;
+  margin-block: -2px;
+  text-decoration: none;
+}
+.footer-inline a:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 .footer-badges {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 20px;
+  align-items: center;
+  gap: 10px;
 }
 .footer-badges img {
   display: block;
+  width: auto;
   max-width: 100%;
-  height: auto;
+  height: 40px;
+}
+.footer-found + .footer-last {
+  margin-top: 28px;
 }
 
 /* ---------- home: the tour video ---------- */
@@ -2763,7 +2797,7 @@ iframe.tour-video {
 @media (max-width: 400px) { .post-grid { grid-template-columns: 1fr; } }
 .post-card {
   display: grid;
-  gap: 12px;
+  gap: 10px;
   align-content: start;
   height: 100%;
   padding: 26px;
@@ -2879,7 +2913,7 @@ iframe.tour-video {
 .oss-list li {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   padding: 24px;
   border-radius: var(--r);
   background: var(--surface);
