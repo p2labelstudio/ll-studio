@@ -8,7 +8,7 @@ import Analytics from "@/components/Analytics";
 import LaunchBar from "@/components/LaunchBar";
 import { CurrencyProvider } from "@/lib/currency";
 import { JsonLd, SITE } from "@/lib/seo";
-import { LISTINGS, REPO } from "@/lib/site";
+import { FOUNDERS, LISTINGS, REPO } from "@/lib/site";
 
 export const metadata: Metadata = {
   title: {
@@ -51,6 +51,7 @@ const siteSchema = [
     name: "LL Studio",
     url: `${SITE}/`,
     logo: `${SITE}/icon-512.png`,
+    founder: FOUNDERS.map((f) => ({ "@type": "Person", ...f })),
     sameAs: [REPO, ...LISTINGS.map(([, url]) => url)],
   },
   { "@context": "https://schema.org", "@type": "WebSite", name: "LL Studio", url: `${SITE}/` },

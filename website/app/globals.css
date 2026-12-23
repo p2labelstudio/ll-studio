@@ -1401,6 +1401,7 @@ button.ui-btn:hover {
 .cta-line {
   display: block;
   max-width: 24rem;
+  padding-right: 56px;
   font-size: 1.25rem;
   line-height: 1.3;
 }
@@ -1795,6 +1796,58 @@ table.compare {
 }
 .prose {
   max-width: 44rem;
+}
+/* A comparison inside an article scrolls in its column instead of widening the page. */
+.article-grid > .prose {
+  min-width: 0;
+}
+.prose table.compare {
+  min-width: 34rem;
+}
+.prose .compare tbody th {
+  color: #fff;
+  font-weight: 500;
+}
+.prose .tablewrap + .post-note {
+  margin-top: 0.9em;
+}
+/* On phones each row becomes a block, so neither side is scrolled out of view. */
+@media (max-width: 600px) {
+  .prose table.compare.stack {
+    display: block;
+    min-width: 0;
+  }
+  .stack thead {
+    display: none;
+  }
+  .stack tbody,
+  .stack tr,
+  .stack th,
+  .stack td {
+    display: block;
+  }
+  .prose .stack tr {
+    padding: 16px 0;
+    border-bottom: 1px solid #262626; /* taste-skill-ignore */
+  }
+  .prose .stack th,
+  .prose .stack td {
+    padding: 0;
+    border: 0;
+  }
+  .prose .stack th {
+    color: #fff;
+    font-weight: 600;
+  }
+  .stack td {
+    margin-top: 8px;
+  }
+  .stack td::before {
+    content: attr(data-label) ": ";
+    display: block;
+    color: var(--muted);
+    font-size: 0.875rem;
+  }
 }
 .prose h2 {
   font-size: 1.75rem;
@@ -2530,6 +2583,10 @@ table.compare {
   line-height: 1.4;
   max-width: 48rem;
 }
+/* The band below brings its own space. */
+.used-by {
+  padding-bottom: 0;
+}
 
 /* ---------- footer: reviews and listings ---------- */
 .footer-review {
@@ -2728,7 +2785,7 @@ iframe.tour-video {
 /* Phones: "On this page" comes before the article, the other cards after it. */
 @media (max-width: 960px) {
   .article-rail { display: contents; }
-  .article-grid > .rail-toc { order: -1; }
+  .article-rail > .rail-toc { order: -1; }
 }
 
 /* "Official app" above each official download, so it reads apart from the community edition. */

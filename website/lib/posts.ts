@@ -12,6 +12,14 @@ export type Post = {
 
 export const posts: Post[] = [
   {
+    slug: "ll-studio-vs-bartender",
+    title: "LL Studio vs BarTender: an honest comparison",
+    description:
+      "Price, platforms, data, RFID and integrations compared, including where BarTender is the better choice and where LL Studio is.",
+    date: "2026-12-23",
+    topic: "Comparison",
+  },
+  {
     slug: "how-to-print-labels-from-excel",
     title: "How to print labels from Excel, one label per row",
     description:

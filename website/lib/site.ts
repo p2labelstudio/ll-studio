@@ -47,3 +47,9 @@ export const LAUNCH = {
   from: "2026-12-17T08:01:00Z",
   to: "2026-12-18T08:00:00Z",
 };
+
+/** Who makes LL Studio: the About page and the structured data. */
+export const FOUNDERS: { name: string; url?: string }[] = [
+  { name: "Suvam Sinha", url: "https://suvam.is-a.dev/" },
+  { name: "Akash Paul" },
+];
