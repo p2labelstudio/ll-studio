@@ -121,12 +121,16 @@ mod imp {
         if hwnd != 0 {
             unsafe {
                 let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
-                if style & WS_EX_TOOLWINDOW != 0 {
-                    ShowWindow(hwnd, SW_HIDE);
-                    SetWindowLongW(hwnd, GWL_EXSTYLE, (style & !WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW);
+                let in_tray = style & WS_EX_TOOLWINDOW != 0;
+                // Restoring a window that is on screen would take it out of full size.
+                if in_tray || IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 {
+                    if in_tray {
+                        ShowWindow(hwnd, SW_HIDE);
+                        SetWindowLongW(hwnd, GWL_EXSTYLE, (style & !WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW);
+                    }
+                    DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &0, 4);
+                    ShowWindow(hwnd, SW_RESTORE);
                 }
-                DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &0, 4);
-                ShowWindow(hwnd, SW_RESTORE);
                 SetForegroundWindow(hwnd);
             }
         }
