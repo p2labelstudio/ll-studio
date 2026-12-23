@@ -169,7 +169,11 @@ export default async function Home() {
       </section>
 
       <p className="used-by" data-rv>
-        <b>In daily use at Lumevo,</b> where LL Studio prints the labels for everyday operations.
+        <b>We built it for our own business, Lumevo,</b> where LL Studio prints the labels for everyday work.{" "}
+        <Link href="/about" className="link">
+          Our story
+        </Link>
+        .
       </p>
 
       <section className="bar-sec" aria-labelledby="bar-h">

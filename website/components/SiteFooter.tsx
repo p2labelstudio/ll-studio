@@ -37,6 +37,7 @@ const cols = [
   {
     title: "Company",
     links: [
+      ["About us", "/about"],
       ["Contact", "/contact"],
       ["Support", "/contact?topic=support"],
       ["Security", "/security"],
