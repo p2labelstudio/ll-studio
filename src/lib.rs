@@ -15,6 +15,8 @@ pub mod fontlib;
 pub mod fonts;
 pub mod formats;
 pub mod gs1;
+#[cfg(feature = "desktop")]
+pub mod instance;
 pub mod linear;
 pub mod library;
 pub mod model;

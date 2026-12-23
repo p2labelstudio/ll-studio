@@ -19,6 +19,21 @@ pub enum TemplateEvent {
     Access(String),
 }
 
+/// Keeps the place of a card that is scrolled out of sight without drawing it, so a list of
+/// hundreds costs no more than the few cards on screen. Its height is the one it had last,
+/// else `usual`. False when the card has to be drawn.
+fn out_of_sight(ui: &mut egui::Ui, card: egui::Id, usual: f32) -> bool {
+    let height = ui.ctx().data(|d| d.get_temp::<egui::Rect>(card)).map_or(usual, |r| r.height());
+    let place = egui::Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
+    // One card more on each side is drawn, for the keyboard and screen readers.
+    if ui.is_rect_visible(place.expand(height)) {
+        return false;
+    }
+    ui.allocate_space(place.size());
+    ui.add_space(8.);
+    true
+}
+
 #[derive(PartialEq, Clone, Copy)]
 enum Source {
     Mine,
@@ -106,6 +121,9 @@ impl TemplatesPanel {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for e in &shown {
+                    if out_of_sight(ui, ui.id().with(("catalog-card", &e.id)), 136.) {
+                        continue;
+                    }
                     if !self.catalog_thumbs.contains_key(&e.id)
                         && budget > 0
                         && ui.is_rect_visible(egui::Rect::from_min_size(
@@ -395,6 +413,11 @@ impl TemplatesPanel {
             .max_height(ui.available_height() - 70.)
             .show(ui, |ui| {
                 for meta in &matches {
+                    // One being renamed or about to be deleted stays, with what was typed.
+                    let busy = self.confirm_delete.as_ref() == Some(&meta.id) || self.editing.as_ref().is_some_and(|(id, ..)| *id == meta.id);
+                    if !busy && out_of_sight(ui, ui.id().with(("template-card", &meta.id)), 172.) {
+                        continue;
+                    }
                     self.card(
                         ui,
                         library,

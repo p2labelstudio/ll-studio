@@ -89,6 +89,11 @@ mod imp {
         pub fn set(&self, hwnd: isize) {
             self.0.store(hwnd, Ordering::Relaxed);
         }
+        /// Brings the window back from any thread.
+        pub fn shower(&self) -> impl Fn() + Send + Sync + 'static {
+            let window = self.0.clone();
+            move || show(window.load(Ordering::Relaxed))
+        }
         pub fn hidden(&self) -> bool {
             let h = self.0.load(Ordering::Relaxed);
             h != 0 && unsafe { IsWindowVisible(h) == 0 || IsIconic(h) != 0 }
@@ -116,12 +121,16 @@ mod imp {
         if hwnd != 0 {
             unsafe {
                 let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
-                if style & WS_EX_TOOLWINDOW != 0 {
-                    ShowWindow(hwnd, SW_HIDE);
-                    SetWindowLongW(hwnd, GWL_EXSTYLE, (style & !WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW);
+                let in_tray = style & WS_EX_TOOLWINDOW != 0;
+                // Restoring a window that is on screen would take it out of full size.
+                if in_tray || IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 {
+                    if in_tray {
+                        ShowWindow(hwnd, SW_HIDE);
+                        SetWindowLongW(hwnd, GWL_EXSTYLE, (style & !WS_EX_TOOLWINDOW) | WS_EX_APPWINDOW);
+                    }
+                    DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &0, 4);
+                    ShowWindow(hwnd, SW_RESTORE);
                 }
-                DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, &0, 4);
-                ShowWindow(hwnd, SW_RESTORE);
                 SetForegroundWindow(hwnd);
             }
         }
@@ -293,6 +302,7 @@ pub struct Tray {
 pub struct NoWindow;
 #[cfg(not(windows))]
 impl NoWindow {
+    pub fn shower(&self) -> impl Fn() + Send + Sync + 'static { || {} }
     pub fn hidden(&self) -> bool { false }
     pub fn set(&self, _: isize) {}
     pub fn hide(&self) {}
@@ -314,14 +324,30 @@ impl Tray {
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_NAME: &str = "LL Studio";
 
+/// Read straight from the registry: this runs while the app starts, and a console tool
+/// would hold up the window.
+#[cfg(windows)]
 pub fn startup_mode() -> Startup {
-    if cfg!(windows) {
-        if let Ok(out) = hidden_command("reg", &["query", RUN_KEY, "/v", RUN_NAME]) {
-            if out.status.success() {
-                return Startup::from_command(&String::from_utf8_lossy(&out.stdout));
-            }
-        }
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn RegGetValueW(key: isize, sub: *const u16, name: *const u16, flags: u32, kind: *mut u32, data: *mut u16, bytes: *mut u32) -> i32;
     }
+    const CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
+    const TEXT: u32 = 2;
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (key, name) = (wide(RUN_KEY.trim_start_matches(r"HKCU\")), wide(RUN_NAME));
+    let mut text = [0u16; 1024];
+    let mut bytes = std::mem::size_of_val(&text) as u32;
+    let found = unsafe { RegGetValueW(CURRENT_USER, key.as_ptr(), name.as_ptr(), TEXT, std::ptr::null_mut(), text.as_mut_ptr(), &mut bytes) } == 0;
+    if !found {
+        return Startup::Off;
+    }
+    let end = text.iter().position(|c| *c == 0).unwrap_or(text.len());
+    Startup::from_command(&String::from_utf16_lossy(&text[..end]))
+}
+
+#[cfg(not(windows))]
+pub fn startup_mode() -> Startup {
     Startup::Off
 }
 

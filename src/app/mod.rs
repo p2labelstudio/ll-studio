@@ -9,6 +9,7 @@ mod font_library;
 mod usage;
 mod google;
 mod inspector;
+mod pace;
 mod pdf_window;
 mod plan_ui;
 mod print_dialog;
@@ -198,6 +199,11 @@ pub struct App {
     hosted: Option<std::sync::mpsc::Receiver<relay::Printed>>,
     /// New versions: checked in the background, installed on request.
     updates: update_ui::Updates,
+    /// This is the only copy; others started later hand over to it.
+    running: Option<crate::instance::Running>,
+    /// A label file handed over by such a copy, opened once no other question is on screen.
+    handed: Option<PathBuf>,
+    pace: pace::Pace,
     /// "Restart now" after an update: start the new version when this one exits.
     restart_on_exit: bool,
 }
@@ -294,6 +300,9 @@ impl App {
             tour_due: false,
             hosted: None,
             updates: update_ui::Updates::new(),
+            running: None,
+            handed: None,
+            pace: Default::default(),
             restart_on_exit: false,
             doc,
             selection: Selection::new(),
@@ -702,7 +711,7 @@ impl App {
                     self.print_now = true;
                 } else {
                     self.tab = RightTab::Print;
-                    self.print.printers = crate::print::printers();
+                    self.print.find_printers();
                 }
             }
             Action::Undo => {
@@ -1548,6 +1557,7 @@ impl App {
                         ui.separator();
                         // The same words as the chip in the Print panel.
                         let (text, color) = match self.print.status() {
+                            None if self.print.looking() => ("Looking for printers…".to_string(), pal.muted),
                             None => ("No printer".to_string(), pal.muted),
                             Some((status, ready)) => (format!("{} · {status}", self.print.printer_label()), if ready { pal.muted } else { pal.warning }),
                         };
@@ -1738,6 +1748,9 @@ fn sanitize(name: &str) -> String {
 
 impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(running) = &self.running {
+            running.close();
+        }
         if self.restart_on_exit {
             if let Err(e) = crate::update::restart() {
                 eprintln!("{e}");
@@ -1781,6 +1794,10 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if !cfg!(test) {
+            self.pace.frame();
+        }
+        self.started_again(ctx);
         let mut actions = Vec::new();
         self.tray(ctx, frame);
         if !self.maximized {
@@ -1817,6 +1834,7 @@ impl eframe::App for App {
             return;
         }
 
+        self.open_handed();
         // Background work.
         self.print.share_profiles();
         if !hidden {
@@ -1855,11 +1873,11 @@ impl eframe::App for App {
                 self.cloud.usage.event("printed", &self.print.job_kind, self.print.job_labels);
                 let printer = self.print.printer_label();
                 // A spreadsheet printed from is kept in the account, as the phone does.
-                if let Some(table) = self.doc.project.data.clone() {
-                    self.cloud.keep_data(&table);
-                }
                 // Another label may have been opened meanwhile.
                 let same = self.print.job_name == self.doc.project.name;
+                if let Some(table) = self.doc.project.data.clone().filter(|_| same) {
+                    self.cloud.keep_data(&table);
+                }
                 self.cloud.record_print(
                     &self.print.job_name,
                     &printer,
@@ -2397,6 +2415,44 @@ impl App {
     }
 
     /// The tray: give it the window, handle its menu, keep its checkmarks current.
+    /// Takes requests of copies started later (see `instance`).
+    pub fn listen(&mut self, ctx: &egui::Context, running: crate::instance::Running) {
+        let ctx = ctx.clone();
+        let show = self.tray.as_ref().map(|t| t.window.shower());
+        running.on_request(move || {
+            // A window in the tray draws no frames, so it is shown from here.
+            if let Some(show) = &show {
+                show();
+            }
+            ctx.request_repaint();
+        });
+        self.running = Some(running);
+    }
+
+    /// LL Studio was started again, or a label file opened: this window answers.
+    fn started_again(&mut self, ctx: &egui::Context) {
+        let requests: Vec<_> = self.running.iter().flat_map(|r| r.requests.try_iter()).collect();
+        for crate::instance::Request::Show(open) in requests {
+            self.start_hidden = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            // The one asked for last.
+            self.handed = open.or(self.handed.take());
+        }
+    }
+
+    /// Opens a file handed over. It waits behind the sign-in page, and while a question is on
+    /// screen: answering that one must not open or lose anything else.
+    fn open_handed(&mut self) {
+        if self.pending.is_none() && self.differs.is_none() && !self.asking_close && !self.quitting {
+            if let Some(path) = self.handed.take() {
+                // Else it would open behind the start screen.
+                self.start.open = false;
+                self.guarded(Pending::Open(Some(path)));
+            }
+        }
+    }
+
     fn tray(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let Some(tray) = &self.tray else { return };
         if !self.tray_window_known {

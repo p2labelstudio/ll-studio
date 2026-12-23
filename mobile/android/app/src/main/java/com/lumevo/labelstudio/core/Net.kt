@@ -11,10 +11,12 @@ object Net {
     }
 
     private fun read(c: HttpURLConnection): ByteArray = try {
-        // Error replies carry a JSON body the engine reads for the reason.
+        // Error replies carry a JSON body the engine reads for the reason. Read to its end the
+        // connection stays open for the next request.
         (if (c.responseCode < 400) c.inputStream else c.errorStream ?: c.inputStream).use { it.readBytes() }
-    } finally {
+    } catch (e: Exception) {
         c.disconnect()
+        throw e
     }
 
     @JvmStatic
