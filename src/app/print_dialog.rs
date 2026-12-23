@@ -336,6 +336,10 @@ impl PrintDialog {
     /// Looks for printers in the background: Windows asks network printers one by one, which
     /// takes seconds when one is away. The list on screen stays until the new one is there.
     pub fn find_printers(&mut self) {
+        // One search at a time; its result is on the way.
+        if self.finding.is_some() {
+            return;
+        }
         let (tx, rx) = mpsc::channel();
         if cfg!(test) {
             let _ = tx.send(print::printers());

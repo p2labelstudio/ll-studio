@@ -1793,7 +1793,7 @@ fn a_file_handed_over_waits_for_the_question_on_screen() {
     let mut h = harness(None);
     let ctx = h.ctx.clone();
     h.state_mut().listen(&ctx, running);
-    h.state_mut().start.open = false;
+    h.state_mut().start.open = true;
     let again = || assert!(matches!(crate::instance::start(&dir, "Community", Some(&file), false), crate::instance::Start::HandedOver));
     // The close question is open: nothing else happens until it is answered.
     h.state_mut().asking_close = true;
@@ -1803,6 +1803,7 @@ fn a_file_handed_over_waits_for_the_question_on_screen() {
     h.state_mut().asking_close = false;
     h.run_steps(3);
     assert_eq!(h.state().doc.path.as_deref(), Some(file.as_path()));
+    assert!(!h.state().start.open, "not hidden behind the start screen");
     // With unsaved changes it asks first.
     h.state_mut().doc.restore_dirty();
     again();

@@ -1748,6 +1748,9 @@ fn sanitize(name: &str) -> String {
 
 impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(running) = &self.running {
+            running.close();
+        }
         if self.restart_on_exit {
             if let Err(e) = crate::update::restart() {
                 eprintln!("{e}");
@@ -2443,6 +2446,8 @@ impl App {
     fn open_handed(&mut self) {
         if self.pending.is_none() && self.differs.is_none() && !self.asking_close && !self.quitting {
             if let Some(path) = self.handed.take() {
+                // Else it would open behind the start screen.
+                self.start.open = false;
                 self.guarded(Pending::Open(Some(path)));
             }
         }

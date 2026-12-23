@@ -26,9 +26,16 @@ pub struct Running {
     _lock: Option<File>,
     pub requests: mpsc::Receiver<Request>,
     waker: std::sync::Arc<std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>>,
+    closing: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Running {
+    /// The app is about to end: a copy started from now on (by an update, or by hand) gets no
+    /// answer, waits until this one is gone, and then runs itself.
+    pub fn close(&self) {
+        self.closing.store(true, std::sync::atomic::Ordering::Release);
+    }
+
     /// `wake` runs on another thread whenever a request has arrived.
     pub fn on_request(&self, wake: impl Fn() + Send + Sync + 'static) {
         let _ = self.waker.set(Box::new(wake));
@@ -99,7 +106,8 @@ fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
 fn serve(lock: Option<File>, folder: &Path, edition: &'static str) -> Running {
     let (tx, requests) = mpsc::channel();
     let waker: std::sync::Arc<std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>> = Default::default();
-    let running = Running { _lock: lock, requests, waker: waker.clone() };
+    let closing: std::sync::Arc<std::sync::atomic::AtomicBool> = Default::default();
+    let running = Running { _lock: lock, requests, waker: waker.clone(), closing: closing.clone() };
     let mut secret = [0u8; 16];
     if running._lock.is_none() || getrandom::getrandom(&mut secret).is_err() {
         return running;
@@ -112,6 +120,9 @@ fn serve(lock: Option<File>, folder: &Path, edition: &'static str) -> Running {
     }
     std::thread::spawn(move || {
         for caller in listener.incoming().flatten() {
+            if closing.load(std::sync::atomic::Ordering::Acquire) {
+                return;
+            }
             if let Some(request) = answer(caller, &secret, edition) {
                 if tx.send(request).is_err() {
                     return;
@@ -222,6 +233,22 @@ mod tests {
             drop(held);
         });
         first(start_within(&dir, "community", None, false, Duration::from_secs(10)));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An update starts the new version while the old one still winds down.
+    #[test]
+    fn a_closing_copy_takes_nothing_over() {
+        let dir = folder("closing");
+        let running = first(start(&dir, "community", None, false));
+        running.close();
+        let (tx, rx) = mpsc::channel();
+        let there = dir.clone();
+        std::thread::spawn(move || tx.send(matches!(start(&there, "community", None, false), Start::First(_))));
+        assert!(rx.recv_timeout(Duration::from_secs(3)).is_err(), "it waits while the old copy is there");
+        assert!(running.requests.try_recv().is_err());
+        drop(running);
+        assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "then it runs itself");
         let _ = std::fs::remove_dir_all(dir);
     }
 
