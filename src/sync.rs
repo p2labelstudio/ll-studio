@@ -1325,8 +1325,21 @@ pub struct UreqHttp;
 
 #[cfg(feature = "desktop")]
 impl UreqHttp {
-    /// HTTPS through the system's own TLS and certificate store.
+    /// HTTPS through the system's own TLS and certificate store. One client for each time
+    /// limit, kept while the app runs: its connections stay open between requests, so the
+    /// next check costs one short exchange instead of a new secure connection.
     pub(crate) fn agent(seconds: u64) -> ureq::Agent {
+        static KEPT: std::sync::Mutex<Vec<(u64, ureq::Agent)>> = std::sync::Mutex::new(Vec::new());
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, agent)) = kept.iter().find(|(s, _)| *s == seconds) {
+            return agent.clone();
+        }
+        let agent = Self::new_agent(seconds);
+        kept.push((seconds, agent.clone()));
+        agent
+    }
+
+    fn new_agent(seconds: u64) -> ureq::Agent {
         let tls = ureq::tls::TlsConfig::builder()
             .provider(ureq::tls::TlsProvider::NativeTls)
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
@@ -1336,6 +1349,8 @@ impl UreqHttp {
             // Error replies carry a JSON body with the reason.
             .http_status_as_error(false)
             .timeout_global(Some(std::time::Duration::from_secs(seconds)))
+            // Longer than the pause between two checks, shorter than servers wait.
+            .max_idle_age(std::time::Duration::from_secs(50))
             .build()
             .into()
     }

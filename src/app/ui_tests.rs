@@ -1723,3 +1723,58 @@ mod audit_2026_12 {
         unsafe { std::env::remove_var("LABEL_STUDIO_SYNC_URL") };
     }
 }
+
+/// Where the time of a frame goes, with a full library and a long list:
+/// `cargo test --release --lib frame_times -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement, not a check"]
+fn frame_times() {
+    let _guard = gpu();
+    let t = std::time::Instant::now();
+    let printers = crate::print::printers().len();
+    println!("{printers} printers: {:?}", t.elapsed());
+    let t = std::time::Instant::now();
+    tray::startup_mode();
+    println!("start with Windows: {:?}", t.elapsed());
+    let t = std::time::Instant::now();
+    crate::render::load_font().unwrap();
+    println!("font: {:?}", t.elapsed());
+    let t = std::time::Instant::now();
+    let mut h = harness(None);
+    println!("app and 6 frames: {:?}", t.elapsed());
+    let font = h.state().font.clone();
+    let entries = crate::catalog::entries();
+    let t = std::time::Instant::now();
+    for i in 0..400 {
+        let mut p = entries[i % entries.len()].build();
+        p.name = format!("Label {i}");
+        h.state_mut().library.store(&p, None, None, &font).unwrap();
+    }
+    println!("400 labels stored: {:?} each", t.elapsed() / 400);
+    h.state_mut().start.open = false;
+    let rows = (0..5000).map(|i| vec![format!("Item {i}"), format!("{i:08}"), "12.50".into()]).collect();
+    h.state_mut().doc.project.data = Some(std::sync::Arc::new(crate::data::DataSource { source_rows: Vec::new(), name: "Items".into(), sheet: String::new(), headers: vec!["Name".into(), "Code".into(), "Price".into()], rows }));
+    h.state_mut().doc.project.elements = vec![
+        Element::new(Kind::Text, "{{Name}}", 2., 2., 40., 6.),
+        Element::new(Kind::Barcode, "{{Code}}", 2., 10., 40., 12.),
+        Element::new(Kind::Qr, "{{Code}}", 45., 2., 12., 12.),
+    ];
+    for (name, tab) in [("Properties", RightTab::Properties), ("Print", RightTab::Print), ("Templates", RightTab::Templates), ("Data", RightTab::Data)] {
+        h.state_mut().tab = tab;
+        h.run_steps(8);
+        let mut times: Vec<_> = (0..60)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                h.step();
+                t.elapsed()
+            })
+            .collect();
+        times.sort();
+        println!("{name}: middle {:?}, slowest {:?}", times[30], times[59]);
+    }
+    let t = std::time::Instant::now();
+    for _ in 0..100 {
+        h.state_mut().library.check_current().unwrap();
+    }
+    println!("library check: {:?}", t.elapsed() / 100);
+}

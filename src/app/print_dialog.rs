@@ -119,6 +119,8 @@ pub struct PrintDialog {
     pub job_name: String,
     pub job_kind: String,
     pub printers: Vec<PrinterInfo>,
+    /// A search for printers under way.
+    finding: Option<mpsc::Receiver<Vec<PrinterInfo>>>,
     pub printer: String,
     pub profiles: BTreeMap<String, Profile>,
     pub copies: u32,
@@ -289,20 +291,10 @@ impl PrintDialog {
         profiles: BTreeMap<String, Profile>,
         history: Vec<String>,
     ) -> Self {
-        let printers = print::printers();
-        let printer = printer
-            .filter(|p| printers.iter().any(|x| &x.name == p))
-            .or_else(|| {
-                printers
-                    .iter()
-                    .find(|p| p.is_default)
-                    .map(|p| p.name.clone())
-            })
-            .or_else(|| printers.first().map(|p| p.name.clone()))
-            .unwrap_or_default();
-        Self {
-            printers,
-            printer,
+        let mut dialog = Self {
+            printers: Vec::new(),
+            finding: None,
+            printer: printer.unwrap_or_default(),
             profiles,
             copies: 1,
             range: Range::Current,
@@ -336,6 +328,42 @@ impl PrintDialog {
             warnings: Vec::new(),
             all_warnings: false,
             show_object: None,
+        };
+        dialog.find_printers();
+        dialog
+    }
+
+    /// Looks for printers in the background: Windows asks network printers one by one, which
+    /// takes seconds when one is away. The list on screen stays until the new one is there.
+    pub fn find_printers(&mut self) {
+        let (tx, rx) = mpsc::channel();
+        if cfg!(test) {
+            let _ = tx.send(print::printers());
+        } else {
+            std::thread::spawn(move || tx.send(print::printers()));
+        }
+        self.finding = Some(rx);
+        self.take_printers();
+    }
+
+    /// Puts the printers found in place; whether it is still looking.
+    fn take_printers(&mut self) -> bool {
+        let Some(rx) = &self.finding else { return false };
+        match rx.try_recv() {
+            Ok(printers) => {
+                self.printers = printers;
+                self.finding = None;
+                // One that is gone gives way to the usual one.
+                if self.info().is_none() {
+                    self.printer = self.printers.iter().find(|p| p.is_default).or(self.printers.first()).map(|p| p.name.clone()).unwrap_or_default();
+                }
+                false
+            }
+            Err(mpsc::TryRecvError::Empty) => true,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.finding = None;
+                false
+            }
         }
     }
 
@@ -408,7 +436,7 @@ impl PrintDialog {
 
     /// Whether a printer is chosen (here or on another device).
     fn has_printer(&self) -> bool {
-        self.remote.is_some() || !self.printer.is_empty()
+        self.remote.is_some() || self.info().is_some()
     }
 
     /// What the printer is called in messages and history.
@@ -464,6 +492,9 @@ impl PrintDialog {
 
     /// Polls a running job; returns a finished message for the status bar.
     pub fn poll(&mut self, ctx: &egui::Context) -> Option<(bool, String)> {
+        if self.take_printers() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
         let printer = self.printer_label();
         let job = self.job.as_mut()?;
         let mut finished = None;
@@ -501,7 +532,7 @@ impl PrintDialog {
         }
         self.advance_on_success = false;
         self.last = Some(out.clone());
-        self.printers = print::printers();
+        self.find_printers();
         Some(out)
     }
 
@@ -840,6 +871,7 @@ impl PrintDialog {
                         devices.retain(|d| self.remote_allowed && !d.printers.is_empty());
                         let shown = match &self.remote {
                             Some(r) => format!("{}  ·  on {}", r.name, r.device),
+                            None if self.printers.is_empty() && self.finding.is_some() => "Looking for printers…".to_string(),
                             None if self.printer.is_empty() => "No printer".to_string(),
                             None => self.printer.clone(),
                         };
@@ -928,12 +960,14 @@ impl PrintDialog {
                 super::tour::mark(ui, "tour-printer", choice.response.rect);
                 if choice.inner {
                     print::direct::recheck();
-                    self.printers = print::printers();
+                    self.find_printers();
                 }
                 if self.printers.iter().any(|p| reach_of(p) == Some(print::direct::Reach::Checking)) {
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
                 }
                 if let Some(name) = self.adder.show(ui.ctx()) {
+                    // An older search must not take the new one out again.
+                    self.finding = None;
                     self.printers = print::printers();
                     self.printer = name;
                     self.paper_check = None;
@@ -1228,6 +1262,7 @@ impl PrintDialog {
                             && ui.small_button("Remove this printer").on_hover_text("Remove this direct printer from the list").clicked()
                         {
                             let _ = print::direct::remove(&info.port);
+                            self.finding = None;
                             self.printers = print::printers();
                             self.printer = self.printers.first().map(|p| p.name.clone()).unwrap_or_default();
                         }

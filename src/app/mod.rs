@@ -9,6 +9,7 @@ mod font_library;
 mod usage;
 mod google;
 mod inspector;
+mod pace;
 mod pdf_window;
 mod plan_ui;
 mod print_dialog;
@@ -198,6 +199,9 @@ pub struct App {
     hosted: Option<std::sync::mpsc::Receiver<relay::Printed>>,
     /// New versions: checked in the background, installed on request.
     updates: update_ui::Updates,
+    /// This is the only copy; others started later hand over to it.
+    running: Option<crate::instance::Running>,
+    pace: pace::Pace,
     /// "Restart now" after an update: start the new version when this one exits.
     restart_on_exit: bool,
 }
@@ -294,6 +298,8 @@ impl App {
             tour_due: false,
             hosted: None,
             updates: update_ui::Updates::new(),
+            running: None,
+            pace: Default::default(),
             restart_on_exit: false,
             doc,
             selection: Selection::new(),
@@ -702,7 +708,7 @@ impl App {
                     self.print_now = true;
                 } else {
                     self.tab = RightTab::Print;
-                    self.print.printers = crate::print::printers();
+                    self.print.find_printers();
                 }
             }
             Action::Undo => {
@@ -1781,6 +1787,10 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if !cfg!(test) {
+            self.pace.frame();
+        }
+        self.started_again(ctx);
         let mut actions = Vec::new();
         self.tray(ctx, frame);
         if !self.maximized {
@@ -2397,6 +2407,33 @@ impl App {
     }
 
     /// The tray: give it the window, handle its menu, keep its checkmarks current.
+    /// Takes requests of copies started later (see `instance`).
+    pub fn listen(&mut self, ctx: &egui::Context, running: crate::instance::Running) {
+        let ctx = ctx.clone();
+        let show = self.tray.as_ref().map(|t| t.window.shower());
+        running.on_request(move || {
+            // A window in the tray draws no frames, so it is shown from here.
+            if let Some(show) = &show {
+                show();
+            }
+            ctx.request_repaint();
+        });
+        self.running = Some(running);
+    }
+
+    /// LL Studio was started again, or a label file opened: this window answers.
+    fn started_again(&mut self, ctx: &egui::Context) {
+        let requests: Vec<_> = self.running.iter().flat_map(|r| r.requests.try_iter()).collect();
+        for crate::instance::Request::Show(open) in requests {
+            self.start_hidden = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            if let Some(path) = open {
+                self.guarded(Pending::Open(Some(path)));
+            }
+        }
+    }
+
     fn tray(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let Some(tray) = &self.tray else { return };
         if !self.tray_window_known {

@@ -279,6 +279,16 @@ pub fn run(ext: Box<dyn crate::app::ext::Extension>) -> eframe::Result {
         std::thread::sleep(std::time::Duration::from_secs(2));
     }
     let open = args.get(1).map(PathBuf::from).filter(|p| p.exists());
+    let background = args.iter().any(|a| a == "--background");
+    let folder = crate::sync::desktop_folder();
+    let running = match crate::instance::start(&folder, ext.edition(), open.as_deref(), background) {
+        crate::instance::Start::First(running) => running,
+        crate::instance::Start::HandedOver => return Ok(()),
+        crate::instance::Start::Blocked(why) => {
+            rfd::MessageDialog::new().set_title("LL Studio").set_level(rfd::MessageLevel::Info).set_description(why).show();
+            return Ok(());
+        }
+    };
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/app-icon.png")).ok();
     let mut viewport = eframe::egui::ViewportBuilder::default()
         .with_title("LL Studio")
@@ -293,10 +303,13 @@ pub fn run(ext: Box<dyn crate::app::ext::Extension>) -> eframe::Result {
         "Label Studio",
         eframe::NativeOptions {
             viewport,
+            // See app/pace.rs: waiting for a screen that is off would stop the app.
+            vsync: false,
             ..Default::default()
         },
         Box::new(move |cc| {
-            let app = crate::app::App::new(cc, open, ext);
+            let mut app = crate::app::App::new(cc, open, ext);
+            app.listen(&cc.egui_ctx, running);
             crate::update::clean_up();
             Ok(Box::new(app))
         }),
