@@ -368,8 +368,9 @@ impl Cloud {
             }
             if let Ok(r) = self.call(http, "mutation", "plan:print", args) {
                 let ok = r["ok"].as_bool().unwrap_or(true);
-                // The answer also holds offline, until the plan is asked for again.
-                if let Some(mut status) = self.cached_status().filter(|s| s["station"].as_bool().is_some_and(|b| b != ok)) {
+                // The answer also holds offline, until the plan is asked for again. (Not under the
+                // older rule, where it depends on the printer.)
+                if let Some(mut status) = self.cached_status().filter(|s| s["usage"]["printers"]["rule"].is_null() && s["station"].as_bool().is_some_and(|b| b != ok)) {
                     status["station"] = json!(ok);
                     self.keep_status(&status);
                 }
