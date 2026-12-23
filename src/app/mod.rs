@@ -1865,11 +1865,11 @@ impl eframe::App for App {
                 self.cloud.usage.event("printed", &self.print.job_kind, self.print.job_labels);
                 let printer = self.print.printer_label();
                 // A spreadsheet printed from is kept in the account, as the phone does.
-                if let Some(table) = self.doc.project.data.clone() {
-                    self.cloud.keep_data(&table);
-                }
                 // Another label may have been opened meanwhile.
                 let same = self.print.job_name == self.doc.project.name;
+                if let Some(table) = self.doc.project.data.clone().filter(|_| same) {
+                    self.cloud.keep_data(&table);
+                }
                 self.cloud.record_print(
                     &self.print.job_name,
                     &printer,

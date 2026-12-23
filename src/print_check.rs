@@ -208,8 +208,16 @@ pub fn check(project: &Project, row: usize, font: &FontArc, printing: Printing) 
             .then(|| {
                 let mut alone = Element { human_readable: false, ..e.clone() };
                 // Without its text a QR code would grow into the room the text takes.
-                if e.kind == Kind::Qr && e.rotation % 360 == 0 {
-                    alone.height = (e.height - render::hr_text_height(e.font_mm) - render::HR_GAP_MM).max(1.);
+                if e.kind == Kind::Qr {
+                    let text = render::hr_text_height(e.font_mm) + render::HR_GAP_MM;
+                    let side = if matches!(e.rotation % 360, 90 | 270) { &mut alone.width } else { &mut alone.height };
+                    *side = (*side - text).max(1.);
+                    // The text is under the code: turned, it is at the left or the top.
+                    match e.rotation % 360 {
+                        90 => alone.x += text,
+                        180 => alone.y += text,
+                        _ => {}
+                    }
                 }
                 Ink::of(project, ink.index, &alone, row, font, dpi)
             })

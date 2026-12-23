@@ -41,5 +41,28 @@ jobs:
       # PDFium (opening PDF pages); the tests find it in vendor/pdfium.
       - run: bash tools/fetch-pdfium.sh
       - run: xvfb-run -a cargo test --release --lib
+      # The real program: it opens, a second start hands over to it and ends at once, and after
+      # it is killed the next start is the only copy again.
+      - name: One copy at a time
+        run: |
+          cargo build --release --bin label-studio
+          export LABEL_STUDIO_CLOUD=$PWD/ci-data LABEL_STUDIO_LIBRARY=$PWD/ci-library LIBGL_ALWAYS_SOFTWARE=1
+          cat > ci-once.sh <<'SH'
+          set -eux
+          app=target/release/label-studio
+          $app & first=$!
+          for i in $(seq 60); do [ -s ci-data/running.txt ] && break; sleep 0.5; done
+          sleep 3
+          kill -0 $first
+          timeout 10 $app
+          timeout 10 $app examples/none.lsp
+          kill -0 $first
+          kill -9 $first; wait $first || true
+          $app & second=$!
+          sleep 6
+          kill -0 $second
+          kill $second
+          SH
+          xvfb-run -a bash ci-once.sh
       - run: cargo test --release
         working-directory: mobile/core

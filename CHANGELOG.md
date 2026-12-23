@@ -6,6 +6,14 @@ Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` tur
 section into the release.
 
 ## Unreleased
+Works on a PC with its lid closed or without a screen, opens only once, and is quicker.
+
+- **Lid closed, or no monitor.** Used from afar (RustDesk, AnyDesk, TeamViewer), the window no longer stands still until the lid is opened.
+- **One LL Studio at a time,** on Windows and Linux. Starting it again brings the open window to the front, and a label file you open goes to that window.
+- **A quicker start.** The window no longer waits for Windows to list the printers.
+- **Quicker sync.** The app keeps its connection open between checks instead of making a new one each time, and fetches several labels at once. It asks the server no more often than before.
+- **Activity and print log** use the whole width of the window, and say “10 labels” in plain words (official edition).
+- **Templates stay smooth** with hundreds of labels: only the ones on screen are drawn.
 
 ## 0.10.0 (2026-12-23)
 Long runs print steadily and can be stopped, and the app warns before a label is wasted.

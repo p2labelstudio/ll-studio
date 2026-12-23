@@ -39,6 +39,10 @@ const BATCH: usize = 25;
 pub trait Http {
     fn post(&self, url: &str, content_type: &str, body: &[u8]) -> Result<Vec<u8>, String>;
     fn get(&self, url: &str) -> Result<Vec<u8>, String>;
+    /// The files at these addresses, in their order; the first failure ends it.
+    fn get_all(&self, urls: &[&str]) -> Result<Vec<Vec<u8>>, String> {
+        urls.iter().map(|url| self.get(url)).collect()
+    }
 }
 
 /// A whole number from the service. Convex sends every number as a float (`3.0`), so
@@ -1032,14 +1036,14 @@ impl Cloud {
             if scope.is_some_and(|s| reply["scope"] != s) {
                 return Err(friendly("scope"));
             }
-            for d in reply["docs"].as_array().into_iter().flatten() {
+            // Our own uploads come back in the list; nothing to do for those.
+            let docs: Vec<&Value> = reply["docs"].as_array().into_iter().flatten().filter(|d| !mine.contains(&uint(&d["rev"]).unwrap_or(0))).collect();
+            let urls: Vec<&str> = docs.iter().filter_map(|d| d["url"].as_str()).collect();
+            let mut files = http.get_all(&urls)?.into_iter();
+            for d in docs {
                 let rev = uint(&d["rev"]).unwrap_or(0);
-                // Our own uploads come back in the list; nothing to do for those.
-                if mine.contains(&rev) {
-                    continue;
-                }
                 let payload = match (d["url"].as_str(), d["body"].as_str()) {
-                    (Some(url), _) => Some(http.get(url)?),
+                    (Some(_), _) => files.next(),
                     (None, Some(body)) => Some(body.as_bytes().to_vec()),
                     _ => None,
                 };
@@ -1351,6 +1355,7 @@ impl UreqHttp {
             .timeout_global(Some(std::time::Duration::from_secs(seconds)))
             // Longer than the pause between two checks, shorter than servers wait.
             .max_idle_age(std::time::Duration::from_secs(50))
+            .max_idle_connections_per_host(4)
             .build()
             .into()
     }
@@ -1358,6 +1363,22 @@ impl UreqHttp {
 
 #[cfg(feature = "desktop")]
 impl Http for UreqHttp {
+    /// Four at a time, each on a kept connection: as many requests, in a fraction of the time.
+    fn get_all(&self, urls: &[&str]) -> Result<Vec<Vec<u8>>, String> {
+        const AT_ONCE: usize = 4;
+        let mut files = Vec::with_capacity(urls.len());
+        for some in urls.chunks(AT_ONCE) {
+            let got: Vec<Result<Vec<u8>, String>> = std::thread::scope(|scope| {
+                let asked: Vec<_> = some.iter().map(|url| scope.spawn(move || UreqHttp.get(url))).collect();
+                asked.into_iter().map(|a| a.join().unwrap_or_else(|_| Err("A download failed".into()))).collect()
+            });
+            for file in got {
+                files.push(file?);
+            }
+        }
+        Ok(files)
+    }
+
     fn post(&self, url: &str, content_type: &str, body: &[u8]) -> Result<Vec<u8>, String> {
         let mut reply = Self::agent(60)
             .post(url)
@@ -1391,6 +1412,29 @@ impl Http for UreqHttp {
 
 #[cfg(test)]
 mod tests {
+    /// One request on a new connection each time, and on the kept one:
+    /// `LL_MEASURE_URL=<server> cargo test --release --lib connection_times -- --ignored --nocapture`.
+    #[cfg(feature = "desktop")]
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn connection_times() {
+        let url = format!("{}/api/query", std::env::var("LL_MEASURE_URL").unwrap());
+        let body = br#"{"path":"sync:pull","args":{"token":"none","cursor":0},"format":"json"}"#;
+        let ask = |agent: &ureq::Agent| {
+            let t = std::time::Instant::now();
+            agent.post(&url).header("Content-Type", "application/json").send(&body[..]).unwrap().body_mut().read_to_vec().unwrap();
+            t.elapsed()
+        };
+        let middle = |mut times: Vec<std::time::Duration>| {
+            times.sort();
+            times[times.len() / 2]
+        };
+        let new = middle((0..15).map(|_| ask(&UreqHttp::new_agent(60))).collect());
+        ask(&UreqHttp::agent(60));
+        let kept = middle((0..15).map(|_| ask(&UreqHttp::agent(60))).collect());
+        println!("a request takes {new:?} on a new connection, {kept:?} on the kept one");
+    }
+
     #[test]
     fn a_server_fault_never_repeats_what_was_sent() {
         let raw = "[Request ID: 6102bc50fc5f0bf0] Server Error\nArgumentValidationError: Object contains extra field `name` that is not in the validator.\n\nObject: {email: \"a@example.com\", password: \"throwaway-pass-1\"}";
