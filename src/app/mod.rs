@@ -201,6 +201,8 @@ pub struct App {
     updates: update_ui::Updates,
     /// This is the only copy; others started later hand over to it.
     running: Option<crate::instance::Running>,
+    /// A label file handed over by such a copy, opened once no other question is on screen.
+    handed: Option<PathBuf>,
     pace: pace::Pace,
     /// "Restart now" after an update: start the new version when this one exits.
     restart_on_exit: bool,
@@ -299,6 +301,7 @@ impl App {
             hosted: None,
             updates: update_ui::Updates::new(),
             running: None,
+            handed: None,
             pace: Default::default(),
             restart_on_exit: false,
             doc,
@@ -1554,6 +1557,7 @@ impl App {
                         ui.separator();
                         // The same words as the chip in the Print panel.
                         let (text, color) = match self.print.status() {
+                            None if self.print.looking() => ("Looking for printers…".to_string(), pal.muted),
                             None => ("No printer".to_string(), pal.muted),
                             Some((status, ready)) => (format!("{} · {status}", self.print.printer_label()), if ready { pal.muted } else { pal.warning }),
                         };
@@ -1827,6 +1831,7 @@ impl eframe::App for App {
             return;
         }
 
+        self.open_handed();
         // Background work.
         self.print.share_profiles();
         if !hidden {
@@ -2428,7 +2433,16 @@ impl App {
             self.start_hidden = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            if let Some(path) = open {
+            // The one asked for last.
+            self.handed = open.or(self.handed.take());
+        }
+    }
+
+    /// Opens a file handed over. It waits behind the sign-in page, and while a question is on
+    /// screen: answering that one must not open or lose anything else.
+    fn open_handed(&mut self) {
+        if self.pending.is_none() && self.differs.is_none() && !self.asking_close && !self.quitting {
+            if let Some(path) = self.handed.take() {
                 self.guarded(Pending::Open(Some(path)));
             }
         }

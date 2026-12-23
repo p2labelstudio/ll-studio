@@ -413,7 +413,9 @@ impl TemplatesPanel {
             .max_height(ui.available_height() - 70.)
             .show(ui, |ui| {
                 for meta in &matches {
-                    if out_of_sight(ui, ui.id().with(("template-card", &meta.id)), 172.) {
+                    // One being renamed or about to be deleted stays, with what was typed.
+                    let busy = self.confirm_delete.as_ref() == Some(&meta.id) || self.editing.as_ref().is_some_and(|(id, ..)| *id == meta.id);
+                    if !busy && out_of_sight(ui, ui.id().with(("template-card", &meta.id)), 172.) {
                         continue;
                     }
                     self.card(

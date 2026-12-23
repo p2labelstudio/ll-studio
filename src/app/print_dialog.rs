@@ -346,6 +346,11 @@ impl PrintDialog {
         self.take_printers();
     }
 
+    /// The first search is still under way: there may well be a printer.
+    pub fn looking(&self) -> bool {
+        self.remote.is_none() && self.printers.is_empty() && self.finding.is_some()
+    }
+
     /// Puts the printers found in place; whether it is still looking.
     fn take_printers(&mut self) -> bool {
         let Some(rx) = &self.finding else { return false };
@@ -838,7 +843,9 @@ impl PrintDialog {
                         ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
                     }
                 }
-                if !self.has_printer() {
+                if self.looking() {
+                    ui.label(RichText::new("Looking for printers…").color(pal.muted));
+                } else if !self.has_printer() {
                     ui.colored_label(pal.warning, "Choose a printer above, or add one with +");
                 }
                 if let Some(problem) = &problem {
@@ -871,7 +878,7 @@ impl PrintDialog {
                         devices.retain(|d| self.remote_allowed && !d.printers.is_empty());
                         let shown = match &self.remote {
                             Some(r) => format!("{}  ·  on {}", r.name, r.device),
-                            None if self.printers.is_empty() && self.finding.is_some() => "Looking for printers…".to_string(),
+                            None if self.looking() => "Looking for printers…".to_string(),
                             None if self.printer.is_empty() => "No printer".to_string(),
                             None => self.printer.clone(),
                         };

@@ -1778,3 +1778,35 @@ fn frame_times() {
     }
     println!("library check: {:?}", t.elapsed() / 100);
 }
+
+/// A label opened from the file manager while the app runs: it waits for the question on
+/// screen, and never replaces unsaved work unasked.
+#[test]
+fn a_file_handed_over_waits_for_the_question_on_screen() {
+    let _guard = gpu();
+    let dir = std::env::temp_dir().join(format!("ll-handed-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("Shelf.lsp");
+    let project = crate::model::Project { name: "Shelf".into(), ..Default::default() };
+    std::fs::write(&file, serde_json::to_vec(&project).unwrap()).unwrap();
+    let crate::instance::Start::First(running) = crate::instance::start(&dir, "Community", None, false) else { panic!("the only copy") };
+    let mut h = harness(None);
+    let ctx = h.ctx.clone();
+    h.state_mut().listen(&ctx, running);
+    h.state_mut().start.open = false;
+    let again = || assert!(matches!(crate::instance::start(&dir, "Community", Some(&file), false), crate::instance::Start::HandedOver));
+    // The close question is open: nothing else happens until it is answered.
+    h.state_mut().asking_close = true;
+    again();
+    h.run_steps(3);
+    assert!(h.state().pending.is_none() && h.state().doc.path.is_none());
+    h.state_mut().asking_close = false;
+    h.run_steps(3);
+    assert_eq!(h.state().doc.path.as_deref(), Some(file.as_path()));
+    // With unsaved changes it asks first.
+    h.state_mut().doc.restore_dirty();
+    again();
+    h.run_steps(3);
+    assert!(h.state().pending.is_some(), "asks about the unsaved changes");
+    let _ = std::fs::remove_dir_all(dir);
+}
