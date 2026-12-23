@@ -64,8 +64,8 @@ export default function Post() {
           <Link href="/printers">Supported printers</Link>.
         </li>
         <li>
-          <b>Pricing by printers and editors.</b> People who only press Print are free on Team and above, and there is a free plan to try it
-          on one printer. <Link href="/pricing">See plans</Link>.
+          <b>Unlimited printers on every plan.</b> People who only press Print are free on Team and above, and there is a free plan to try it
+          on one computer or phone. <Link href="/pricing">See plans</Link>.
         </li>
       </ul>
 

@@ -30,14 +30,14 @@ export default function RefundPolicy() {
           <ul>
             <li>We refund the whole payment, including any tax charged with it.</li>
             <li>The plan ends when the refund is made, and the account moves to the Free plan. Your labels, templates and data stay; anything beyond the Free plan&rsquo;s limits becomes read-only, never deleted.</li>
-            <li>This covers plan payments and extra printers or editors paid for in the same payment.</li>
+            <li>This covers plan payments and extra print stations or editors paid for in the same payment.</li>
           </ul>
 
           <h2>After 14 days</h2>
           <p>
             You can cancel at any time, in the app or on your account page. The plan stays active until the end of the period you paid for and
             then does not renew. We don&rsquo;t refund the unused part of a month or year after the 14 days, and moving to a smaller plan or removing
-            extra printers or editors takes effect from your next payment.
+            extra print stations or editors takes effect from your next payment.
           </p>
 
           <h2>Always refunded</h2>

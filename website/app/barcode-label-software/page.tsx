@@ -58,7 +58,7 @@ const faq: Faq[] = [
   {
     tab: "Price",
     q: "Is it free?",
-    a: "The Free plan prints to one printer with three templates, with no time limit. Paid plans add unlimited templates, cloud sync and more printers, and every new account gets 14 days of Business first.",
+    a: "The Free plan prints from one computer or phone, on any number of printers, with three templates and no time limit. Paid plans add unlimited templates, cloud sync and more computers and phones that print, and every new account gets 14 days of Business first.",
   },
 ];
 

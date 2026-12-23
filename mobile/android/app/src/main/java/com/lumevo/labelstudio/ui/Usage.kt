@@ -151,7 +151,7 @@ fun UsagePrompts(s: AppState) {
             title = { Text("Help make LL Studio better?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Share app activity with Lumevo to help us improve LL Studio?")
+                    Text("Share app activity with the LL Studio developers to help improve the app?")
                     Text("Feature use, guide steps, printer types, counts, app version and error categories.")
                     Text("When signed in, your email connects activity across devices and our website.")
                     Text("No label contents, files, passwords or printer addresses. Change this in Settings › Privacy.", color = pal.muted)
@@ -202,7 +202,7 @@ fun UsageSetting(s: AppState) {
                 .toggleable(value = u.sharing, role = Role.Switch, onValueChange = { u.setSharing(it) }),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Share app usage with Lumevo", Modifier.weight(1f))
+            Text("Share app usage with the LL Studio developers", Modifier.weight(1f))
             Switch(checked = u.sharing, onCheckedChange = null)
         }
         Text(

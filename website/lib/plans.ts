@@ -14,13 +14,14 @@ export type Plan = {
   /** price per month when billed monthly; null = custom */
   monthly: number | null;
   who: string;
-  printers: number | null; // null = unlimited
+  /** Computers and phones that print on printers of their own, each on any number; null = unlimited. */
+  stations: number | null;
   editors: number | null;
-  extraPrinter: number | null; // per month
+  extraStation: number | null; // per month
   extraEditor?: number | null; // per month
   yearlyTotal?: number; // per year
   from?: number; // enterprise "from" price per month
-  inr?: { yearly: number | null; monthly: number | null; yearlyTotal?: number; extraPrinter?: number; extraEditor?: number; from?: number };
+  inr?: { yearly: number | null; monthly: number | null; yearlyTotal?: number; extraStation?: number; extraEditor?: number; from?: number };
   blurb: string;
   includes: string[];
   cta: string;
@@ -35,13 +36,13 @@ export const plans: Plan[] = [
     name: "Free",
     yearly: 0,
     monthly: 0,
-    who: "Try it on one printer",
-    printers: 1,
+    who: "Try it on your own",
+    stations: 1,
     editors: 1,
-    extraPrinter: null,
+    extraStation: null,
     blurb:
-      "One printer, one editor and three templates. Design and print on your PC or phone. No account sync, no printing through other devices.",
-    includes: ["1 printer", "1 editor", "2 devices", "3 templates", "Community support"],
+      "One computer or phone that prints, on as many printers as you have. One editor and three templates. No account sync, no printing through other devices.",
+    includes: ["Unlimited printers", "1 print station", "1 editor", "2 devices", "3 templates", "Community support"],
     cta: "Start free",
   },
   {
@@ -50,14 +51,15 @@ export const plans: Plan[] = [
     name: "Solo",
     yearly: 9,
     monthly: 12,
-    who: "One owner, a couple of printers",
-    printers: 2,
+    who: "One person, any number of printers",
+    stations: 1,
     editors: 1,
-    extraPrinter: null,
+    extraStation: null,
     blurb:
       "Everything a one-person business needs: unlimited templates, the ready-made template library, cloud sync between your PC and phone, and basic data-linked printing from a spreadsheet.",
     includes: [
-      "2 printers",
+      "Unlimited printers",
+      "1 print station",
       "1 editor",
       "3 devices",
       "Unlimited templates",
@@ -70,18 +72,19 @@ export const plans: Plan[] = [
   },
   {
     id: "team",
-    inr: { yearly: 1499, monthly: 1799, yearlyTotal: 14990, extraPrinter: 199, extraEditor: 399 },
+    inr: { yearly: 1499, monthly: 1799, yearlyTotal: 14990, extraStation: 399, extraEditor: 399 },
     name: "Team",
     yearly: 29,
     monthly: 35,
     who: "A small shop or workshop",
-    printers: 5,
+    stations: 3,
     editors: 3,
-    extraPrinter: 4,
+    extraStation: 8,
     blurb:
       "Print from any device to any printer in the building. Three editors design the labels, and everyone else on the team prints them for free.",
     includes: [
-      "5 printers",
+      "Unlimited printers",
+      "3 print stations",
       "3 editors",
       "Unlimited print-only users",
       "Unlimited devices (fair use)",
@@ -94,24 +97,25 @@ export const plans: Plan[] = [
   },
   {
     id: "business",
-    inr: { yearly: 3999, monthly: 4799, yearlyTotal: 39990, extraPrinter: 149, extraEditor: 299 },
+    inr: { yearly: 3999, monthly: 4799, yearlyTotal: 39990, extraStation: 299, extraEditor: 299 },
     name: "Business",
     yearly: 79,
     monthly: 95,
-    who: "Several sites, many printers",
-    printers: 15,
+    who: "Several sites and teams",
+    stations: 10,
     editors: 10,
-    extraPrinter: 3,
+    extraStation: 6,
     blurb:
-      "Full roles and permissions, a year of print history and audit trail, and API access. This is the plan every new account gets for its 14-day trial.",
+      "Full roles and permissions, a year of print history and audit trail, and printing straight from your ERP or shop: the Print API or a file in a folder. This is the plan every new account gets for its 14-day trial.",
     includes: [
-      "15 printers",
+      "Unlimited printers",
+      "10 print stations",
       "10 editors",
       "Unlimited print-only users",
       "Unlimited devices",
       "Full roles and permissions",
       "1 year of audit log and print history",
-      "API access",
+      "Print API, webhooks and file drop",
       "Priority support",
     ],
     cta: "Choose Business",
@@ -123,13 +127,13 @@ export const plans: Plan[] = [
     yearly: null,
     monthly: null,
     who: "Organisations at scale",
-    printers: null,
+    stations: null,
     editors: null,
-    extraPrinter: null,
+    extraStation: null,
     blurb:
-      "Unlimited printers and editors, single sign-on, API, a service-level agreement and the data retention your policy asks for. Priced to your size, from about $250 a month.",
+      "Unlimited print stations, printers and editors, single sign-on, API, a service-level agreement and the data retention your policy asks for. Priced to your size, from about $250 a month.",
     includes: [
-      "Unlimited printers and editors",
+      "Unlimited stations, printers and editors",
       "Single sign-on",
       "API access",
       "Custom retention",
@@ -142,20 +146,20 @@ export const plans: Plan[] = [
 
 export const planById = (id: PlanId) => plans.find((p) => p.id === id)!;
 
-/** Cheapest plan that fits the given printers and editors, with any printer add-ons. */
-export function recommend(printers: number, editors: number, list: Plan[] = plans) {
+/** Cheapest plan that fits the given print stations and editors, with any station add-ons. */
+export function recommend(stations: number, editors: number, list: Plan[] = plans) {
   const candidates = list
     .filter((p) => p.yearly !== null && p.id !== "enterprise")
     .map((p) => {
       const editorOk = p.editors === null || editors <= p.editors;
       let extra = 0;
-      let printerOk = p.printers === null || printers <= p.printers;
-      if (!printerOk && p.extraPrinter !== null && p.printers !== null) {
-        // add-on printers are allowed on Team and Business
-        extra = (printers - p.printers) * p.extraPrinter;
-        printerOk = true;
+      let stationOk = p.stations === null || stations <= p.stations;
+      if (!stationOk && p.extraStation !== null && p.stations !== null) {
+        // add-on stations are allowed on Team and Business
+        extra = (stations - p.stations) * p.extraStation;
+        stationOk = true;
       }
-      return { plan: p, ok: editorOk && printerOk, total: (p.yearly ?? 0) + extra, extra };
+      return { plan: p, ok: editorOk && stationOk, total: (p.yearly ?? 0) + extra, extra };
     })
     .filter((c) => c.ok)
     .sort((a, b) => a.total - b.total);

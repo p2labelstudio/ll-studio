@@ -100,33 +100,37 @@ fun PlanBanner(s: AppState) {
     }
 }
 
-/** "All 2 printers on your plan are in use": add a printer, choose a plan, or not now. */
+/** Other computers and phones print on the plan already: add a station, choose a plan, or not now. */
 @Composable
-fun PrinterLimitDialog(s: AppState) {
-    val (used, limit) = s.printerLimit ?: return
+fun StationLimitDialog(s: AppState) {
+    val (used, limit) = s.stationLimit ?: return
     val p = s.plan
+    val addable = p.takesStations
     AlertDialog(
-        onDismissRequest = { s.printerLimit = null },
+        onDismissRequest = { s.stationLimit = null },
         icon = { Ic(R.drawable.ic_printer, null, tint = pal.warning) },
-        title = { Text("All $limit printer${if (limit == 1) "" else "s"} on your plan ${if (limit == 1) "is" else "are"} in use") },
+        title = { Text(if (limit == 1) "Another computer or phone prints on your plan" else "All $limit print stations on your plan are in use") },
         text = {
             Text(
-                "$used printer${if (used == 1) "" else "s"} printed in the last 30 days. " +
-                    if (p.canBill) "Add this one to your plan, or free up a printer you no longer use." else "Ask the team's owner to add a printer to the plan.",
+                (if (limit == 1) "Your plan prints from one computer or phone, on any number of printers. " else "$used computers and phones printed in the last 30 days, each on any number of printers. ") + when {
+                    !p.canBill -> "Ask the team's owner to add a print station."
+                    addable -> "Add this phone to your plan, or remove one you no longer use."
+                    else -> "Choose a plan with more of them, or remove the one you no longer use."
+                },
             )
         },
         confirmButton = {
             if (p.canBill) {
                 TextButton({
-                    s.printerLimit = null
-                    s.openBilling(if (p.id == "team" || p.id == "business") "printer" else "upgrade")
-                }) { Text(if (p.id == "team" || p.id == "business") "Add a printer" else "Choose a plan", fontWeight = FontWeight.SemiBold) }
+                    s.stationLimit = null
+                    s.openBilling(if (addable) "station" else "upgrade")
+                }) { Text(if (addable) "Add a station" else "Choose a plan", fontWeight = FontWeight.SemiBold) }
             }
         },
         dismissButton = {
             Row {
-                TextButton({ s.printerLimit = null; s.screen = Screen.Plan }) { Text("Printers in use") }
-                TextButton({ s.printerLimit = null }) { Text("Not now") }
+                TextButton({ s.stationLimit = null; s.screen = Screen.Plan }) { Text("Stations in use") }
+                TextButton({ s.stationLimit = null }) { Text("Not now") }
             }
         },
     )
@@ -162,8 +166,8 @@ fun PlanScreen(s: AppState) {
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("Remove ${pr.optString("name")} from the plan?") },
-            text = { Text("Another printer can print in its place, but this one cannot print on the plan for 30 days. Up to 3 printers can be removed per 30 days.") },
-            confirmButton = { TextButton({ removing = null; scope.launch { s.releasePrinter(pr.optString("key")) } }) { Text("Remove", color = pal.danger) } },
+            text = { Text("Another computer or phone can print in its place, but this one cannot print on the plan for 30 days. Up to 3 can be removed per 30 days.") },
+            confirmButton = { TextButton({ removing = null; scope.launch { s.releaseStation(pr.optString("key")) } }) { Text("Remove", color = pal.danger) } },
             dismissButton = { TextButton({ removing = null }) { Text(T("Cancel")) } },
         )
     }
@@ -189,8 +193,9 @@ fun PlanScreen(s: AppState) {
             SectionTitle("Usage")
             Panel(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp)) {
-                    Meter("Printers", p.printersUsed, p.printers, "A printer counts once it prints, and stops counting after 30 days unused.")
-                    d?.optJSONObject("usage")?.optJSONObject("printers")?.optJSONArray("list").objects().forEach { pr ->
+                    val usage = d?.optJSONObject("usage")
+                    if (usage?.has("stations") == true) Meter("Print stations", p.stationsUsed, p.stations, "Computers and phones that print on printers of their own, each on as many as you like. One counts once it prints, and stops counting after 30 days unused.")
+                    usage?.optJSONObject("stations")?.optJSONArray("list").objects().forEach { pr ->
                         Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(pr.optString("name"), maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (pr.optBoolean("locked")) pal.muted else pal.text)
@@ -198,6 +203,10 @@ fun PlanScreen(s: AppState) {
                             }
                             if (p.canManage || p.role == "owner") TextButton({ removing = pr }) { Text("Remove") }
                         }
+                    }
+                    usage?.optJSONObject("printers")?.let { pr ->
+                        Text("Printers: ${pr.optInt("used")} in use, no limit", color = pal.muted, modifier = Modifier.padding(top = 6.dp))
+                        if (!pr.isNull("rule")) Text("Your plan is from before print stations: ${pr.optInt("rule")} printers also print from any other computer or phone.", color = pal.muted, style = MaterialTheme.typography.bodySmall)
                     }
                     HorizontalDivider(Modifier.padding(vertical = 8.dp), color = pal.border)
                     Meter("Editors", p.editorsUsed, p.editors, "People who design and save labels.")

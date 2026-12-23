@@ -189,13 +189,13 @@ impl Usage {
         ui.label(RichText::new("Privacy").strong());
         let mut on = self.t.sharing(self.official);
         if ui
-            .checkbox(&mut on, "Share app usage with Lumevo")
+            .checkbox(&mut on, "Share app usage with the LL Studio developers")
             .changed()
         {
             self.sharing(on);
         }
         ui.label(
-            RichText::new("Lumevo uses your email when signed in to connect activity across devices and the website. Includes feature use, printer types, counts and error categories. Excludes labels, files and printer addresses.")
+            RichText::new("Helps us improve the app. We use your email when signed in to connect activity across devices and the website. Includes feature use, printer types, counts and error categories. Excludes labels, files and printer addresses.")
                 .small()
                 .color(pal.muted),
         );
@@ -221,7 +221,7 @@ impl Usage {
             .anchor(egui::Align2::CENTER_CENTER, [0., 0.])
             .show(ctx, |ui| {
                 ui.set_max_width(420.);
-                ui.label("Share app activity with Lumevo to help us improve LL Studio?");
+                ui.label("Share app activity with the LL Studio developers to help improve the app?");
                 ui.add_space(4.);
                 for line in [
                     "Features used, guide steps, imports, sync failures and updates",

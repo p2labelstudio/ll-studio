@@ -25,6 +25,10 @@ export const docs: { title: string; pages: DocPage[] }[] = [
     ],
   },
   {
+    title: "With other software",
+    pages: [{ href: "/docs/automation", title: "Print from other software", blurb: "A file your ERP drops in a folder, the Print API and webhooks. On LL Studio Cloud." }],
+  },
+  {
     title: "Moving on",
     pages: [{ href: "/docs/cloud", title: "Switch to LL Studio Cloud", blurb: "From the community app or your own server, on a PC, a phone or for a whole team." }],
   },

@@ -1,10 +1,10 @@
-//! Plans, teams and the printer meter (`sync/convex/plan.ts`, `team.ts`, `billing.ts`,
+//! Plans, teams and the station meter (`sync/convex/plan.ts`, `team.ts`, `billing.ts`,
 //! `audit.ts`), shared by the desktop and phone apps.
 //!
 //! The plan is fetched with [`Cloud::refresh_plan`] and cached on disk, so the app keeps
 //! working offline for 14 days on what it last knew ([`Cloud::plan`]); after that, or
 //! without an account, it behaves like the Free plan. Before each print the app asks
-//! [`Cloud::check_print`]: a printer counts toward the plan once it prints, and the print
+//! [`Cloud::check_print`]: a device is a print station of the plan once it prints, and the print
 //! goes into the organization's audit log.
 
 use super::{now_ms, uint, Cloud, Http};
@@ -27,8 +27,9 @@ pub struct Plan {
     /// owner, admin, editor or print.
     pub role: String,
     pub org_name: String,
-    /// Limits: `None` is unlimited.
-    pub printers: Option<u32>,
+    /// Limits: `None` is unlimited. Stations are the computers and phones that print on
+    /// printers of their own, each on any number of them.
+    pub stations: Option<u32>,
     pub editors: Option<u32>,
     pub templates: Option<u32>,
     pub history_days: u32,
@@ -36,11 +37,15 @@ pub struct Plan {
     pub remote_printing: bool,
     pub shared_library: bool,
     pub audit: bool,
+    /// Schedules, webhooks, the Print API and file drop.
+    pub automation: bool,
     pub team: bool,
     pub can_design: bool,
     pub can_manage: bool,
     pub can_bill: bool,
-    pub printers_used: u32,
+    pub stations_used: u32,
+    /// Whether this device may print on the plan: it is a station, or there is room for one.
+    pub station: bool,
     pub editors_used: u32,
     pub print_only: u32,
     pub devices_flagged: bool,
@@ -60,7 +65,7 @@ impl Plan {
             trial_days_left: 0,
             role: "owner".into(),
             org_name: String::new(),
-            printers: Some(1),
+            stations: Some(1),
             editors: Some(1),
             templates: Some(3),
             history_days: 0,
@@ -68,11 +73,13 @@ impl Plan {
             remote_printing: false,
             shared_library: false,
             audit: false,
+            automation: false,
             team: false,
             can_design: true,
             can_manage: false,
             can_bill: true,
-            printers_used: 0,
+            stations_used: 0,
+            station: true,
             editors_used: 1,
             print_only: 0,
             devices_flagged: false,
@@ -87,7 +94,7 @@ impl Plan {
         Self {
             id: "device".into(),
             name: "This device".into(),
-            printers: None,
+            stations: None,
             editors: None,
             templates: None,
             can_bill: false,
@@ -106,7 +113,7 @@ impl Plan {
             trial_days_left: uint(&v["trialDaysLeft"]).unwrap_or(0) as u32,
             role: v["role"].as_str().unwrap_or("owner").into(),
             org_name: v["org"]["name"].as_str().unwrap_or("").into(),
-            printers: limit("printers"),
+            stations: limit("stations"),
             editors: limit("editors"),
             templates: limit("templates"),
             history_days: limit("historyDays").unwrap_or(0),
@@ -114,17 +121,24 @@ impl Plan {
             remote_printing: feature("remotePrinting"),
             shared_library: feature("sharedLibrary"),
             audit: v["can"]["audit"].as_bool().unwrap_or(false),
+            automation: feature("automation"),
             team: v["features"]["roles"].as_str().is_some_and(|r| r != "none"),
             can_design: v["can"]["design"].as_bool().unwrap_or(true),
             can_manage: v["can"]["manageMembers"].as_bool().unwrap_or(false),
             can_bill: v["can"]["billing"].as_bool().unwrap_or(false),
-            printers_used: uint(&v["usage"]["printers"]["used"]).unwrap_or(0) as u32,
+            stations_used: uint(&v["usage"]["stations"]["used"]).unwrap_or(0) as u32,
+            station: v["station"].as_bool().unwrap_or(true),
             editors_used: uint(&v["usage"]["editors"]["used"]).unwrap_or(1) as u32,
             print_only: uint(&v["usage"]["printOnly"]).unwrap_or(0) as u32,
             devices_flagged: v["usage"]["devices"]["flagged"].as_bool().unwrap_or(false),
             checked,
             offline: now.saturating_sub(checked) > DAY,
         }
+    }
+
+    /// Whether more stations can be bought for this plan, rather than a bigger one.
+    pub fn takes_stations(&self) -> bool {
+        self.source == "subscription" && matches!(self.id.as_str(), "team" | "business")
     }
 
     /// "Business trial · 9 days left", "Solo", "Free".
@@ -200,12 +214,12 @@ fn is_mac(s: &str) -> bool {
             .all(|p| p.len() == 2 && p.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-/// The answer to "may I print on this printer?".
+/// The answer to "may this device print?".
 #[derive(Clone, Debug, PartialEq)]
 pub enum PrintCheck {
     Allowed,
-    /// The plan's printer limit is reached: offer to add a printer (or upgrade).
-    PrinterLimit {
+    /// The plan's stations are all taken by others: offer to add one (or upgrade).
+    StationLimit {
         used: u32,
         limit: u32,
     },
@@ -225,8 +239,8 @@ pub fn friendly(code: &str) -> Option<&'static str> {
         "plan:roles" => "Inviting people is part of the Team plan and up.",
         "plan:audit" => "The print log is part of the Team plan and up.",
         "limit:editors" => "All editor seats are taken. Add an editor to the plan, or invite them as print-only.",
-        "limit:printers" => "All printers on your plan are in use. Add a printer to the plan, or remove one you no longer use.",
-        "limit:releases" => "Three printers were already removed from the plan in the last 30 days. Add a printer to the plan instead.",
+        "limit:stations" => "All print stations on your plan are in use. Add a station to the plan, or remove one you no longer use.",
+        "limit:releases" => "Three print stations were already removed from the plan in the last 30 days. Add a station to the plan instead.",
         "bad_code" => "That code is not valid or has expired.",
         "wrong_account" => "This invitation was sent to another email address. Sign in with that one to accept it.",
         "already_member" => "They are already in the team.",
@@ -275,7 +289,7 @@ impl Cloud {
                 source: "trial".into(),
                 trial_days_left: 14,
                 ..Plan::from_status(
-                    &json!({ "plan": { "id": "business", "name": "Business" }, "limits": { "printers": 15, "editors": 10, "historyDays": 365 }, "features": { "sync": true, "remotePrinting": true, "sharedLibrary": true, "roles": "full" }, "can": { "design": true }, "checked": now }),
+                    &json!({ "plan": { "id": "business", "name": "Business" }, "limits": { "stations": 10, "editors": 10, "historyDays": 365 }, "features": { "sync": true, "remotePrinting": true, "sharedLibrary": true, "roles": "full", "automation": true }, "can": { "design": true }, "checked": now }),
                     now,
                 )
             },
@@ -306,19 +320,28 @@ impl Cloud {
 
     /// Asks the service for the plan and caches it. Call on start and every few hours.
     pub fn refresh_plan(&mut self, http: &dyn Http) -> Result<Plan, String> {
-        let status = self.call(
+        let mut status = self.call(
             http,
             "mutation",
             "plan:status",
             json!({ "token": self.state.token }),
         )?;
-        let _ = crate::formats::write_atomic(&self.plan_path(), status.to_string().as_bytes());
+        // Asked for once per sign-in, and never by a server that counts no stations.
+        if status["knowsStation"] == false {
+            if let Some(station) = super::station_id(&self.dir) {
+                status = self.call(http, "mutation", "plan:status", json!({ "token": self.state.token, "station": station }))?;
+            }
+        }
+        self.keep_status(&status);
         Ok(Plan::from_status(&status, now_ms()))
     }
 
-    /// Before a print: may this printer print on the plan? Also logs the print for the
-    /// team's audit. Offline, the cached plan decides: printers already used stay allowed,
-    /// a new one only while the cached count is under the limit.
+    fn keep_status(&self, status: &Value) {
+        let _ = crate::formats::write_atomic(&self.plan_path(), status.to_string().as_bytes());
+    }
+
+    /// Before a print: may this device print on the plan? Also logs the print for the
+    /// team's audit. Offline, the last answer decides.
     #[allow(clippy::too_many_arguments)]
     pub fn check_print(
         &mut self,
@@ -344,68 +367,39 @@ impl Cloud {
                 args["via"] = json!(v);
             }
             if let Ok(r) = self.call(http, "mutation", "plan:print", args) {
-                self.remember_printer(key);
-                return if r["ok"].as_bool().unwrap_or(true) {
+                let ok = r["ok"].as_bool().unwrap_or(true);
+                // The answer also holds offline, until the plan is asked for again.
+                if let Some(mut status) = self.cached_status().filter(|s| s["station"].as_bool().is_some_and(|b| b != ok)) {
+                    status["station"] = json!(ok);
+                    self.keep_status(&status);
+                }
+                return if ok {
                     PrintCheck::Allowed
                 } else if r["reason"] == "released" {
                     PrintCheck::Removed {
                         until: uint(&r["until"]).unwrap_or(0),
                     }
                 } else {
-                    PrintCheck::PrinterLimit {
+                    PrintCheck::StationLimit {
                         used: uint(&r["used"]).unwrap_or(0) as u32,
                         limit: uint(&r["limit"]).unwrap_or(0) as u32,
                     }
                 };
             }
         }
-        // Offline or signed out: decide from what this device knows.
-        let known = self.known_printers();
-        let Some(limit) = plan.printers else {
-            return PrintCheck::Allowed;
-        };
-        if known.iter().any(|k| k == key) {
-            let rank = known.iter().position(|k| k == key).unwrap_or(0);
-            if rank < limit as usize {
-                return PrintCheck::Allowed;
-            }
-        } else if (known.len() as u32) < limit && (!self.signed_in() || plan.printers_used < limit)
-        {
-            self.remember_printer(key);
-            return PrintCheck::Allowed;
-        }
-        PrintCheck::PrinterLimit {
-            used: known.len().max(plan.printers_used as usize) as u32,
-            limit,
+        match plan.stations {
+            Some(limit) if !plan.station => PrintCheck::StationLimit { used: plan.stations_used, limit },
+            _ => PrintCheck::Allowed,
         }
     }
 
-    /// Printers this device has printed on, oldest first (for offline and signed-out use).
-    fn known_printers(&self) -> Vec<String> {
-        std::fs::read(self.dir.join("printers-used.json"))
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok())
-            .unwrap_or_default()
-    }
-
-    fn remember_printer(&self, key: &str) {
-        let mut known = self.known_printers();
-        if !known.iter().any(|k| k == key) {
-            known.push(key.to_string());
-            let _ = crate::formats::write_atomic(
-                &self.dir.join("printers-used.json"),
-                &serde_json::to_vec(&known).unwrap_or_default(),
-            );
-        }
-    }
-
-    /// Takes a printer off the plan so another can print (owners and admins). It cannot
+    /// Takes a station off the plan so another can print (owners and admins). It cannot
     /// print on the plan for 30 days after, and at most 3 are removed per 30 days.
-    pub fn release_printer(&mut self, http: &dyn Http, key: &str) -> Result<(), String> {
+    pub fn release_station(&mut self, http: &dyn Http, key: &str) -> Result<(), String> {
         self.call(
             http,
             "mutation",
-            "plan:releasePrinter",
+            "plan:releaseStation",
             json!({ "token": self.state.token, "key": key }),
         )?;
         Ok(())
@@ -519,6 +513,57 @@ mod tests {
     }
 
     #[test]
+    fn the_service_asks_once_which_computer_this_is() {
+        use std::cell::RefCell;
+        struct Service(RefCell<Vec<Value>>);
+        impl Http for Service {
+            fn post(&self, _: &str, _: &str, body: &[u8]) -> Result<Vec<u8>, String> {
+                let call: Value = serde_json::from_slice(body).unwrap();
+                let value = if call["path"] == "plan:print" {
+                    json!({ "ok": false, "reason": "limit:stations", "used": 3, "limit": 3 })
+                } else {
+                    json!({ "email": "a@example.com", "plan": { "id": "team", "name": "Team" }, "limits": { "stations": 3 }, "usage": { "stations": { "used": 3 } },
+                        "station": true, "knowsStation": call["args"]["station"].is_string(), "checked": now_ms(), "validUntil": now_ms() + 60_000 })
+                };
+                self.0.borrow_mut().push(call["args"].clone());
+                Ok(json!({ "status": "success", "value": value }).to_string().into_bytes())
+            }
+            fn get(&self, _: &str) -> Result<Vec<u8>, String> {
+                Err("offline".into())
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("ls-station-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut cloud = Cloud::open(dir.clone());
+        cloud.set_server("https://example.test").unwrap();
+        cloud.adopt_session(&"t".repeat(32), "a@example.com").unwrap();
+        let service = Service(RefCell::default());
+        cloud.refresh_plan(&service).unwrap();
+        let id = crate::sync::station_id(&dir).unwrap();
+        assert_eq!((id.len(), crate::sync::station_id(&dir)), (32, Some(id.clone())), "the same each time");
+        let sent: Vec<Value> = service.0.take().into_iter().map(|a| a["station"].clone()).collect();
+        assert_eq!(sent, [Value::Null, json!(id)]);
+        // What the service said about a print also holds offline.
+        assert!(cloud.plan().station);
+        assert_eq!(cloud.check_print(&service, "usb:1", "A", "usb", "L", 1, 1, None), PrintCheck::StationLimit { used: 3, limit: 3 });
+        assert!(!cloud.plan().station);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_station_prints_on_any_printer_and_the_plan_says_if_this_is_one() {
+        let status = |station: Value| json!({ "plan": { "id": "team", "name": "Team" }, "limits": { "stations": 3, "printers": null }, "usage": { "stations": { "used": 3 } }, "station": station });
+        let other = Plan::from_status(&status(json!(false)), 0);
+        assert_eq!((other.stations, other.stations_used, other.station), (Some(3), 3, false));
+        assert!(Plan::from_status(&status(json!(true)), 0).station);
+        assert!(!other.takes_stations(), "bought for a subscription only");
+        assert!(Plan { source: "subscription".into(), ..other }.takes_stations());
+        // A community server knows no stations: nothing is limited there.
+        let own = Plan::from_status(&json!({ "limits": { "printers": null } }), 0);
+        assert_eq!((own.stations, own.station), (None, true));
+    }
+
+    #[test]
     fn signed_out_has_no_limits() {
         struct Offline;
         impl Http for Offline {
@@ -533,7 +578,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let mut cloud = Cloud::open(dir.clone());
         let plan = cloud.plan();
-        assert_eq!((plan.id.as_str(), plan.printers, plan.templates, plan.can_bill), ("device", None, None, false));
+        assert_eq!((plan.id.as_str(), plan.stations, plan.templates, plan.can_bill), ("device", None, None, false));
         for (key, name) in [("bt:aa", "A"), ("net:10.0.0.9", "B"), ("usb:1", "C"), ("win:d", "D")] {
             assert_eq!(cloud.check_print(&Offline, key, name, "network", "L", 1, 1, None), PrintCheck::Allowed);
         }

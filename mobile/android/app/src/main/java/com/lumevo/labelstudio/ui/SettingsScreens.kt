@@ -137,7 +137,7 @@ fun SettingsTab(s: AppState) {
         }
         Group("Plan and team") {
             val p = s.plan
-            ChoiceRow(R.drawable.ic_star, "Plan & usage", p.title + "  ·  printers " + PlanInfo.of(p.printersUsed, p.printers), trailing = { Chevron() }) { s.screen = Screen.Plan }
+            ChoiceRow(R.drawable.ic_star, "Plan & usage", p.title + (p.stations?.let { "  ·  ${p.stationsUsed} of $it print station${if (it == 1) "" else "s"}" } ?: ""), trailing = { Chevron() }) { s.screen = Screen.Plan }
             ChoiceRow(R.drawable.ic_user, "Team", if (p.team) "${p.editorsUsed} editor${if (p.editorsUsed == 1) "" else "s"}, ${p.printOnly} print-only" else "Invite people, or join a team", trailing = { Chevron() }) { s.screen = Screen.Team }
             com.lumevo.labelstudio.edition.current.screens(s).forEach { e ->
                 ChoiceRow(e.icon, e.title, e.hint, trailing = { Chevron() }) { s.editionScreen = e.key; s.screen = Screen.EditionPage }

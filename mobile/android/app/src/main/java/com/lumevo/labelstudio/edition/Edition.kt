@@ -14,7 +14,7 @@ interface Edition {
     /** The app opens only for a signed-in account. The community edition works without one. */
     val requireSignIn: Boolean get() = false
 
-    /** Opens billing for `purpose` (upgrade, manage, printer, editor); false when not available. */
+    /** Opens billing for `purpose` (upgrade, manage, station, editor); false when not available. */
     fun openBilling(s: AppState, purpose: String, plan: String?): Boolean = false
 
     /** At the end of the plan screen: what the plan includes, buying and managing it. */

@@ -6,6 +6,11 @@ Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` tur
 section into the release.
 
 ## Unreleased
+Unlimited printers on every plan, and labels that print when your ERP saves a file.
+
+- **Unlimited printers on every plan,** Free too. LL Studio Cloud counts print stations instead: the computers and phones that print on printers of their own. Subscriptions from before this change keep their old rule as well, whichever lets a print out.
+- **File drop** (official edition, Business and Enterprise). Choose a folder, a label and a printer, and every CSV or Excel file another program saves there prints by itself. Printed files are put away, and one that fails says why.
+- **Clearer privacy wording.** The switch for app usage says who gets it: the LL Studio developers, to improve the app.
 
 ## 0.11.1 (2026-12-23)
 A quantity your spreadsheet rounds on screen no longer prints the wrong number of labels.

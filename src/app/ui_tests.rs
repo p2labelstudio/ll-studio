@@ -771,10 +771,14 @@ fn plan_window_team_and_printer_limit() {
         "plan": { "id": "business", "name": "Business" },
         "source": "trial", "trialEnds": now + 9 * 86_400_000, "trialDaysLeft": 9,
         "billing": { "status": null, "interval": null, "paidUntil": null },
-        "limits": { "printers": 15, "editors": 10, "devices": null, "templates": null, "historyDays": 365 },
+        "limits": { "stations": 10, "printers": null, "editors": 10, "devices": null, "templates": null, "historyDays": 365 },
         "features": { "sync": true, "catalog": true, "remotePrinting": true, "sharedLibrary": true, "roles": "full", "audit": true },
         "usage": {
-            "printers": { "used": 2, "limit": 15, "list": [
+            "stations": { "used": 2, "limit": 10, "list": [
+                { "key": "office pc", "name": "Office PC", "last": now, "locked": false },
+                { "key": "packing phone", "name": "Packing phone", "last": now - 86_400_000, "locked": false }
+            ] },
+            "printers": { "used": 2, "limit": null, "list": [
                 { "key": "bt:b8:50:44:0e:6e:86", "name": "LD0801-Y412623750", "kind": "bluetooth", "last": now, "locked": false },
                 { "key": "win:4barcode", "name": "4BARCODE 4B-2054N", "kind": "windows", "last": now - 86_400_000, "locked": false }
             ] },
@@ -976,10 +980,14 @@ fn website_screenshots() {
         "plan": { "id": "business", "name": "Business" },
         "source": "trial", "trialEnds": now + 11 * 86_400_000, "trialDaysLeft": 11,
         "billing": { "status": null, "interval": null, "paidUntil": null },
-        "limits": { "printers": 15, "editors": 10, "devices": null, "templates": null, "historyDays": 365 },
+        "limits": { "stations": 10, "printers": null, "editors": 10, "devices": null, "templates": null, "historyDays": 365 },
         "features": { "sync": true, "catalog": true, "remotePrinting": true, "sharedLibrary": true, "roles": "full", "audit": true },
         "usage": {
-            "printers": { "used": 3, "limit": 15, "list": [
+            "stations": { "used": 2, "limit": 10, "list": [
+                { "key": "office pc", "name": "Office PC", "last": now, "locked": false },
+                { "key": "packing phone", "name": "Packing phone", "last": now - 86_400_000, "locked": false }
+            ] },
+            "printers": { "used": 3, "limit": null, "list": [
                 { "key": "bt:demo-1", "name": "LD0801", "kind": "bluetooth", "last": now, "locked": false },
                 { "key": "net:demo-2", "name": "Zebra ZD421", "kind": "network", "last": now - 86_400_000, "locked": false },
                 { "key": "bt:demo-3", "name": "LD0801 (packing)", "kind": "bluetooth", "last": now - 3 * 86_400_000, "locked": false }
@@ -1161,6 +1169,11 @@ fn website_screenshots() {
     h.state_mut().tab = RightTab::Properties;
     h.state_mut().plans.show_tab(plan_ui::Tab::Plan);
     h.run_steps(8);
+    // The demo server is out of reach and its printers are made up: neither belongs in the picture.
+    let demo = PrinterInfo { name: "LD0801".into(), port: "USB001".into(), is_default: true, ..Default::default() };
+    h.state_mut().print.printers = vec![demo];
+    h.state_mut().say("Loaded 8 records with 5 columns", false);
+    h.step();
     save(&mut h, "pc-plan.png");
     h.state_mut().plans.show_tab(plan_ui::Tab::Team);
     let team = serde_json::json!({

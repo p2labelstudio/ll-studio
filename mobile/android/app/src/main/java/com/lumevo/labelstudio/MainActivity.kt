@@ -124,8 +124,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     com.lumevo.labelstudio.ui.TourOverlay(s)
-                    // A print stopped at the plan's printer limit, wherever it was started.
-                    com.lumevo.labelstudio.ui.PrinterLimitDialog(s)
+                    // A print stopped at the plan's station limit, wherever it was started.
+                    com.lumevo.labelstudio.ui.StationLimitDialog(s)
                     // Messages on screens without their own place for them (account, plan, team…).
                     if (s.screen !in Tabs && s.screen != Screen.Label && s.screen != Screen.Printers) {
                         androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {

@@ -46,10 +46,10 @@ fn plan_json(p: &Plan, details: Option<Value>) -> Value {
     json!({
         "id": p.id, "name": p.name, "title": p.title(), "source": p.source,
         "trialDaysLeft": p.trial_days_left, "role": p.role, "org": p.org_name,
-        "printers": p.printers, "editors": p.editors, "templates": p.templates, "historyDays": p.history_days,
+        "stations": p.stations, "editors": p.editors, "templates": p.templates, "historyDays": p.history_days,
         "sync": p.sync, "remotePrinting": p.remote_printing, "sharedLibrary": p.shared_library,
         "audit": p.audit, "team": p.team, "canDesign": p.can_design, "canManage": p.can_manage, "canBill": p.can_bill,
-        "printersUsed": p.printers_used, "editorsUsed": p.editors_used, "printOnly": p.print_only,
+        "stationsUsed": p.stations_used, "editorsUsed": p.editors_used, "printOnly": p.print_only,
         "devicesFlagged": p.devices_flagged, "checked": p.checked, "offline": p.offline,
         "details": details.unwrap_or(Value::Null),
     })
@@ -240,7 +240,7 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
             }
             return Ok(Value::Null);
         }
-        // Before each print: may this printer print on the plan? (Also logs the print.)
+        // Before each print: may this phone print on the plan? (Also logs the print.)
         "check_print" => {
             let dir = DIR.lock().unwrap_or_else(|e| e.into_inner()).clone().ok_or("Engine not started")?;
             let mut own = Cloud::open(dir);
@@ -257,7 +257,7 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
             );
             return Ok(match check {
                 PrintCheck::Allowed => json!({ "ok": true }),
-                PrintCheck::PrinterLimit { used, limit } => json!({ "ok": false, "used": used, "limit": limit }),
+                PrintCheck::StationLimit { used, limit } => json!({ "ok": false, "used": used, "limit": limit }),
                 PrintCheck::Removed { until } => json!({ "ok": false, "removed": true, "until": until }),
             });
         }
@@ -361,8 +361,8 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
             let _ = cloud.refresh_plan(http)?;
             Ok(plan_json(&cloud.plan(), cloud.plan_details()))
         }
-        "release_printer" => {
-            cloud.release_printer(http, text("key"))?;
+        "release_station" => {
+            cloud.release_station(http, text("key"))?;
             let _ = cloud.refresh_plan(http);
             Ok(plan_json(&cloud.plan(), cloud.plan_details()))
         }

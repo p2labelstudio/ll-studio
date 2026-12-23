@@ -9,6 +9,7 @@ const names: Record<string, string> = {
   "account.signout": "Signed out",
   "account.signout_device": "Signed out a device",
   "account.delete": "Deleted the account",
+  "station.release": "Removed {target} from the plan's print stations",
   "printer.release": "Removed printer {target} from the plan",
   "team.invite": "Invited {target} as {detail}",
   "team.revoke": "Cancelled the invite to {target}",

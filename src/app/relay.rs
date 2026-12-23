@@ -75,13 +75,13 @@ fn offered(printers: &[PrinterInfo], profiles: &BTreeMap<String, Profile>) -> Ve
 }
 
 /// Starts checking in as a host. `profiles` follows the print panel's printer settings;
-/// `share` turns offering on and off. Finished prints come out of the receiver.
+/// `share` turns offering on and off. Finished prints go to `tx`.
 pub fn start_host(
     profiles: Arc<Mutex<BTreeMap<String, Profile>>>,
     share: Arc<AtomicBool>,
     font: ab_glyph::FontArc,
-) -> mpsc::Receiver<Printed> {
-    let (tx, rx) = mpsc::channel();
+    tx: mpsc::Sender<Printed>,
+) {
     std::thread::spawn(move || {
         let mut printers: Vec<PrinterInfo> = Vec::new();
         let mut listed = Instant::now() - Duration::from_secs(3600);
@@ -153,7 +153,6 @@ pub fn start_host(
             std::thread::sleep(relay::check_in_every(busy));
         }
     });
-    rx
 }
 
 /// Listens for the account's devices on this network; each job is printed as one sent
@@ -203,38 +202,42 @@ fn print_claimed(
     project.validate()?;
     let selected = relay::selection(&job.options)?;
     selected.check_bounds(&project)?;
-    let relay::Selection {
-        pages,
-        copies,
-        alignment,
-    } = selected;
+    print_here(&project, selected, &job.printer, &job.from, printers, profiles, font)
+}
+
+/// Prints on one of this PC's own printers with its settings. `from` is who sent it.
+fn print_here(
+    project: &Project,
+    relay::Selection { pages, copies, alignment }: relay::Selection,
+    printer: &str,
+    from: &str,
+    printers: &[PrinterInfo],
+    profiles: &BTreeMap<String, Profile>,
+    font: &ab_glyph::FontArc,
+) -> Result<String, super::print_dialog::CutShort> {
     let info = printers
         .iter()
-        .find(|p| p.name == job.printer)
-        .ok_or_else(|| format!("{} is not set up on this PC any more", job.printer))?;
+        .find(|p| p.name == printer)
+        .ok_or_else(|| format!("{printer} is not set up on this PC any more"))?;
     let profile = profiles.get(&info.name).cloned().unwrap_or_default();
     let mut calibration = profile.calibration;
     calibration.x += project.offset_x;
     calibration.y += project.offset_y;
-    // The printer counts toward this account's plan, and the print goes into its log.
-    let labels = if alignment { 1 } else { crate::print_plan::totals(&project, &pages).1 };
+    // This PC counts as a print station of this account's plan, and the print goes into its log.
+    let labels = if alignment { 1 } else { crate::print_plan::totals(project, &pages).1 };
     if let Err((used, limit)) =
-        super::print_dialog::plan_allows(info, &project.name, labels, copies, Some(&job.from))
+        super::print_dialog::plan_allows(info, &project.name, labels, copies, Some(from))
     {
         if limit == 0 {
-            return Err(format!(
-                "{} was removed from the plan in the last 30 days, so it cannot print on it yet.",
-                info.name
-            )
-            .into());
+            return Err("The PC with this printer was removed from the plan in the last 30 days, so it cannot print on it yet.".to_string().into());
         }
-        return Err(format!("All {limit} printers on the plan are in use ({used}), so {} cannot print here. The plan's owner can add a printer in LL Studio > Your plan.", info.name).into());
+        return Err(format!("{} ({used} printed in the last 30 days.) The plan's owner can add a print station in LL Studio > Your plan.", super::print_dialog::stations_taken(limit)).into());
     }
     let (tx, _rx) = mpsc::channel();
     super::print_dialog::run_job(
         info,
         &profile,
-        &project,
+        project,
         &pages,
         copies,
         font,
@@ -243,6 +246,59 @@ fn print_claimed(
         &tx,
         &AtomicBool::new(false),
     )
+}
+
+/// Printing on this PC's printers without the print panel, for an edition's own features
+/// ([`super::ext::Extension::start`]). It works on any thread, with the printer settings,
+/// plan check and print log of every other print.
+#[derive(Clone)]
+pub struct LocalPrint {
+    pub(super) profiles: Arc<Mutex<BTreeMap<String, Profile>>>,
+    pub(super) font: ab_glyph::FontArc,
+    pub(super) done: mpsc::Sender<Printed>,
+    pub(super) ctx: eframe::egui::Context,
+}
+
+impl LocalPrint {
+    /// The printers this PC reaches itself. Windows can take seconds to answer.
+    pub fn printers() -> Vec<String> {
+        print::printers().into_iter().map(|p| p.name).collect()
+    }
+
+    /// Draws the window again: something it shows has changed.
+    pub fn repaint(&self) {
+        self.ctx.request_repaint();
+    }
+
+    /// Prints every record of the label. `from` names what sent it, for the log and the
+    /// status line. An error says how much went out, when anything did.
+    pub fn print(&self, project: &Project, copies: u32, printer: &str, from: &str) -> Result<String, String> {
+        let result = self.run(project, copies, printer, from, &print::printers());
+        let (ok, message, labels) = match &result {
+            Ok(m) => (true, m.clone(), crate::print_plan::totals(project, &every_page(project)).1 * copies as usize),
+            Err(cut) => (false, cut.message.clone(), cut.labels),
+        };
+        let _ = self.done.send(Printed { name: project.name.clone(), from: from.into(), printer: printer.into(), ok, message, labels });
+        self.repaint();
+        result.map_err(|cut| cut.message)
+    }
+
+    fn run(&self, project: &Project, copies: u32, printer: &str, from: &str, printers: &[PrinterInfo]) -> Result<String, super::print_dialog::CutShort> {
+        let mut project = project.clone();
+        project.normalize();
+        project.validate()?;
+        let selected = relay::Selection { pages: every_page(&project), copies, alignment: false };
+        selected.check_bounds(&project)?;
+        if let Some(problem) = crate::print_plan::problem(&project, &selected.pages) {
+            return Err(problem.into());
+        }
+        let profiles = self.profiles.lock().map(|p| p.clone()).unwrap_or_default();
+        print_here(&project, selected, printer, from, printers, &profiles, &self.font)
+    }
+}
+
+fn every_page(project: &Project) -> Vec<usize> {
+    (0..project.records().div_ceil(project.grid.count().max(1)).max(1)).collect()
 }
 
 /// The account's other devices and their printers, refreshed in the background while
@@ -462,6 +518,44 @@ mod tests {
             status: 0,
             jobs: 0,
             is_default: false,
+        }
+    }
+
+    /// Every row of a table reaches the printer with that printer's settings, and what cannot
+    /// print says so before anything is sent.
+    #[test]
+    fn an_edition_prints_a_table_without_the_print_panel() {
+        use crate::model::{Element, Kind};
+        use std::io::Read;
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
+        let got = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            server.accept().unwrap().0.read_to_end(&mut bytes).unwrap();
+            String::from_utf8_lossy(&bytes).into_owned()
+        });
+        let profile = Profile { language: print::Language::Tspl, dpi: 203, ..Default::default() };
+        let (done, _rx) = mpsc::channel();
+        let printing = LocalPrint {
+            profiles: Arc::new(Mutex::new([("Shelf".to_string(), profile)].into())),
+            font: crate::render::load_font().unwrap(),
+            done,
+            ctx: Default::default(),
+        };
+        let printers = [printer("Shelf", "Direct", &format!("tcp://127.0.0.1:{port}"))];
+        let mut p = Project { width: 40., height: 20., copies_column: Some("Qty".into()), ..Default::default() };
+        p.elements = vec![Element::new(Kind::Text, "{{Name}}", 2., 2., 30., 8.)];
+        let mut rows = |csv: &str| p.data = Some(Arc::new(crate::data::parse_csv_bytes("o.csv".into(), csv.as_bytes()).unwrap()));
+        rows("Name,Qty\nTea,2\nSalt,0\nRice,1\n");
+        let table = p.clone();
+        let sent = printing.run(&table, 1, "Shelf", "a dropped file", &printers).unwrap();
+        assert!(sent.starts_with("Sent 3 labels to Shelf"), "{sent}");
+        assert_eq!(got.join().unwrap().matches("\nPRINT ").count(), 3, "two of the first row, one of the last");
+        let mut p = table;
+        for (csv, printer, why) in [("Name,Qty\nTea,some\n", "Shelf", "“some”"), ("Title\nTea\n", "Shelf", "Name"), ("Name\nTea\n", "Gone", "Gone is not set up")] {
+            p.data = Some(Arc::new(crate::data::parse_csv_bytes("o.csv".into(), csv.as_bytes()).unwrap()));
+            let cut = printing.run(&p, 1, printer, "a dropped file", &printers).unwrap_err();
+            assert!(cut.labels == 0 && cut.message.contains(why), "{}", cut.message);
         }
     }
 

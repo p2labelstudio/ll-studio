@@ -106,12 +106,6 @@ fn folder() -> std::path::PathBuf {
     crate::sync::desktop_folder()
 }
 
-fn device_name() -> String {
-    std::env::var("COMPUTERNAME")
-        .map(|n| format!("PC {n}"))
-        .unwrap_or_else(|_| "Windows PC".into())
-}
-
 fn ago(ms: u64) -> String {
     if ms == 0 {
         return "never".into();
@@ -384,7 +378,7 @@ impl CloudPanel {
             if ui.add_enabled(ready, egui::Button::new("Set password and sign in")).clicked() {
                 let (email, code, password) = (self.email.trim().to_string(), self.reset_code.trim().to_string(), self.password.clone());
                 self.spawn("Signing in…", ctx, move |cloud| {
-                    let done = cloud.reset_password(&UreqHttp, &email, &code, &password, &device_name());
+                    let done = cloud.reset_password(&UreqHttp, &email, &code, &password, &crate::sync::device_name());
                     Done::Account(done.map(|_| "Password changed. Signed in.".to_string()))
                 });
             }
@@ -604,7 +598,7 @@ impl CloudPanel {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
-        let body = json!({ "name": label, "printer": printer, "labels": labels.max(1), "copies": 1, "time": now, "device": device_name(), "template": template.unwrap_or("") });
+        let body = json!({ "name": label, "printer": printer, "labels": labels.max(1), "copies": 1, "time": now, "device": crate::sync::device_name(), "template": template.unwrap_or("") });
         self.waiting.push((format!("h{now}"), body));
         if !self.busy() {
             self.refresh();
@@ -832,7 +826,7 @@ impl CloudPanel {
         let ctx = ui.ctx().clone();
         // Google signs in to LL Studio Cloud accounts only.
         if self.reset.is_none() && !self.own_server {
-            match self.google.ui(ui, &self.cloud, &self.service, &device_name()) {
+            match self.google.ui(ui, &self.cloud, &self.service, &crate::sync::device_name()) {
                 Some(super::google::Outcome::Done(text)) => {
                     self.signed_in_elsewhere(&ctx, library);
                     self.note = Some((text, false));
@@ -882,7 +876,7 @@ impl CloudPanel {
             self.spawn("Signing in…", &ctx, move |cloud| {
                 Done::Account(
                     cloud
-                        .sign_up_as(&UreqHttp, &email, &password, &device_name(), create, &name, &company)
+                        .sign_up_as(&UreqHttp, &email, &password, &crate::sync::device_name(), create, &name, &company)
                         .map(|_| {
                             if create {
                                 "Account created".to_string()

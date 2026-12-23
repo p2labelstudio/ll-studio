@@ -353,11 +353,10 @@ impl App {
         app.cloud.share = Some(app.print.share.clone());
         if !cfg!(test) {
             app.print.share_profiles();
-            app.hosted = Some(relay::start_host(
-                app.print.shared_profiles.clone(),
-                app.print.share.clone(),
-                app.font.clone(),
-            ));
+            let (done, hosted) = std::sync::mpsc::channel();
+            app.hosted = Some(hosted);
+            relay::start_host(app.print.shared_profiles.clone(), app.print.share.clone(), app.font.clone(), done.clone());
+            app.ext.start(ext::LocalPrint { profiles: app.print.shared_profiles.clone(), font: app.font.clone(), done, ctx: cc.egui_ctx.clone() });
             app.tray = tray::Tray::new(&cc.egui_ctx, share);
         }
         if let Some(path) = open {
@@ -2161,19 +2160,15 @@ impl eframe::App for App {
         // The print panel follows the plan, and opens it after a limit.
         self.print.remote_allowed = self.cloud.plan().remote_printing;
         self.print.can_bill = self.cloud.plan().can_bill;
+        self.print.can_add_station = self.cloud.plan().takes_stations();
         if let Some(request) = self.print.take_plan_request() {
             let handle = self.cloud.handle();
             match request {
                 print_dialog::PlanRequest::Usage => self.plans.show_tab(plan_ui::Tab::Plan),
-                print_dialog::PlanRequest::AddPrinter => {
+                print_dialog::PlanRequest::AddStation => {
                     self.plans.show_tab(plan_ui::Tab::Plan);
-                    let purpose = if matches!(self.cloud.plan().id.as_str(), "team" | "business") {
-                        "printer"
-                    } else {
-                        "upgrade"
-                    };
                     let cx = ext_cx(&self.cloud, ctx, &handle);
-                    self.ext.open_billing(purpose, None, &cx);
+                    self.ext.open_billing("station", None, &cx);
                 }
                 print_dialog::PlanRequest::Upgrade => {
                     self.plans.show_tab(plan_ui::Tab::Plan);

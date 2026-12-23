@@ -7,10 +7,10 @@ export const metadata = articleMetadata(slug);
 const rows: [what: string, ours: string, theirs: string][] = [
   [
     "Lowest paid price, US list",
-    "Solo: $90 a year, or $12 month to month. 2 printers, 1 editor.",
+    "Solo: $90 a year, or $12 month to month. 1 editor, one computer or phone that prints, unlimited printers.",
     "Starter: from $199 a year. 1 user. Annual agreements only.",
   ],
-  ["Free use", "Free plan: 1 printer, 3 templates. Community edition on your own server.", "30-day trial."],
+  ["Free use", "Free plan: one computer or phone that prints, unlimited printers, 3 templates. Community edition on your own server.", "30-day trial."],
   ["Designing labels", "Windows, Linux and Android.", "Windows."],
   [
     "Data",
@@ -18,7 +18,7 @@ const rows: [what: string, ours: string, theirs: string][] = [
     "Excel and CSV, plus more than 20 ready-made data source connections in higher editions.",
   ],
   ["RFID encoding", "No.", "Yes, from Professional."],
-  ["Integrations", "API on Business and Enterprise, still rolling out.", "REST API, file drop and more, from Automation."],
+  ["Integrations", "Print API, webhooks and file drop on Business and Enterprise.", "REST API, file drop and more, from Automation."],
   ["Source code", "Community edition is open source. You can run the server yourself.", "Closed."],
 ];
 
@@ -66,8 +66,8 @@ export default function Post() {
           <b>RFID and smart labels.</b> If you encode RFID tags, choose BarTender. LL Studio does not do it.
         </li>
         <li>
-          <b>Deep integration.</b> If labels must be triggered by an ERP or warehouse system today, BarTender’s Automation edition
-          is built for that. Our API is still rolling out.
+          <b>Deep integration.</b> LL Studio prints from a web request or from a file your ERP saves in a folder (<Link href="/docs/automation">how</Link>). BarTender’s
+          Automation edition goes further, with more triggers and ready-made connections to business systems.
         </li>
         <li>
           <b>Regulated work.</b> Its Enterprise edition offers detailed security, permissions and audit trails for industries that
@@ -76,16 +76,13 @@ export default function Post() {
         <li>
           <b>Track record.</b> It has been in use for many years, so resellers, consultants and ready answers are easy to find.
         </li>
-        <li>
-          <b>One person, many printers.</b> Its workstation licence lets a single user on one PC print to unlimited printers. Our
-          plans count printers.
-        </li>
       </ul>
 
       <h2>Where LL Studio is better</h2>
       <ul>
         <li>
-          <b>Cost for a small shop.</b> There is a free plan, and the first paid plan is $90 a year.
+          <b>Cost for a small shop.</b> There is a free plan, and the first paid plan is $90 a year. Neither limits how many
+          printers you use.
         </li>
         <li>
           <b>Printing from any device.</b> Press Print on a phone and the label comes out of the printer on another computer.{" "}
@@ -111,7 +108,7 @@ export default function Post() {
 
       <h2>Which should you pick?</h2>
       <p>
-        Pick BarTender if you need RFID, integration with business systems now, or formal compliance controls, and the fees fit
+        Pick BarTender if you need RFID, ready-made connections to large business systems, or formal compliance controls, and the fees fit
         your budget. Pick LL Studio if you design labels, fill them from a sheet or database and print them, and you would like to
         do that from any device without paying much for it. Not sure? <Link href="/download">Try LL Studio</Link> with your own
         files: every new account gets 14 days of the Business plan, no card needed.
