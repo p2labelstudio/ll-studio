@@ -24,8 +24,8 @@ android {
         applicationId = "com.p2label.llstudio"
         minSdk = 26
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.10.1"
+        versionCode = 16
+        versionName = "0.11.0"
         // Where suggestions and problem reports are sent.
         buildConfigField("String", "SUPPORT_EMAIL", "\"support@p2label.com\"")
         // Builds from p2label.com and GitHub update themselves; a Play build leaves that to the store.
