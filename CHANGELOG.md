@@ -7,6 +7,12 @@ section into the release.
 
 ## Unreleased
 
+## 0.10.1 (2026-12-23)
+Long runs print steadily and can be stopped, and the app warns before a label is wasted: 0.10.0 for every edition.
+
+- **The community edition** gets the changes of 0.10.0 with this version.
+- **Activity and print log** use the whole width of the window, and say “10 labels” in plain words (official edition).
+
 ## 0.10.0 (2026-12-23)
 Long runs print steadily and can be stopped, and the app warns before a label is wasted.
 
