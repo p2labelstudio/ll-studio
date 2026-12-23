@@ -1510,7 +1510,7 @@ mod audit_2026_12 {
 
     fn table(headers: &[&str], rows: &[&[&str]]) -> crate::data::DataSource {
         let texts = |r: &[&str]| r.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        crate::data::DataSource { source_rows: vec![], name: "t.xlsx".into(), sheet: "S".into(), headers: texts(headers), rows: rows.iter().map(|r| texts(r)).collect() }
+        crate::data::DataSource { source_rows: vec![], exact: Vec::new(), name: "t.xlsx".into(), sheet: "S".into(), headers: texts(headers), rows: rows.iter().map(|r| texts(r)).collect() }
     }
 
     fn printing(p: Project) -> Harness<'static, App> {
@@ -1753,7 +1753,7 @@ fn frame_times() {
     println!("400 labels stored: {:?} each", t.elapsed() / 400);
     h.state_mut().start.open = false;
     let rows = (0..5000).map(|i| vec![format!("Item {i}"), format!("{i:08}"), "12.50".into()]).collect();
-    h.state_mut().doc.project.data = Some(std::sync::Arc::new(crate::data::DataSource { source_rows: Vec::new(), name: "Items".into(), sheet: String::new(), headers: vec!["Name".into(), "Code".into(), "Price".into()], rows }));
+    h.state_mut().doc.project.data = Some(std::sync::Arc::new(crate::data::DataSource { source_rows: Vec::new(), exact: Vec::new(), name: "Items".into(), sheet: String::new(), headers: vec!["Name".into(), "Code".into(), "Price".into()], rows }));
     h.state_mut().doc.project.elements = vec![
         Element::new(Kind::Text, "{{Name}}", 2., 2., 40., 6.),
         Element::new(Kind::Barcode, "{{Code}}", 2., 10., 40., 12.),

@@ -1798,6 +1798,10 @@ impl eframe::App for App {
             self.pace.frame();
         }
         self.started_again(ctx);
+        if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
+            // The printer's settings may have been changed in Windows meanwhile.
+            self.print.look_again();
+        }
         let mut actions = Vec::new();
         self.tray(ctx, frame);
         if !self.maximized {

@@ -123,7 +123,12 @@ fn unreadable(project: &Project, pages: &[usize]) -> Option<String> {
         .map(|(row, cell)| {
             // Ticked rows are a sheet of their own: name the record as the person sees it.
             let record = project.data.as_ref().and_then(|d| d.source_rows.get(row)).copied().unwrap_or(row) + 1;
-            format!("Record {record} has “{cell}” under {column}. Use a whole number there, or leave it blank to skip the record")
+            // A sheet can show 2.5 as 3: say so, or nobody finds it there.
+            let shown = project.data.as_ref().and_then(|d| {
+                let c = d.headers.iter().position(|h| h == column).or_else(|| d.headers.iter().position(|h| h.eq_ignore_ascii_case(column)))?;
+                d.number_behind(row, c).map(|_| format!(" (the sheet shows “{}”)", d.rows[row][c]))
+            }).unwrap_or_default();
+            format!("Record {record} has “{cell}” under {column}{shown}. Use a whole number there, or leave it blank to skip the record")
         })
 }
 
@@ -191,6 +196,7 @@ mod tests {
         p.copies_column = Some("qty".into());
         p.data = Some(Arc::new(DataSource {
             source_rows: vec![],
+            exact: Vec::new(),
             name: "s".into(),
             sheet: String::new(),
             headers: vec!["Name".into(), "Qty".into()],

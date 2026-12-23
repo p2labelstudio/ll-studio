@@ -356,7 +356,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
             }
             // Stays until the next print, so nobody prints the same labels twice by mistake.
             s.cutShort?.let { Text(it, color = if (it.startsWith("The last print failed")) pal.danger else pal.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp)) }
-            val total = labels * s.copies
+            val total = labels.toLong() * s.copies
             Button(
                 // Without a printer this is the way to one, and says so.
                 onClick = { if (p == null) s.screen = Screen.Printers else s.print() },
@@ -375,7 +375,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                         Text(if (p == null) T("Add a printer") else if (labels == 0 && problem == null) "The quantity is 0 for this" else what, fontWeight = FontWeight.SemiBold)
                         if (p != null && (s.copies > 1 || labels > 1)) {
                             Text(
-                                (if (s.copies > 1) "${s.copies} copies each · " else "") + "$total label${if (total == 1) "" else "s"} in all",
+                                (if (s.copies > 1) "${s.copies} copies each · " else "") + "$total label${if (total == 1L) "" else "s"} in all",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.85f),
                             )

@@ -289,6 +289,7 @@ impl Engine {
                         return Err("Choose at least one column".into());
                     }
                     source.headers = at.iter().map(|i| source.headers[*i].clone()).collect();
+                    source.exact.retain(|e| source.headers.contains(&e.column));
                     source.rows = source.rows.iter().map(|r| at.iter().map(|i| r.get(*i).cloned().unwrap_or_default()).collect()).collect();
                 }
                 source.validate()?;
@@ -306,13 +307,14 @@ impl Engine {
             // with its main values (the record list).
             "find_records" => Ok(find_records(&self.doc()?.project, text(args, "query"))),
             // The attached data as a document, to keep in the data-file list.
-            "data_export" => Ok(self.doc()?.project.data.as_ref().map_or(Value::Null, |d| json!({ "name": d.name, "sheet": d.sheet, "headers": d.headers, "rows": d.rows }))),
+            "data_export" => Ok(self.doc()?.project.data.as_ref().map_or(Value::Null, |d| json!({ "name": d.name, "sheet": d.sheet, "headers": d.headers, "rows": d.rows, "exact": d.exact }))),
             // Attaches a kept data file (the document `data_export` made).
             "data_attach_value" => {
                 let v = &args["data"];
                 let strings = |v: &Value| v.as_array().map(|a| a.iter().map(|c| c.as_str().unwrap_or("").to_string()).collect::<Vec<_>>()).unwrap_or_default();
                 let source = data::DataSource {
                     source_rows: Vec::new(),
+                    exact: serde_json::from_value(v["exact"].clone()).unwrap_or_default(),
                     name: v["name"].as_str().unwrap_or("Data").to_string(),
                     sheet: v["sheet"].as_str().unwrap_or("").to_string(),
                     headers: strings(&v["headers"]),
@@ -509,6 +511,8 @@ impl Engine {
             "jpg" => "jpg",
             _ => return Err(format!("Cannot export as {kind}")),
         };
+        // All with the moment the export began, like a print.
+        let _clock = label_studio::clock::stop_at(label_studio::clock::now());
         let mut out = Vec::new();
         for (i, &page) in pages.iter().enumerate() {
             let img = render::render_preview_row(project, Calibration::default(), 300., &self.font, false, page)

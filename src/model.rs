@@ -863,6 +863,10 @@ impl Project {
         let Some(i) = find(|a, b| a == b).or_else(|| find(|a, b| a.eq_ignore_ascii_case(b))) else {
             return Ok(1);
         };
+        // What the sheet hides behind a rounded number is not a quantity.
+        if let Some(number) = data.number_behind(row, i) {
+            return Err(number);
+        }
         let cell = data.rows.get(row).and_then(|r| r.get(i)).map_or("", String::as_str);
         quantity(cell).ok_or(cell)
     }

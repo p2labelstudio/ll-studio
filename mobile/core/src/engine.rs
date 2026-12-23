@@ -362,10 +362,10 @@ impl Engine {
             p.height = (v as f32).clamp(5., 1000.);
         }
         if let Some(v) = f("columns") {
-            p.grid.columns = (v as u8).clamp(1, 20);
+            p.grid.columns = (v as u8).clamp(1, 10);
         }
         if let Some(v) = f("rows") {
-            p.grid.rows = (v as u8).clamp(1, 20);
+            p.grid.rows = (v as u8).clamp(1, 10);
         }
         if let Some(v) = f("darkness") {
             p.print_darkness = (v as u8).clamp(1, 15);

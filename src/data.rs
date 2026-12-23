@@ -10,8 +10,57 @@ pub struct DataSource {
     pub sheet: String,
     pub headers: Vec<String>,
     pub rows: Vec<Vec<String>>,
+    /// Numbers the sheet shows as another, whole one (2.5 formatted without decimals shows
+    /// as 3), in the order of their rows. Labels print what the sheet shows; as a quantity
+    /// it would be wrong without anybody seeing it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exact: Vec<Exact>,
 }
+
+/// The number behind a cell whose text is another one.
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+pub struct Exact {
+    /// The record in the whole sheet, from 0.
+    pub row: usize,
+    pub column: String,
+    pub shown: String,
+    pub number: String,
+}
+
 impl DataSource {
+    /// The number behind this cell, when the sheet shows another one.
+    pub fn number_behind(&self, row: usize, column: usize) -> Option<&str> {
+        let (cell, header) = (self.rows.get(row)?.get(column)?, self.headers.get(column)?);
+        let row = self.source_rows.get(row).copied().unwrap_or(row);
+        let first = self.exact.partition_point(|e| e.row < row);
+        self.exact[first..].iter().take_while(|e| e.row == row).find(|e| e.column == *header && e.shown == *cell).map(|e| e.number.as_str())
+    }
+
+    /// The same numbers for a copy of the table without its empty rows, like a CSV file.
+    pub fn exact_numbers(&self) -> Vec<Exact> {
+        if self.exact.is_empty() {
+            return Vec::new();
+        }
+        let filled = (0..self.rows.len()).filter(|r| self.rows[*r].iter().any(|v| !v.trim().is_empty()));
+        filled
+            .enumerate()
+            .flat_map(|(row, r)| {
+                (0..self.headers.len()).filter_map(move |c| {
+                    let number = self.number_behind(r, c)?.to_string();
+                    Some(Exact { row, column: self.headers[c].clone(), shown: self.rows[r][c].clone(), number })
+                })
+            })
+            .collect()
+    }
+
+    /// Types a value into a cell: from now on it is what it says.
+    pub fn set_cell(&mut self, row: usize, column: usize, value: String) {
+        let record = self.source_rows.get(row).copied().unwrap_or(row);
+        let header = self.headers[column].clone();
+        self.exact.retain(|e| e.row != record || e.column != header);
+        self.rows[row][column] = value;
+    }
+
     pub fn count(&self) -> usize {
         self.rows.len()
     }
@@ -358,6 +407,7 @@ mod selected_record_tests {
             sheet: "Data".into(),
             headers: vec!["Code".into()],
             rows: vec![vec!["A".into()], vec!["B".into()]],
+            exact: vec![],
         };
         assert_eq!(
             source
@@ -398,13 +448,20 @@ fn column_name(headers: &[String], i: usize) -> String {
     (2..).map(|n| format!("{plain} {n}")).find(|name| !taken(name)).unwrap_or(plain)
 }
 
-fn table(
+fn table(name: String, sheet: String, first: usize, headers: Vec<String>, rows: Vec<Vec<String>>) -> Result<DataSource, String> {
+    table_of_numbers(name, sheet, first, headers, rows, Vec::new())
+}
+
+/// `numbers` are the cells that show another number than they hold: row, column and the
+/// number. Rows without anything in them must be gone already when there are any.
+fn table_of_numbers(
     name: String,
     sheet: String,
     // The sheet's column the first header is in: columns without a name are called by letter.
     first: usize,
     mut headers: Vec<String>,
     mut rows: Vec<Vec<String>>,
+    numbers: Vec<(usize, usize, f64)>,
 ) -> Result<DataSource, String> {
     // Rows with nothing in them would print blank labels.
     rows.retain(|r| r.iter().any(|v| !v.trim().is_empty()));
@@ -424,6 +481,11 @@ fn table(
             headers[i] = column_name(&headers, i);
         }
     }
+    let exact = numbers
+        .into_iter()
+        .filter(|(_, c, _)| keep.get(*c) == Some(&true))
+        .map(|(row, c, number)| Exact { row, column: headers[c].clone(), shown: rows[row][c].clone(), number: number.to_string() })
+        .collect();
     if keep.contains(&false) {
         let kept = |row: Vec<String>| row.into_iter().zip(&keep).filter(|(_, k)| **k).map(|(v, _)| v).collect();
         headers = kept(headers);
@@ -447,6 +509,7 @@ fn table(
         sheet,
         headers,
         rows,
+        exact,
     };
     source.validate()?;
     Ok(source)
@@ -674,17 +737,26 @@ pub fn load(path: &Path, sheet: usize) -> Result<DataSource, String> {
         .map(|(c, v)| shown(0, c, v).trim().to_owned())
         .collect::<Vec<_>>();
     let mut rows: Vec<Vec<String>> = vec![];
+    let mut numbers = Vec::new();
     for (r, row) in iter {
         let values: Vec<String> = row.iter().enumerate().map(|(c, v)| shown(r, c, v)).collect();
         if values.iter().all(|v| v.trim().is_empty()) {
             continue;
+        }
+        for (c, (cell, shown)) in row.iter().zip(&values).enumerate() {
+            if let calamine::Data::Int(_) | calamine::Data::Float(_) = cell {
+                let number = calamine::DataType::as_f64(cell).unwrap_or_default();
+                if crate::model::quantity(shown).is_some_and(|q| (f64::from(q) - number).abs() > 1e-6) {
+                    numbers.push((rows.len(), c, number));
+                }
+            }
         }
         rows.push(values);
         if rows.len() > 10_000 {
             return Err("Data limit is 10,000 rows".into());
         }
     }
-    table(
+    table_of_numbers(
         path.file_name()
             .unwrap_or_default()
             .to_string_lossy()
@@ -693,11 +765,65 @@ pub fn load(path: &Path, sheet: usize) -> Result<DataSource, String> {
         left as usize,
         headers,
         rows,
+        numbers,
     )
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A quantity of 2.5 in a cell formatted without decimals shows as 3, one of 0.4 as 0.
+    #[test]
+    fn a_number_hidden_by_its_format_is_no_quantity() {
+        use std::io::Write;
+        let path = std::env::temp_dir().join(format!("ll-hidden-{}.xlsx", std::process::id()));
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        let cell = |at: &str, n: &str| format!(r#"<c r="{at}" s="1"><v>{n}</v></c>"#);
+        let text = |at: &str, s: &str| format!(r#"<c r="{at}" t="inlineStr"><is><t>{s}</t></is></c>"#);
+        let rows = [
+            text("A1", "Name") + &text("C1", "Qty"),
+            text("A2", "Tea") + &cell("C2", "3"),
+            text("A3", "Salt") + &cell("C3", "2.5"),
+            text("A4", "Rice") + &cell("C4", "0.4"),
+        ];
+        let sheet = rows.iter().enumerate().map(|(i, r)| format!(r#"<row r="{}">{r}</row>"#, i + 1)).collect::<String>();
+        for (name, xml) in [
+            ("[Content_Types].xml", r#"<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>"#.to_string()),
+            ("_rels/.rels", r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#.into()),
+            ("xl/workbook.xml", r#"<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Stock" sheetId="1" r:id="rId1"/></sheets></workbook>"#.into()),
+            ("xl/_rels/workbook.xml.rels", r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#.into()),
+            ("xl/styles.xml", r#"<?xml version="1.0"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="1" applyNumberFormat="1"/></cellXfs></styleSheet>"#.into()),
+            ("xl/worksheets/sheet1.xml", format!(r#"<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{sheet}</sheetData></worksheet>"#)),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(xml.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        let data = load(&path, 0).unwrap();
+        let _ = std::fs::remove_file(&path);
+        // Labels print what the sheet shows.
+        assert_eq!(data.headers, ["Name", "Qty"]);
+        assert_eq!(data.rows.iter().map(|r| r[1].as_str()).collect::<Vec<_>>(), ["3", "3", "0"]);
+        let mut p = crate::model::Project { copies_column: Some("Qty".into()), data: Some(std::sync::Arc::new(data)), ..Default::default() };
+        assert_eq!((p.copies_of(0), p.copies_of(1), p.copies_of(2)), (Ok(3), Err("2.5"), Err("0.4")));
+        assert!(crate::print_plan::problem(&p, &[0, 1, 2]).unwrap().contains("Record 2 has “2.5” under Qty (the sheet shows “3”)."));
+        // The same after saving the label, and for ticked records.
+        let saved: crate::model::Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(saved.copies_of(1), Err("2.5"));
+        let mut ticked = (**p.data.as_ref().unwrap()).clone();
+        (ticked.rows, ticked.source_rows) = (vec![ticked.rows[2].clone()], vec![2]);
+        assert_eq!(crate::model::Project { data: Some(std::sync::Arc::new(ticked)), ..p.clone() }.copies_of(0), Err("0.4"));
+        // The same in a Weida file, also after an empty row that such a file leaves out.
+        let mut gap = (**p.data.as_ref().unwrap()).clone();
+        gap.rows.insert(1, vec![String::new(); 2]);
+        gap.source_rows = vec![0, 9, 1, 2];
+        let weida = crate::formats::wdfx::to_xml(&crate::model::Project { data: Some(std::sync::Arc::new(gap)), ..p.clone() }, "Stock").unwrap();
+        let weida = crate::formats::wdfx::parse(&weida).unwrap().project;
+        assert_eq!((weida.copies_of(0), weida.copies_of(1), weida.copies_of(2)), (Ok(3), Err("2.5"), Err("0.4")));
+        // Typed by hand it is what it says.
+        std::sync::Arc::make_mut(p.data.as_mut().unwrap()).set_cell(1, 1, "3".into());
+        assert_eq!(p.copies_of(1), Ok(3));
+    }
+
     #[test]
     fn a_column_named_like_a_placeholder_keeps_its_own_values() {
         let d = parse_csv_bytes("t.csv".into(), b"date,SKU,#,ask:Batch,Date 2,time\n31/03/2027,A1,7,B9,x,10:30\n").unwrap();

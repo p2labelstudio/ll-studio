@@ -811,6 +811,7 @@ mod tests {
         )];
         p.data = Some(std::sync::Arc::new(crate::data::DataSource {
             source_rows: Vec::new(),
+            exact: Vec::new(),
             name: "stock.csv".into(),
             sheet: String::new(),
             headers: vec!["SKU".into()],

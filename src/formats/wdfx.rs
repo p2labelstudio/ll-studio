@@ -154,10 +154,9 @@ pub fn parse(xml: &str) -> Result<Imported, String> {
         let raw = STANDARD
             .decode(encoded.trim())
             .map_err(|e| format!("WDFX data: {e}"))?;
-        project.data = Some(std::sync::Arc::new(data::parse_csv_bytes(
-            name.to_owned(),
-            &raw,
-        )?));
+        let mut table = data::parse_csv_bytes(name.to_owned(), &raw)?;
+        table.exact = serde_json::from_str(&field(root, "labelStudioExactNumbers")).unwrap_or_default();
+        project.data = Some(std::sync::Arc::new(table));
     }
     for (index, node) in pages[0]
         .children()
@@ -373,6 +372,9 @@ pub fn to_xml(project: &Project, label_name: &str) -> Result<String, String> {
     }
     if let Some(column) = &project.copies_column {
         set(&mut root, "labelStudioCopiesColumn", column);
+    }
+    if let Some(exact) = project.data.as_ref().map(|d| d.exact_numbers()).filter(|e| !e.is_empty()) {
+        set(&mut root, "labelStudioExactNumbers", serde_json::to_string(&exact).map_err(|e| e.to_string())?);
     }
     if project.edit_each {
         set(&mut root, "labelStudioEditEach", true);
@@ -693,6 +695,7 @@ mod tests {
             .insert("btNativeBase".into(), "x".repeat(1000));
         project.data = Some(std::sync::Arc::new(data::DataSource {
             source_rows: Vec::new(),
+            exact: Vec::new(),
             name: "items.csv".into(),
             sheet: "Sheet1".into(),
             headers: vec!["URL".into()],
