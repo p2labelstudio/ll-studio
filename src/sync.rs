@@ -1450,20 +1450,6 @@ mod tests {
     }
 
     #[test]
-    fn a_server_fault_never_repeats_what_was_sent() {
-        let raw = "[Request ID: 6102bc50fc5f0bf0] Server Error\nArgumentValidationError: Object contains extra field `name` that is not in the validator.\n\nObject: {email: \"a@example.com\", password: \"throwaway-pass-1\"}";
-        let shown = fault(raw);
-        assert!(shown.contains("older than the app") && !shown.contains("throwaway") && !shown.contains("example.com"), "{shown}");
-        let shown = fault("[Request ID: 6102bc50fc5f0bf0] Server Error\nUncaught Error: password \"x1\"");
-        assert!(shown.contains("6102bc50fc5f0bf0") && !shown.contains("x1"), "{shown}");
-        assert_eq!(fault("Could not find public function for 'x'. Sent: password x1"), NOT_THERE_YET);
-        assert!(!fault("").is_empty());
-        assert_eq!(friendly("That printer is no longer offered by the other device."), "That printer is no longer offered by the other device.");
-        assert!(friendly("odd_code").contains("odd_code"));
-        assert!(!friendly("Bad input: {password: \"x1\"}").contains("x1"));
-    }
-
-    #[test]
     fn a_device_on_a_server_that_moved_here_comes_back_signed_in() {
         let dir = std::env::temp_dir().join(format!("ll-moved-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

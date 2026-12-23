@@ -1870,8 +1870,6 @@ impl eframe::App for App {
                 if let Some(table) = self.doc.project.data.clone().filter(|_| same) {
                     self.cloud.keep_data(&table);
                 }
-                // Another label may have been opened meanwhile.
-                let same = self.print.job_name == self.doc.project.name;
                 self.cloud.record_print(
                     &self.print.job_name,
                     &printer,

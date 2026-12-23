@@ -32,23 +32,6 @@ Long runs print steadily and can be stopped, and the app warns before a label is
 - **Zebra cutters** cut after every so many labels, also when you print several copies of each.
 - **Printer files** hold as many labels as you like, and picture exports no longer fill the memory.
 
-## 0.10.0 (2026-12-23)
-Long runs print steadily and can be stopped, and the app warns before a label is wasted.
-
-- **A look before you print.** The print panel says when text runs off the label, a code is too close to the edge or to something else, or its bars are too fine to scan. Click the warning to go to the object. It looks at the resolution of your printer and never stops a print.
-- **Long runs go out in parts,** on the PC and the phone. Thousands of labels need no more memory than a few dozen, and the whole run is checked before the first label prints.
-- **Stop on the phone.** A long print can be stopped between parts. The app says how many labels were sent, and only those are counted. The count stays on the print page until the next print; after a print that failed on the way, it reminds you to check the printer first. Editing the label while it prints, or opening another, no longer changes the labels still to come.
-- **One date for the whole print.** Dates and times are those of the moment the print began, also when it runs past midnight.
-- **A print that breaks off on the PC** says at least how many labels went out, and notes them in the history. It now also notices when a network printer drops the connection halfway.
-- **Prints take turns.** A print from another device waits until the one under way is done, so the two never mix.
-- **Copies start at 1 for every label you open** on the phone, as on the PC. The number of the last label no longer carries over.
-- **Zebra printers get much smaller jobs,** so labels start sooner over Bluetooth and slow networks. If a printer prints rubbish from them, turn on “Plain picture data” in its settings, or “Reliable sending” on the phone.
-- **Ready-made labels with bars that scan.** Eighteen of them, mostly small jewellery and price labels, had bars too fine for an ordinary 203 dpi printer. QR codes on them now keep the full white margin the standard asks for.
-- **A server’s own error text is no longer shown.** With a server older than the app, it could repeat what you had just typed. You now see what to do instead.
-- **The print history on the PC** now notes how many labels each print made, not always one.
-- **Zebra cutters** cut after every so many labels, also when you print several copies of each.
-- **Printer files** hold as many labels as you like, and picture exports no longer fill the memory.
-
 ## 0.9.8 (2026-12-23)
 A guide that walks you through the real screens, and a clearer app on small windows and with large text.
 
