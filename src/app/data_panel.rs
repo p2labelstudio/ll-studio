@@ -148,6 +148,7 @@ impl DataPanel {
                                 };
                                 let table = data::DataSource {
                                     source_rows: Vec::new(),
+                                    exact: serde_json::from_value(body["exact"].clone()).unwrap_or_default(),
                                     name: body["name"].as_str().unwrap_or("Data").to_string(),
                                     sheet: body["sheet"].as_str().unwrap_or("").to_string(),
                                     headers: strings(&body["headers"]),
@@ -411,7 +412,7 @@ impl DataPanel {
                             .changed()
                         {
                             if let Some(data) = doc.edit().data.as_mut() {
-                                Arc::make_mut(data).rows[r][c] = value;
+                                Arc::make_mut(data).set_cell(r, c, value);
                             }
                         }
                         ui.end_row();
@@ -470,6 +471,7 @@ pub fn create_manual(doc: &mut Document) {
     doc.apply(|p| {
         p.data = Some(Arc::new(data::DataSource {
             source_rows: Vec::new(),
+            exact: Vec::new(),
             name: "Manual entry".into(),
             sheet: "Typed values".into(),
             rows: vec![vec![String::new(); headers.len()]],

@@ -73,6 +73,16 @@ import org.json.JSONObject
 import java.text.DateFormat
 import java.util.Date
 
+/** The app's page in the Play Store app, where people rate it; its web page without one. */
+private fun ratePlay(context: android.content.Context, openUrl: (String) -> Unit) {
+    val page = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${context.packageName}")).setPackage("com.android.vending").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+        context.startActivity(page)
+    } catch (_: android.content.ActivityNotFoundException) {
+        openUrl("https://play.google.com/store/apps/details?id=${context.packageName}")
+    }
+}
+
 /** Where people who like LL Studio can review it. */
 private const val REVIEW_URL = "https://www.g2.com/products/ll-studio/take_survey"
 
@@ -164,7 +174,11 @@ fun SettingsTab(s: AppState) {
         Group("Help and feedback") {
             ChoiceRow(R.drawable.ic_wand_sparkles, "Show the guide again", "A short walk through the real screens: new label, text, save, print") { s.restartTour() }
             ChoiceRow(R.drawable.ic_message_square_text, "Suggestions and problems", "Tell us what to add or fix") { feedback = true }
-            ChoiceRow(R.drawable.ic_star, "Rate LL Studio", "Write a short review on G2") { s.openUrl(REVIEW_URL) }
+            if (BuildConfig.PLAY_STORE) {
+                ChoiceRow(R.drawable.ic_star, "Rate LL Studio", "Give it stars on Google Play") { ratePlay(context) { s.openUrl(it) } }
+            } else {
+                ChoiceRow(R.drawable.ic_star, "Rate LL Studio", "Write a short review on G2") { s.openUrl(REVIEW_URL) }
+            }
             ChoiceRow(R.drawable.ic_info, T("About"), "Version ${BuildConfig.VERSION_NAME}", trailing = { Chevron() }) { s.screen = Screen.About }
         }
         // What the app may use right now.

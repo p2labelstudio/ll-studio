@@ -32,6 +32,8 @@ pub fn export(
         return Err("Export 1–100 pages at a time".into());
     }
     let pages = end - start + 1;
+    // Every page carries the moment the export began, like a print.
+    let _clock = crate::clock::stop_at(crate::clock::now());
     let mut pdf = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
     let mut offsets = vec![0usize; 3 + pages * 3];
     fn object(

@@ -350,6 +350,12 @@ impl PrintDialog {
         self.take_printers();
     }
 
+    /// Looks at the label again before the next print, with the resolution the driver has by
+    /// then. Asking the driver takes a moment, so only when it can have changed.
+    pub fn look_again(&mut self) {
+        self.validated = None;
+    }
+
     /// The first search is still under way: there may well be a printer.
     pub fn looking(&self) -> bool {
         self.remote.is_none() && self.printers.is_empty() && self.finding.is_some()
@@ -362,6 +368,7 @@ impl PrintDialog {
             Ok(printers) => {
                 self.printers = printers;
                 self.finding = None;
+                self.look_again();
                 // One that is gone gives way to the usual one.
                 if self.info().is_none() {
                     self.printer = self.printers.iter().find(|p| p.is_default).or(self.printers.first()).map(|p| p.name.clone()).unwrap_or_default();
@@ -1120,7 +1127,7 @@ impl PrintDialog {
                                 ui.label(RichText::new(header).color(pal.muted));
                                 let mut value = data.rows[row][c].clone();
                                 if ui.add(egui::TextEdit::singleline(&mut value).desired_width(f32::INFINITY)).changed() {
-                                    Arc::make_mut(data).rows[row][c] = value;
+                                    Arc::make_mut(data).set_cell(row, c, value);
                                 }
                                 ui.end_row();
                             }
@@ -1181,6 +1188,7 @@ impl PrintDialog {
                             self.start(project.clone(), vec![0], 1, font.clone(), true);
                         }
                         if ui.add_enabled(self.has_printer(), egui::Button::new("Check paper size")).on_hover_text("Asks the Windows driver whether it accepts this label size").clicked() {
+                            self.look_again();
                             self.paper_check = Some(match print::gdi::inspect(&self.printer, project.width, project.height) {
                                 Ok(d) => format!("Driver accepts {:.1} × {:.1} mm at {} dpi", d.width_mm, d.height_mm, d.dpi_x),
                                 Err(e) => e,

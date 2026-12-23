@@ -7,6 +7,14 @@ section into the release.
 
 ## Unreleased
 
+## 0.11.1 (2026-12-23)
+A quantity your spreadsheet rounds on screen no longer prints the wrong number of labels.
+
+- **Rounded quantities.** Excel can show 2.5 as 3, or 0.4 as 0. LL Studio printed what was shown; now it stops, names the record and says what is really in the cell. The labels themselves still print what the sheet shows. A data file you attached before keeps its old values until you attach it again.
+- **One date and time** on every page of a PDF or a set of pictures, also when saving them passes midnight.
+- **Warnings before printing** follow the printer driver when its resolution changes.
+- **Rate it on Google Play.** In the Play version, “Rate LL Studio” in the settings opens the app's page in the Play Store.
+
 ## 0.11.0 (2026-12-23)
 Works on a PC with its lid closed or without a screen, opens only once, and is quicker.
 

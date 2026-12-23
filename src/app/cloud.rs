@@ -558,7 +558,7 @@ impl CloudPanel {
         } else {
             id
         };
-        let body = json!({ "name": table.name, "sheet": table.sheet, "headers": table.headers, "rows": table.rows });
+        let body = json!({ "name": table.name, "sheet": table.sheet, "headers": table.headers, "rows": table.rows, "exact": table.exact });
         if self.cloud().put(DATA, &id, &body).unwrap_or(false) {
             self.dirty = true;
             self.refresh();

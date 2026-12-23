@@ -321,6 +321,11 @@ fn fault(message: &str) -> String {
 }
 
 fn friendly(code: &str) -> String {
+    // “<device> already has <n> prints waiting.”
+    let waiting = |s: &str| {
+        let parts = s.strip_suffix(" prints waiting.").and_then(|s| s.rsplit_once(" already has "));
+        parts.is_some_and(|(device, n)| (1..=80).contains(&device.chars().count()) && !device.contains(['\n', '{', '"']) && n.parse::<u16>().is_ok())
+    };
     match code {
         "signed_out" => "You are signed out. Sign in again to sync.",
         "wrong_login" => "That email and password do not match an account.",
@@ -338,8 +343,9 @@ fn friendly(code: &str) -> String {
         "sso_expired" => "The single sign-on took too long. Start again.",
         "sso_failed" => "Single sign-on did not work. Try again, or ask your administrator.",
         other if account::friendly(other).is_some() => account::friendly(other).unwrap_or_default(),
-        // Sentences written for people (relay.ts) are shown, one line of a sensible length.
-        other if other.contains(' ') && other.chars().count() <= 200 && !other.contains(['\n', '{', '"']) => return other.to_string(),
+        // The sentences the service writes for people (relay.ts), and no others.
+        "That printer is no longer offered by the other device." | "Remote print selection is too large. Select fewer pages." | "No such print." => code,
+        other if waiting(other) => return other.to_string(),
         // A short code helps support; anything else is not for the screen.
         other if other.len() <= 40 && other.chars().all(|c| c.is_ascii_alphanumeric() || "_:-".contains(c)) => return format!("The sync service refused this ({other})."),
         _ => return "The sync service refused this. Try again, or write to support.".into(),
@@ -1446,6 +1452,10 @@ mod tests {
         assert!(!fault("").is_empty());
         assert_eq!(friendly("That printer is no longer offered by the other device."), "That printer is no longer offered by the other device.");
         assert!(friendly("odd_code").contains("odd_code"));
+        assert_eq!(friendly("PC OFFICE already has 5 prints waiting."), "PC OFFICE already has 5 prints waiting.");
+        assert!(!friendly("Bad request for secret already has foo prints waiting.").contains("secret"));
+        assert!(!friendly(" already has 5 prints waiting.").contains("5"));
+        assert!(!friendly("Your password hunter2 is wrong").contains("hunter2"));
         assert!(!friendly("Bad input: {password: \"x1\"}").contains("x1"));
     }
 
