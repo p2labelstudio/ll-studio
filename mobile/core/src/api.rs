@@ -136,7 +136,10 @@ impl Engine {
                 let project = data::answer_asks(project, &answers);
                 // An unreadable quantity has its own message.
                 let Ok((project, pages)) = label_studio::print_plan::expand(&project, &pages) else { return Ok(json!([])) };
-                let found = label_studio::print_check::check(&project, pages.first().copied().unwrap_or(0), &self.font);
+                let num = |k: &str, d: f64| args[k].as_f64().unwrap_or(d) as f32;
+                let calibration = Calibration { x: project.offset_x + num("offset_x", 0.), y: project.offset_y + num("offset_y", 0.), scale: 100. };
+                let printing = label_studio::print_check::Printing::new(num("dpi", 203.) as u32, calibration);
+                let found = label_studio::print_check::check(&project, pages.first().copied().unwrap_or(0), &self.font, printing);
                 Ok(json!(found.iter().map(|w| json!({ "element": w.element, "text": w.text })).collect::<Vec<_>>()))
             }
             // This phone's short date, for spreadsheets that use "the system's date".

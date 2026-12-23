@@ -4,6 +4,7 @@
 pub mod app;
 pub mod borders;
 pub mod catalog;
+pub mod clock;
 pub mod data;
 #[cfg(feature = "desktop")]
 pub mod desktop;

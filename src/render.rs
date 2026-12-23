@@ -1,6 +1,5 @@
 use crate::model::*;
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
-use chrono::Local;
 use image::{Rgba, RgbaImage};
 use imageproc::{
     drawing::draw_hollow_rect_mut,
@@ -960,7 +959,7 @@ fn render_element(
     match e.kind {
         Kind::Text | Kind::Time => {
             let text = if e.kind == Kind::Time {
-                Local::now().format(content).to_string()
+                crate::clock::now().format(content).to_string()
             } else {
                 content.to_string()
             };
@@ -1288,13 +1287,19 @@ pub fn check_rows(p: &Project, c: Calibration, dpi: f32, font: &FontArc, pages: 
         element_bitmap(p, e, page, dpi, c, font).map(|_| ())
     };
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16);
+    let at = crate::clock::now();
     for e in p.elements.iter().filter(|e| e.visible && e.printable) {
         // The same on every label: once is enough.
         let rows = if e.content.contains("{{") { pages } else { &pages[..pages.len().min(1)] };
         let results: Vec<Result<(), String>> = std::thread::scope(|scope| {
             let parts: Vec<_> = rows
                 .chunks(rows.len().div_ceil(threads).max(1))
-                .map(|part| scope.spawn(move || part.iter().try_for_each(|page| check(e, *page).map_err(|why| format!("Page {}: {why}", page + 1)))))
+                .map(|part| {
+                    scope.spawn(move || {
+                        let _clock = crate::clock::stop_at(at);
+                        part.iter().try_for_each(|page| check(e, *page).map_err(|why| format!("Page {}: {why}", page + 1)))
+                    })
+                })
                 .collect();
             parts.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("Checking the labels failed".into()))).collect()
         });
@@ -1318,12 +1323,14 @@ pub fn render_pages(
         .clamp(1, 16);
     let chunk = pages.len().div_ceil(threads).max(1);
     let done = std::sync::atomic::AtomicUsize::new(0);
+    let at = crate::clock::now();
     let results: Vec<Result<Vec<RgbaImage>, String>> = std::thread::scope(|scope| {
         let handles: Vec<_> = pages
             .chunks(chunk)
             .map(|part| {
                 let done = &done;
                 scope.spawn(move || {
+                    let _clock = crate::clock::stop_at(at);
                     part.iter()
                         .map(|page| {
                             let image = render_row(p, c, dpi, font, calibration, *page)

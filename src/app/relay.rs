@@ -31,6 +31,7 @@ pub struct Printed {
     pub printer: String,
     pub ok: bool,
     pub message: String,
+    /// The labels that went out, also when the rest did not.
     pub labels: usize,
 }
 
@@ -135,9 +136,9 @@ pub fn start_host(
                     continue;
                 };
                 let result = print_claimed(&claimed, &printers, &snapshot, &font);
-                let (ok, message) = match &result {
-                    Ok(m) => (true, m.clone()),
-                    Err(m) => (false, m.clone()),
+                let (ok, message, labels) = match &result {
+                    Ok(m) => (true, m.clone(), job.labels as usize),
+                    Err(cut) => (false, cut.message.clone(), cut.labels),
                 };
                 let _ = cloud.relay_finish(&UreqHttp, &job.id, ok, &message);
                 let _ = tx.send(Printed {
@@ -146,7 +147,7 @@ pub fn start_host(
                     printer: claimed.printer.clone(),
                     ok,
                     message,
-                    labels: job.labels as usize,
+                    labels,
                 });
             }
             std::thread::sleep(relay::check_in_every(busy));
@@ -170,9 +171,9 @@ fn start_lan(
             let printers = print::printers();
             let snapshot = profiles.lock().map(|p| p.clone()).unwrap_or_default();
             let result = print_claimed(&job.job, &printers, &snapshot, &font);
-            let (ok, message) = match &result {
-                Ok(m) => (true, m.clone()),
-                Err(m) => (false, m.clone()),
+            let (ok, message, labels) = match &result {
+                Ok(m) => (true, m.clone(), job.labels as usize),
+                Err(cut) => (false, cut.message.clone(), cut.labels),
             };
             let printed = Printed {
                 name: job.job.name.clone(),
@@ -180,7 +181,7 @@ fn start_lan(
                 printer: job.job.printer.clone(),
                 ok,
                 message: message.clone(),
-                labels: job.labels as usize,
+                labels,
             };
             job.finish(ok, &message);
             let _ = tx.send(printed);
@@ -195,7 +196,7 @@ fn print_claimed(
     printers: &[PrinterInfo],
     profiles: &BTreeMap<String, Profile>,
     font: &ab_glyph::FontArc,
-) -> Result<String, String> {
+) -> Result<String, super::print_dialog::CutShort> {
     let mut project: Project = serde_json::from_slice(&job.project)
         .map_err(|e| format!("The label could not be read here: {e}"))?;
     project.normalize();
@@ -224,9 +225,10 @@ fn print_claimed(
             return Err(format!(
                 "{} was removed from the plan in the last 30 days, so it cannot print on it yet.",
                 info.name
-            ));
+            )
+            .into());
         }
-        return Err(format!("All {limit} printers on the plan are in use ({used}), so {} cannot print here. The plan's owner can add a printer in LL Studio > Your plan.", info.name));
+        return Err(format!("All {limit} printers on the plan are in use ({used}), so {} cannot print here. The plan's owner can add a printer in LL Studio > Your plan.", info.name).into());
     }
     let (tx, _rx) = mpsc::channel();
     super::print_dialog::run_job(
@@ -298,6 +300,7 @@ pub struct RemoteChoice {
     pub device: String,
     pub printer: String,
     pub name: String,
+    pub dpi: u32,
 }
 
 /// Progress of a print sent to another device.

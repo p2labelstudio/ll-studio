@@ -118,12 +118,19 @@ pub fn send(address: &str, bytes: &[u8], paced: bool) -> Result<(), String> {
                 .ok_or("Printer address not found")?;
             let mut s = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(5))
                 .map_err(|_| format!("No printer answered at {target}"))?;
-            s.write_all(bytes)
-                .and_then(|_| s.flush())
-                .map_err(|e| e.to_string())?;
+            // In pieces: Windows takes a whole job at once and would not tell that the printer
+            // had gone in the middle of it.
+            let lost = |e: std::io::Error| format!("The connection to {target} broke off ({e})");
+            for piece in bytes.chunks(16 * 1024) {
+                s.write_all(piece).map_err(lost)?;
+            }
+            s.flush().map_err(lost)?;
             // Let the printer read everything before the connection closes.
             std::thread::sleep(Duration::from_millis(300));
-            Ok(())
+            match s.take_error() {
+                Ok(None) => Ok(()),
+                Ok(Some(e)) | Err(e) => Err(lost(e)),
+            }
         }
         "com" => {
             let (port, query) = rest.split_once('?').unwrap_or((rest, ""));

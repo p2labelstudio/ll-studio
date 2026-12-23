@@ -1843,20 +1843,27 @@ impl eframe::App for App {
                     format!("A print from {} failed here: {}", done.from, done.message),
                     true,
                 );
+                // What went out is written down, also when the rest did not.
+                if done.labels > 0 {
+                    self.cloud.record_print(&done.name, &format!("{} (sent from {})", done.printer, done.from), None, done.labels);
+                }
             }
         }
         if let Some((error, text)) = self.print.poll(ctx) {
-            if !error {
+            // Cut short, what went out is written down as printed.
+            if !error || self.print.job_labels > 0 {
                 self.cloud.usage.event("printed", &self.print.job_kind, self.print.job_labels);
                 let printer = self.print.printer_label();
                 // A spreadsheet printed from is kept in the account, as the phone does.
                 if let Some(table) = self.doc.project.data.clone() {
                     self.cloud.keep_data(&table);
                 }
+                // Another label may have been opened meanwhile.
+                let same = self.print.job_name == self.doc.project.name;
                 self.cloud.record_print(
-                    &self.doc.project.name,
+                    &self.print.job_name,
                     &printer,
-                    self.doc.library_id.as_deref(),
+                    self.doc.library_id.as_deref().filter(|_| same),
                     self.print.job_labels as usize,
                 );
             }

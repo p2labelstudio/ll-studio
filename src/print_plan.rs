@@ -254,6 +254,23 @@ mod tests {
     }
 
     #[test]
+    fn a_zebra_cuts_every_so_many_labels_also_with_copies() {
+        use crate::print::{encode, repeats, Finish, Language, MediaSettings, Output};
+        let output = Output { finish: Finish::Cut, cut_every: 3, ..Default::default() };
+        assert!(repeats(Language::Zpl, &output, 6) && !repeats(Language::Zpl, &output, 2));
+        // Three records, two copies each: six labels, cut after the third and the sixth.
+        let parts = Parts::new(&[0, 1, 2], 2, repeats(Language::Zpl, &output, 2), 4, &output);
+        let mut modes = String::new();
+        for part in parts.iter() {
+            let media = MediaSettings { width_mm: 10., height_mm: 5., gap_mm: 2., darkness: 7, speed: 0, dpi: 203, flip: false, output, before: part.before, more: part.more };
+            let images = vec![image::RgbaImage::from_pixel(8, 4, image::Rgba([0, 0, 0, 255])); part.pages.len()];
+            let job = String::from_utf8(encode(Language::Zpl, &images, part.copies, &media).unwrap()).unwrap();
+            modes.extend(job.lines().filter_map(|l| l.strip_prefix("^MM")));
+        }
+        assert_eq!(modes, "TTCTTC");
+    }
+
+    #[test]
     fn an_empty_place_is_not_a_label() {
         let mut p = stock(3);
         p.copies_column = None;

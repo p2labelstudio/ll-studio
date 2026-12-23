@@ -102,13 +102,18 @@ pub struct Submitted {
     pub language: Language,
 }
 
-/// Bytes a native-language printer would receive (for `.prn` export and tests).
 /// Whether the printer (or its driver) repeats a page by itself. For the other languages
 /// `encode` writes every copy out.
-pub fn repeats(language: Language) -> bool {
-    matches!(language, Language::Tspl | Language::Zpl | Language::Gdi | Language::Auto)
+pub fn repeats(language: Language, output: &Output, copies: u32) -> bool {
+    match language {
+        // A Zebra counts its cuts within one page's copies only: for a cut after every three
+        // labels, two copies of each go out one by one.
+        Language::Zpl => output.finish != Finish::Cut || copies.max(1) % u32::from(output.cut_every.max(1)) == 0,
+        _ => matches!(language, Language::Tspl | Language::Gdi | Language::Auto),
+    }
 }
 
+/// Bytes a native-language printer would receive (for `.prn` export and tests).
 pub fn encode(
     language: Language,
     pages: &[RgbaImage],
@@ -131,7 +136,7 @@ pub fn encode(
         Language::Niimbot => {
             Some(brands::niimbot(pages, copies, media.darkness.div_ceil(3)).concat())
         }
-        Language::PhomemoMini => Some(brands::phomemo_mini(pages, copies)),
+        Language::PhomemoMini => Some(brands::phomemo_mini(pages, copies, media.more)),
         Language::PhomemoLabel => Some(brands::phomemo_label(pages, copies, media.darkness)),
         Language::Cat => Some(brands::cat(pages, copies, media.darkness)),
         Language::Gdi | Language::Auto => None,

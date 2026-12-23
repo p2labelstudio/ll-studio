@@ -1017,7 +1017,8 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             var begun = false
             sendInParts(p, options, mayStop = false, begun = { begun = true }) { part += it }.onFailure { e ->
                 // Whoever sent it must know that some of it may be out already.
-                if (begun) throw Exception("${e.message ?: "Printing failed"}. At least $part of $n labels were sent")
+                if (begun) throw Exception("${e.message?.trimEnd('.') ?: "Printing failed"}. " +
+                    if (part > 0) "At least $part of $n labels were sent. Check the printer before you print again." else "Check whether labels came out before you print again.")
             }.getOrThrow()
             "Printed $n label${if (n == 1) "" else "s"} on ${p.name} ($deviceName)"
         }
@@ -1539,10 +1540,22 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
 
     /** What may spoil the first label of the run: the object it is about, and why. */
     suspend fun checkLabel(info: LabelInfo): List<Pair<Int, String>> =
-        Engine.call("print_check", JSONObject().put("pages", JSONArray(pagesToPrint(info))).put("answers", answersJson())).getOrNull()?.let { text ->
+        Engine.call("print_check", JSONObject().put("pages", JSONArray(pagesToPrint(info))).put("answers", answersJson())
+            .put("dpi", printer?.dpi ?: 203).put("offset_x", printer?.offsetX?.toDouble() ?: 0.0).put("offset_y", printer?.offsetY?.toDouble() ?: 0.0)).getOrNull()?.let { text ->
             val found = JSONArray(text)
             (0 until found.length()).map { found.getJSONObject(it) }.map { it.getInt("element") to it.getString("text") }
         } ?: emptyList()
+
+    /** Opens the object a warning is about, on its own label of the sheet. */
+    fun showObject(info: LabelInfo, element: Int) {
+        info.objects.getOrNull(element)?.let { o ->
+            val column = ((o.x + o.width / 2) / (info.width / info.columns)).toInt().coerceIn(0, info.columns - 1)
+            val row = ((o.y + o.height / 2) / (info.height / info.rows)).toInt().coerceIn(0, info.rows - 1)
+            section = row * info.columns + column
+        }
+        selected = element
+        editing = true
+    }
 
     /** Prints with the chosen printer; `alignment` prints the numbered ruler instead. */
     fun print(alignment: Boolean = false) {
@@ -1595,7 +1608,11 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
                     }
                     .onFailure {
                         say(it.message ?: "Printing failed", true)
-                        if (remoteUnsure && opened == here) cutShort = "The last print failed. ${it.message ?: ""}. Check the printer before you print again."
+                        if (remoteUnsure && opened == here) {
+                            val why = it.message?.trimEnd('.') ?: "The other device did not say why"
+                            // The other device may have said it already.
+                            cutShort = "The last print failed. $why." + if ("before you print again" in why) "" else " Check the printer before you print again."
+                        }
                     }
                 printing = false
             }
@@ -1628,9 +1645,10 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             if (part > 0) markReached(p)
             val gone = "$part of ${labels * copies} labels were sent"
             // Data went out and then it failed: the printer may have printed more than is known.
-            val unsure = result.isFailure && begun
+            val unsure = result.isFailure && begun && !(part == 0 && result.exceptionOrNull()?.message?.startsWith("No printer answered") == true)
+            val check = if (part > 0) "At least $gone. Check the printer before you print again." else "Check whether labels came out before you print again."
             if (opened == here) cutShort = when {
-                unsure -> "The last print failed. At least $gone. Check the printer before you print again."
+                unsure -> "The last print failed. $check"
                 result.getOrNull() == false && part > 0 -> "Last print: $gone."
                 else -> null
             }
@@ -1653,7 +1671,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
                 if (!alignment) record(info, p.name, labels, p.link.name.lowercase(), copies)
                 // One by one: move to the next record after printing the current one.
                 if (!alignment && single && advance && opened == here && page == pages[0] && page + 1 < info.pages) goTo(page + 1)
-            }.onFailure { say((it.message ?: "Printing failed") + if (unsure) ". At least $gone. Check the printer before you print again" else "", true) }
+            }.onFailure { say((it.message ?: "Printing failed") + if (unsure) ". $check" else "", true) }
         }
     }
 }

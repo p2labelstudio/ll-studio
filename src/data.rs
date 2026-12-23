@@ -43,7 +43,7 @@ impl DataSource {
 
 /// Date for a `{{date…}}` macro: `date`, `date+90d`, `date-1y` (units d, w, m, y).
 fn macro_date(spec: &str) -> Result<chrono::NaiveDateTime, String> {
-    let now = chrono::Local::now().naive_local();
+    let now = crate::clock::now().naive_local();
     let Some(offset) = spec.strip_prefix(['+', '-']) else {
         return Ok(now);
     };
@@ -255,7 +255,7 @@ pub fn resolve_template(
             format_time(macro_date(offset)?, format)?
         } else if key == "time" || key.starts_with("time:") {
             let format = key.strip_prefix("time:").unwrap_or("%H:%M");
-            format_time(chrono::Local::now().naive_local(), format)?
+            format_time(crate::clock::now().naive_local(), format)?
         } else {
             let (Some(data), Some(values)) = (data, values) else {
                 return Err(format!("“{key}” is a data field; import data to fill it"));

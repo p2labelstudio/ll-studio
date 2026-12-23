@@ -328,7 +328,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
             problem?.let { Text(it, color = pal.danger, modifier = Modifier.padding(bottom = 6.dp)) }
             // What may spoil the label. It never stops the print; a tap opens the object.
             var warnings by remember { mutableStateOf<List<Pair<Int, String>>>(emptyList()) }
-            LaunchedEffect(info, s.range, s.from, s.to, s.page, s.answers.toMap()) {
+            LaunchedEffect(info, s.range, s.from, s.to, s.page, s.answers.toMap(), s.printer) {
                 // Not at every key of an answer being typed.
                 kotlinx.coroutines.delay(250)
                 warnings = s.checkLabel(info)
@@ -338,7 +338,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
             // A long list scrolls, so the Print button stays in reach with large text too.
             Column(Modifier.heightIn(max = (tall * 0.2f).dp).verticalScroll(rememberScrollState())) { (if (many) warnings.take(2) else warnings).forEach { (element, text) ->
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Show it") { s.selected = element; s.editing = true }.heightIn(min = 44.dp).padding(horizontal = 4.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Show it") { s.showObject(info, element) }.heightIn(min = 44.dp).padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Ic(R.drawable.ic_alert, null, Modifier.size(16.dp), tint = pal.warning)
@@ -355,7 +355,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                 else -> "Print ${unit}s ${s.from}–${s.to}"
             }
             // Stays until the next print, so nobody prints the same labels twice by mistake.
-            s.cutShort?.let { Text(it, color = pal.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp)) }
+            s.cutShort?.let { Text(it, color = if (it.startsWith("The last print failed")) pal.danger else pal.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 6.dp)) }
             val total = labels * s.copies
             Button(
                 // Without a printer this is the way to one, and says so.

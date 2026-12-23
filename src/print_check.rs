@@ -1,11 +1,30 @@
 //! A look at the label before it prints: things that waste a roll. It only warns, and
 //! names the object, so the person decides.
-use crate::model::{BarcodeFormat, Calibration, Element, Kind, Project, ShapeKind};
+use crate::model::{BarcodeFormat, Calibration, Element, GridCell, Kind, Project, ShapeKind};
 use crate::render;
 use ab_glyph::FontArc;
 
-/// The usual printer: bars are whole dots wide, so another resolution would show other gaps.
-const DPI: f32 = 203.;
+/// Where and how finely the label prints. Bars are whole dots wide, so another resolution
+/// gives other bars and other gaps.
+#[derive(Clone, Copy, Debug)]
+pub struct Printing {
+    pub dpi: f32,
+    /// The label's and the printer's own shift.
+    pub calibration: Calibration,
+}
+
+impl Default for Printing {
+    fn default() -> Self {
+        Self { dpi: 203., calibration: Calibration::default() }
+    }
+}
+
+impl Printing {
+    /// Finer than 300 dpi shows nothing new here, and takes long to draw.
+    pub fn new(dpi: u32, calibration: Calibration) -> Self {
+        Self { dpi: (dpi as f32).clamp(100., 300.), calibration }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Warning {
@@ -24,6 +43,7 @@ struct Ink {
     image: image::RgbaImage,
     x: i64,
     y: i64,
+    dpi: f32,
 }
 
 fn dark(p: &image::Rgba<u8>) -> bool {
@@ -31,8 +51,8 @@ fn dark(p: &image::Rgba<u8>) -> bool {
 }
 
 impl Ink {
-    fn of(project: &Project, index: usize, e: &Element, row: usize, font: &FontArc) -> Option<Self> {
-        let bitmap = render::element_bitmap(project, e, row, DPI, Calibration::default(), font).ok()??;
+    fn of(project: &Project, index: usize, e: &Element, row: usize, font: &FontArc, dpi: f32) -> Option<Self> {
+        let bitmap = render::element_bitmap(project, e, row, dpi, Calibration::default(), font).ok()??;
         let (mut left, mut top, mut right, mut bottom) = (u32::MAX, u32::MAX, 0, 0);
         for (x, y, _) in bitmap.image.enumerate_pixels().filter(|(_, _, p)| dark(p)) {
             (left, top) = (left.min(x), top.min(y));
@@ -41,7 +61,7 @@ impl Ink {
         if right == 0 {
             return None;
         }
-        let mm = |px: i64| px as f32 * 25.4 / DPI;
+        let mm = |px: i64| px as f32 * 25.4 / dpi;
         Some(Self {
             index,
             left: mm(bitmap.x + i64::from(left)),
@@ -51,6 +71,7 @@ impl Ink {
             image: bitmap.image,
             x: bitmap.x,
             y: bitmap.y,
+            dpi,
         })
     }
 
@@ -60,7 +81,7 @@ impl Ink {
         if self.right <= left || self.left >= right || self.bottom <= top || self.top >= bottom {
             return false;
         }
-        let px = |mm: f32| (mm * DPI / 25.4).round() as i64;
+        let px = |mm: f32| (mm * self.dpi / 25.4).round() as i64;
         let (w, h) = (i64::from(self.image.width()), i64::from(self.image.height()));
         let xs = (px(left) - self.x).clamp(0, w)..(px(right) - self.x).clamp(0, w);
         let hidden = |x: i64, y: i64| {
@@ -86,7 +107,7 @@ fn called(e: &Element, content: &str) -> String {
 }
 
 /// Whether a text loses words or parts of letters at the edge of its own box.
-fn cut_by_its_box(e: &Element, content: &str, font: &FontArc) -> bool {
+fn cut_by_its_box(e: &Element, content: &str, font: &FontArc, dpi: f32) -> bool {
     if !matches!(e.kind, Kind::Text | Kind::Time) || content.trim().is_empty() {
         return false;
     }
@@ -97,7 +118,7 @@ fn cut_by_its_box(e: &Element, content: &str, font: &FontArc) -> bool {
     plain.style.inverse = false;
     let room = if e.style.inverse { width - e.font_mm * 0.5 } else { width };
     // A date is measured as it prints; its content is only the pattern.
-    let shown = if e.kind == Kind::Time { chrono::Local::now().format(content).to_string() } else { content.to_string() };
+    let shown = if e.kind == Kind::Time { crate::clock::now().format(content).to_string() } else { content.to_string() };
     let widest = |parts: &mut dyn Iterator<Item = &str>| parts.map(|p| render::measure_text(p, &e.style, e.font_mm, None, font).0).fold(0f32, f32::max);
     // Lines that shrink to fit are never too wide; wrapped ones only when a word is.
     let long = if e.style.fit {
@@ -111,7 +132,7 @@ fn cut_by_its_box(e: &Element, content: &str, font: &FontArc) -> bool {
         return true;
     }
     let rows = |e: &Element| {
-        let image = render::draw_element(e, content, DPI, font).map(|b| b.image).unwrap_or_default();
+        let image = render::draw_element(e, content, dpi, font).map(|b| b.image).unwrap_or_default();
         let image = if turned { image::imageops::rotate90(&image) } else { image };
         image.rows().filter(|row| row.clone().any(dark)).count()
     };
@@ -146,10 +167,11 @@ fn quiet_zone(format: &BarcodeFormat) -> (f32, f32) {
 }
 
 /// What may spoil page `row`, at most one warning per object and kind.
-pub fn check(project: &Project, row: usize, font: &FontArc) -> Vec<Warning> {
+pub fn check(project: &Project, row: usize, font: &FontArc, printing: Printing) -> Vec<Warning> {
+    let Printing { dpi, calibration } = printing;
     let inks: Vec<Ink> = (0..project.elements.len())
         .filter(|i| project.elements[*i].visible && project.elements[*i].printable)
-        .filter_map(|i| Ink::of(project, i, &project.elements[i], row, font))
+        .filter_map(|i| Ink::of(project, i, &project.elements[i], row, font, dpi))
         .collect();
     let mut out = Vec::new();
     for ink in &inks {
@@ -162,14 +184,36 @@ pub fn check(project: &Project, row: usize, font: &FontArc) -> Vec<Warning> {
         let mut warn = |text: String| out.push(Warning { element: ink.index, text });
         // Shapes and pictures are often meant to bleed off the edge; words and codes never are.
         let words = !matches!(e.kind, Kind::Rectangle | Kind::Line | Kind::Image | Kind::Logo);
-        let over = [-ink.left, -ink.top, ink.right - project.width, ink.bottom - project.height].into_iter().fold(0f32, f32::max);
+        // On a roll with several labels across, the edge that counts is its own label's.
+        let mut cell = project.grid.cell(project.width, project.height, project.grid.cell_at(project.width, project.height, e.x + e.width / 2., e.y + e.height / 2.));
+        if e.width > cell.width + 0.5 || e.height > cell.height + 0.5 {
+            // Meant for the whole sheet.
+            cell = GridCell { x: 0., y: 0., width: project.width, height: project.height };
+        }
+        let past = |cell: &GridCell, dx: f32, dy: f32| {
+            [cell.x - ink.left - dx, cell.y - ink.top - dy, ink.right + dx - cell.x - cell.width, ink.bottom + dy - cell.y - cell.height].into_iter().fold(0f32, f32::max)
+        };
+        let over = past(&cell, 0., 0.);
+        // The shift set for the label or the printer can push it off the paper as well.
+        let shifted = past(&GridCell { x: 0., y: 0., width: project.width, height: project.height }, calibration.x, calibration.y);
         if words && over > 0.4 {
             warn(format!("{whole} runs {over:.1} mm off the label"));
-        } else if cut_by_its_box(e, &content, font) {
+        } else if words && shifted > 0.4 {
+            warn(format!("{whole} loses {shifted:.1} mm to the print position. Set it back or move the object"));
+        } else if cut_by_its_box(e, &content, font, dpi) {
             warn(format!("{name} is cut off: its box is too small for the words"));
         }
         // The number printed under a code may be wider than its bars, and may stand anywhere.
-        let bars = (e.human_readable && matches!(e.kind, Kind::Barcode | Kind::Qr)).then(|| Ink::of(project, ink.index, &Element { human_readable: false, ..e.clone() }, row, font)).flatten();
+        let bars = (e.human_readable && matches!(e.kind, Kind::Barcode | Kind::Qr))
+            .then(|| {
+                let mut alone = Element { human_readable: false, ..e.clone() };
+                // Without its text a QR code would grow into the room the text takes.
+                if e.kind == Kind::Qr && e.rotation % 360 == 0 {
+                    alone.height = (e.height - render::hr_text_height(e.font_mm) - render::HR_GAP_MM).max(1.);
+                }
+                Ink::of(project, ink.index, &alone, row, font, dpi)
+            })
+            .flatten();
         let drawn = ink;
         let ink = bars.as_ref().unwrap_or(ink);
         // Clear space a scanner needs before and after the code, in millimetres.
@@ -201,21 +245,22 @@ pub fn check(project: &Project, row: usize, font: &FontArc) -> Vec<Warning> {
             270 => [0., after, 0., before],
             _ => [before, 0., after, 0.],
         };
-        let free = [ink.left, ink.top, project.width - ink.right, project.height - ink.bottom];
+        let free = [ink.left - cell.x, ink.top - cell.y, cell.x + cell.width - ink.right, cell.y + cell.height - ink.bottom];
         // Half a dot is lost when bars become whole dots.
         let short = room.iter().zip(free).filter(|(room, free)| **room > 0. && free + 0.07 < **room).map(|(room, _)| *room).fold(0f32, f32::max);
         if short > 0. {
             warn(format!("The {kind} {name} is too close to the edge to scan well. Leave {short:.1} mm, or make it smaller"));
         }
         let near = inks.iter().filter(|o| o.index != ink.index).find(|o| {
-            let around = [ink.left - room[0] + 0.07, ink.top - room[1], ink.right + room[2] - 0.07, ink.bottom + room[3]];
+            let room = room.map(|r| (r - 0.07).max(0.));
+            let around = [ink.left - room[0], ink.top - room[1], ink.right + room[2], ink.bottom + room[3]];
             o.prints_in(around, (o.index < ink.index).then_some(drawn))
         });
         if let Some(other) = near {
             let o = &project.elements[other.index];
             let text = render::resolved_content(project, o, row).ok().flatten().unwrap_or_default();
             let what = if matches!(o.kind, Kind::Rectangle) && matches!(o.shape, ShapeKind::Border(_)) { "The border".to_string() } else { called(o, &text) };
-            let over_it = other.prints_in([ink.left, ink.top, ink.right, ink.bottom], None);
+            let over_it = other.prints_in([ink.left, ink.top, ink.right, ink.bottom], (other.index < ink.index).then_some(drawn));
             warn(format!("{what} {} the {kind} {name}", if over_it { "prints over" } else { "is too close to" }));
         }
     }
@@ -235,7 +280,7 @@ mod tests {
     }
 
     fn texts(p: &Project) -> Vec<String> {
-        check(p, 0, &font()).into_iter().map(|w| w.text).collect()
+        check(p, 0, &font(), Printing::default()).into_iter().map(|w| w.text).collect()
     }
 
     #[test]
@@ -275,6 +320,25 @@ mod tests {
     }
 
     #[test]
+    fn the_printer_and_the_label_on_a_roll_decide() {
+        // Three dots a bar at 203 dpi, four at 300: narrower there, with more room beside it.
+        let mut ean = Element::new(Kind::Barcode, "8901234567890", 3., 8., 35., 12.);
+        ean.barcode_format = BarcodeFormat::Ean13;
+        let p = label(vec![ean]);
+        let edge = |dpi| check(&p, 0, &font(), Printing::new(dpi, Calibration::default())).iter().any(|w| w.text.contains("too close to the edge"));
+        assert!(edge(203) && !edge(300));
+        // Two labels across: the second one's code is too close to its own label's edge.
+        let mut p = label(vec![Element::new(Kind::Barcode, "12345678", 31., 8., 28., 12.)]);
+        p.grid.columns = 2;
+        assert!(texts(&p)[0].contains("too close to the edge"), "{:?}", texts(&p));
+        // A shift set for the printer pushes words off the paper.
+        let p = label(vec![Element::new(Kind::Text, "Sourdough", 1., 3., 40., 6.)]);
+        let moved = Calibration { x: -3., ..Default::default() };
+        assert!(check(&p, 0, &font(), Printing::new(203, moved))[0].text.contains("print position"));
+        assert_eq!(texts(&p), Vec::<String>::new());
+    }
+
+    #[test]
     fn words_cut_off_by_their_own_box_are_named() {
         let text = |words: &str, w: f32, h: f32, set: fn(&mut Element)| {
             let mut e = Element::new(Kind::Text, words, 4., 4., w, h);
@@ -307,7 +371,7 @@ mod tests {
         let font = font();
         let mut all = Vec::new();
         for entry in crate::catalog::entries() {
-            all.extend(check(&entry.build(), 0, &font).into_iter().map(|w| format!("{}: {}", entry.id, w.text)));
+            all.extend(check(&entry.build(), 0, &font, Printing::default()).into_iter().map(|w| format!("{}: {}", entry.id, w.text)));
         }
         assert!(all.is_empty(), "{}", all.join("\n"));
     }
@@ -322,7 +386,7 @@ mod tests {
             Element::new(Kind::Qr, "https://a.test", 20., 25., 13., 13.),
             Element::new(Kind::Text, "Over the code", 18., 29., 20., 5.),
         ]);
-        let found = check(&p, 0, &font());
+        let found = check(&p, 0, &font(), Printing::default());
         let about = |i: usize, part: &str| found.iter().any(|w| w.element == i && w.text.contains(part));
         assert!(about(0, "off the label"), "{found:?}");
         assert!(about(1, "too close to the edge"), "{found:?}");

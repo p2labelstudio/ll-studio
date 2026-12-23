@@ -52,6 +52,8 @@ struct Run {
     pages: Vec<usize>,
     copies: u32,
     alignment: bool,
+    /// The date and time its labels carry.
+    at: label_studio::clock::Moment,
 }
 
 fn meta_json(m: &Meta, library: &Library) -> Value {
@@ -606,22 +608,24 @@ impl Engine {
         };
         // A copies column prints each record its own number of times (0 skips it).
         if alignment {
-            return Ok(Run { id: 0, project: p.clone(), pages: list, copies, alignment: true });
+            return Ok(Run { id: 0, project: p.clone(), pages: list, copies, alignment: true, at: label_studio::clock::now() });
         }
         let (filled, pages) = label_studio::print_plan::expand(p, &list)?;
-        Ok(Run { id: 0, project: filled, pages, copies, alignment: false })
+        Ok(Run { id: 0, project: filled, pages, copies, alignment: false, at: label_studio::clock::now() })
     }
 
     /// A run in parts. Label makers over Bluetooth get few labels at a time, so Stop acts soon.
     fn parts_of<'a>(run: &'a Run, opts: &Value) -> label_studio::print_plan::Parts<'a> {
         let p = &run.project;
         let dpi = opts.get("dpi").and_then(Value::as_f64).unwrap_or(203.).clamp(100., 600.) as u32;
+        use label_studio::print::{repeats, Language};
+        let output = opts.get("output").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
         let (most, repeats) = match opts.get("language").and_then(Value::as_str).unwrap_or("tspl") {
-            "tspl" | "zpl" | "ipp" => (100, true),
+            "zpl" => (100, repeats(Language::Zpl, &output, run.copies)),
+            "tspl" | "ipp" => (100, true),
             "escpos" => (100, false),
             _ => (20, false),
         };
-        let output = opts.get("output").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
         let size = label_studio::print_plan::part_size(p.width, p.height, dpi, 64).min(most);
         label_studio::print_plan::Parts::new(&run.pages, run.copies, repeats, size, &output)
     }
@@ -645,6 +649,10 @@ impl Engine {
             Some(id) => id,
             None => self.freeze_run(opts)?.0,
         };
+        // The labels carry the moment the print begins, not when it was asked for.
+        if let Some(run) = self.runs.iter_mut().find(|r| r.id == id) {
+            run.at = label_studio::clock::now();
+        }
         let checked = self.parts_checked(id, opts);
         if checked.is_err() {
             self.end_run(id);
@@ -654,6 +662,7 @@ impl Engine {
 
     fn parts_checked(&self, id: u64, opts: &Value) -> Result<Vec<usize>, String> {
         let run = self.run_of(&json!({ "run": id }))?;
+        let _clock = label_studio::clock::stop_at(run.at);
         let dpi = opts.get("dpi").and_then(Value::as_f64).unwrap_or(203.).clamp(100., 600.) as f32;
         let parts = Self::parts_of(&run, opts);
         if parts.count() == 0 {
@@ -686,6 +695,7 @@ impl Engine {
         let num = |k: &str, d: f64| opts.get(k).and_then(Value::as_f64).unwrap_or(d);
         let dpi = num("dpi", 203.).clamp(100., 600.) as u32;
         let run = self.run_of(opts)?;
+        let _clock = label_studio::clock::stop_at(run.at);
         let (p, alignment) = (&run.project, run.alignment);
         let (before, list, copies, more) = match opts.get("part").and_then(Value::as_u64) {
             Some(part) => {
@@ -768,7 +778,7 @@ impl Engine {
                 use label_studio::print::brands;
                 return Ok(match language {
                     "niimbot" => brands::niimbot(&images, copies, media.darkness.div_ceil(3)).concat(),
-                    "phomemo_mini" => brands::phomemo_mini(&images, copies),
+                    "phomemo_mini" => brands::phomemo_mini(&images, copies, media.more),
                     "phomemo_label" => brands::phomemo_label(&images, copies, media.darkness),
                     _ => brands::cat(&images, copies, media.darkness),
                 });
