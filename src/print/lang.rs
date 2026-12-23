@@ -761,8 +761,8 @@ mod tests {
         let row_bytes = 27;
         let mut bits = vec![0u8; row_bytes * 3];
         bits.extend([0xffu8; 27]);
-        bits.extend((0..27).map(|i| i as u8 * 37));
-        bits.extend((0..27).map(|i| i as u8 * 37));
+        bits.extend((0..27u8).map(|i| i.wrapping_mul(37)));
+        bits.extend((0..27u8).map(|i| i.wrapping_mul(37)));
         bits.extend((0..27).map(|i| if i < 26 { 0x11 } else { 0x10 }));
         bits.extend((0..27).map(|i| if i < 13 { 0xff } else { 0x0f }));
         let mut short = String::new();
