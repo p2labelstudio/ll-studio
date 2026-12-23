@@ -91,27 +91,29 @@ export default function SiteFooter() {
           <p className="footer-review">
             Using LL Studio? Review it on <a href={REVIEW.g2}>G2</a> or <a href={REVIEW.capterra}>Capterra</a>.
           </p>
-          <h2 className="footer-h footer-h-gap">Find us on</h2>
-          <ul className="footer-inline">
-            {LISTINGS.map(([name, url]) => (
-              <li key={name}>
-                <a href={url}>{name}</a>
-              </li>
-            ))}
-          </ul>
-          <div className="footer-badges">
-            <a href="https://postyourstartup.com/startup/ll-studio?ref=badge" target="_blank" rel="noopener">
-              <img
-                src="https://postyourstartup.com/api/badge/ll-studio?theme=dark"
-                alt="Featured on PostYourStartup"
-                width={185}
-                height={48}
-                loading="lazy"
-                decoding="async"
-              />
-            </a>
-            <NxgnBadge />
-          </div>
+        </div>
+      </div>
+      <div className="footer-found">
+        <h2 className="footer-h">Find us on</h2>
+        <ul className="footer-inline">
+          {LISTINGS.map(([name, url]) => (
+            <li key={name}>
+              <a href={url}>{name}</a>
+            </li>
+          ))}
+        </ul>
+        <div className="footer-badges">
+          <a href="https://postyourstartup.com/startup/ll-studio?ref=badge" target="_blank" rel="noopener">
+            <img
+              src="https://postyourstartup.com/api/badge/ll-studio?theme=dark"
+              alt="Featured on PostYourStartup"
+              width={154}
+              height={40}
+              loading="lazy"
+              decoding="async"
+            />
+          </a>
+          <NxgnBadge />
         </div>
       </div>
       <div className="footer-last">
