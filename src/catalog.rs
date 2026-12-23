@@ -727,11 +727,12 @@ fn jewel_tail(s: &mut Sheet) {
     let (iw, ih) = (fw - 2. * m, fh - 2. * m);
     if s.w >= s.h {
         // The bars get the larger share: finer ones do not scan.
-        let half = iw * 0.44;
+        // The words end well before them: a scanner needs clear space there.
+        let half = iw * 0.38;
         s.bold("22K 916", m, m, half, ih * 0.3);
         s.text("G.Wt 3.450", m, m + ih * 0.36, half, ih * 0.28);
         s.text("N.Wt 3.280", m, m + ih * 0.68, half, ih * 0.28);
-        let x = m + half + iw * 0.03;
+        let x = m + iw * 0.47;
         let half = iw * 0.53;
         s.code128("4501", x, m, half, ih * 0.56).human_readable = false;
         s.centre("4501", x, m + ih * 0.64, half, ih * 0.32);
