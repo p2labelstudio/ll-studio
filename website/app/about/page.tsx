@@ -47,7 +47,7 @@ export default function About() {
           </p>
           <p>
             Today LL Studio prints the labels for Lumevo’s everyday work. We released it for everyone in the position we were in:
-            the shop, the workshop, the seller packing orders at the kitchen table. There is a{" "}
+            the shop, the workshop, the seller packing orders. There is a{" "}
             <Link href="/pricing">free plan</Link>, paid plans are priced by printers and editors, people who only press Print are
             free from Team upwards, and the community edition is open source, so you can{" "}
             <Link href="/self-host">run it on your own server</Link>.
