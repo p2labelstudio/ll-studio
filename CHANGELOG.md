@@ -6,6 +6,8 @@ Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` tur
 section into the release.
 
 ## Unreleased
+
+## 0.10.0 (2026-12-23)
 Long runs print steadily and can be stopped, and the app warns before a label is wasted.
 
 - **A look before you print.** The print panel says when text runs off the label, a code is too close to the edge or to something else, or its bars are too fine to scan. Click the warning to go to the object. It looks at the resolution of your printer and never stops a print.
