@@ -368,10 +368,13 @@ mod tests {
 
     #[test]
     fn ready_made_labels_print_without_a_warning() {
-        let font = font();
+        // Other systems have wider letters than Windows: Verdana stands in for them.
+        let fonts = [Some(font()), crate::fonts::resolve("Verdana", false, false)];
         let mut all = Vec::new();
-        for entry in crate::catalog::entries() {
-            all.extend(check(&entry.build(), 0, &font, Printing::default()).into_iter().map(|w| format!("{}: {}", entry.id, w.text)));
+        for font in fonts.iter().flatten() {
+            for entry in crate::catalog::entries() {
+                all.extend(check(&entry.build(), 0, font, Printing::default()).into_iter().map(|w| format!("{}: {}", entry.id, w.text)));
+            }
         }
         assert!(all.is_empty(), "{}", all.join("\n"));
     }
