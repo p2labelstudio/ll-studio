@@ -745,6 +745,7 @@ fn selecting_an_object_shows_its_properties() {
 #[test]
 fn searching_for_a_font_keeps_the_list_open() {
     let _gpu = gpu();
+    let Some(font) = crate::fonts::families().into_iter().next_back() else { return };
     let area = |n: &egui_kittest::kittest::Node<'_>| n.bounding_box().map(|b| egui::Rect::from_min_max(Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32))).unwrap();
     let Some(sample) = fixture("btw/Yellow-Yellow.btw") else { return };
     let mut h = harness(Some(sample));
@@ -763,15 +764,15 @@ fn searching_for_a_font_keeps_the_list_open() {
     click(&mut h, more.center_top() - vec2(0., 14.));
     h.run_steps(4);
     assert!(open(&h).is_some(), "a click in the search field leaves the list open");
-    h.input_mut().events.push(egui::Event::Text("arial".into()));
+    h.input_mut().events.push(egui::Event::Text(font.to_lowercase()));
     h.run_steps(4);
-    assert_eq!(h.state().inspector.font_query, "arial");
+    assert_eq!(h.state().inspector.font_query, font.to_lowercase());
     assert!(open(&h).is_some());
-    let arial = h.get_all_by_label("Arial").last().map(|n| area(&n).center()).expect("Arial is found");
-    click(&mut h, arial);
+    let found = h.get_all_by_label(&font).last().map(|n| area(&n).center()).expect("the font is found");
+    click(&mut h, found);
     h.run_steps(4);
     assert!(open(&h).is_none(), "choosing a font closes the list");
-    assert_eq!(h.state().doc.project.elements[i].style.family, "Arial");
+    assert_eq!(h.state().doc.project.elements[i].style.family, font);
 }
 
 /// The plan window (usage, team) and the printer-limit prompt, from a cached plan. The sync
