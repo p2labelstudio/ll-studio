@@ -42,7 +42,7 @@ export function forCurrency(list: Plan[], c: Cur): Plan[] {
       yearly: p.inr.yearly,
       monthly: p.inr.monthly,
       yearlyTotal: p.inr.yearlyTotal,
-      extraPrinter: p.inr.extraPrinter ?? null,
+      extraStation: p.inr.extraStation ?? null,
       extraEditor: p.inr.extraEditor ?? null,
       from: p.inr.from,
     };

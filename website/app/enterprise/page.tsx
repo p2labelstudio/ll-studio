@@ -79,7 +79,7 @@ export default function Enterprise() {
             <p>Agreed response times, and a person who knows your account.</p>
           </li>
           <li data-rv>
-            <h3>Unlimited printers and editors</h3>
+            <h3>Unlimited print stations, printers and editors</h3>
             <p>Priced to your size, from about $250 a month.</p>
           </li>
         </ul>

@@ -13,8 +13,9 @@ type Live = {
       from?: number;
       inr?: { monthly: number | null; yearly: number | null; yearlyPerMonth: number | null; from?: number };
     };
-    limits: { printers: number | null; editors: number | null };
-    addons: { printer?: number; editor?: number; inr?: { printer?: number; editor?: number } };
+    /** `stations` is missing on a server from before 0.12. */
+    limits: { stations?: number | null; editors: number | null };
+    addons: { station?: number; editor?: number; inr?: { station?: number; editor?: number } };
   }[];
 };
 
@@ -32,9 +33,9 @@ export async function getPlans(): Promise<Plan[]> {
         ...p,
         yearly: l.price.yearlyPerMonth ?? p.yearly,
         monthly: l.price.monthly ?? p.monthly,
-        printers: l.limits.printers,
+        stations: l.limits.stations === undefined ? p.stations : l.limits.stations,
         editors: l.limits.editors,
-        extraPrinter: l.addons.printer ?? null,
+        extraStation: l.addons.station ?? p.extraStation,
         extraEditor: l.addons.editor ?? null,
         yearlyTotal: l.price.yearly ?? undefined,
         from: l.price.from,
@@ -43,7 +44,7 @@ export async function getPlans(): Promise<Plan[]> {
               yearly: l.price.inr.yearlyPerMonth,
               monthly: l.price.inr.monthly,
               yearlyTotal: l.price.inr.yearly ?? undefined,
-              extraPrinter: l.addons.inr?.printer,
+              extraStation: l.addons.inr?.station ?? p.inr?.extraStation,
               extraEditor: l.addons.inr?.editor,
               from: l.price.inr.from,
             }

@@ -27,7 +27,8 @@ export default function Privacy() {
           <ul>
             <li>
               <b>Your account:</b> email address, a scrypt hash of your password (never the password), the names of the devices you sign in on,
-              when they were last seen, and sign-in attempts.
+              when they were last seen, and sign-in attempts. Each computer or phone also sends a number that tells it from others with the same
+              name, to count your print stations. It is a one-way hash or a random number, so it says nothing about the device.
             </li>
             <li>
               <b>What you sync:</b> labels, templates, pictures, data files, fonts you add, and printer settings. In a team, your team shares them: every member can use them unless an owner or admin restricts an item.

@@ -40,7 +40,11 @@ export default function Terms() {
             </li>
             <li>We may change prices for future periods; we will tell you at least 30 days before a change applies to your plan.</li>
             <li>
-              When an account is over a plan&rsquo;s limits (after a downgrade, for example), nothing is deleted: the extra printers, members or
+              A plan sets how many print stations it covers: computers and phones that print on printers of their own. Each may use any number
+              of printers. Subscriptions from before December 2026 counted printers; they may use whichever of the two rules allows more.
+            </li>
+            <li>
+              When an account is over a plan&rsquo;s limits (after a downgrade, for example), nothing is deleted: the extra print stations, members or
               items are locked or read-only until you are within the limits again.
             </li>
           </ul>
@@ -57,7 +61,7 @@ export default function Terms() {
           <ul>
             <li>Do not break the law with the service, or use it to print labels that deceive people, for example counterfeit or misleading product labels.</li>
             <li>Do not attack, probe, overload or work around the limits or security of the service, or access other people&rsquo;s accounts.</li>
-            <li>Do not resell the service, or share one account among more people or printers than your plan allows.</li>
+            <li>Do not resell the service, or share one account among more people or print stations than your plan allows.</li>
             <li>Keep automated use (the Print API, webhooks, schedules) within reasonable volumes for your plan; ask us about higher volumes.</li>
           </ul>
           <p>If an account breaks these rules or puts the service at risk, we may suspend it. We will tell you why and, where we can, give you a chance to fix it first.</p>

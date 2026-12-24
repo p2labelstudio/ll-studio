@@ -22,6 +22,8 @@ pub struct Cx<'a> {
     pub signed_in: bool,
 }
 
+pub use super::relay::LocalPrint;
+
 /// A tab an extension adds to the "Your account, plan and team" window.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Tab {
@@ -48,6 +50,10 @@ pub trait Extension {
     fn require_sign_in(&self) -> bool {
         false
     }
+
+    /// The app has started. `printing` prints on this PC's printers from any thread, for
+    /// work that goes on while nobody uses the window.
+    fn start(&mut self, _printing: LocalPrint) {}
 
     /// Before anything else is drawn: an edition may show its own screen instead of the
     /// editor (for example a licence page). Return true when it drew one.
@@ -77,8 +83,8 @@ pub trait Extension {
     /// Under the plan summary: buying a plan, managing billing.
     fn plan_extras(&mut self, _ui: &mut egui::Ui, _cx: &Cx) {}
 
-    /// Asked to open billing from elsewhere (a locked feature, the printer limit):
-    /// `purpose` is "upgrade", "manage", "printer" or "editor". Returns false when this
+    /// Asked to open billing from elsewhere (a locked feature, the station limit):
+    /// `purpose` is "upgrade", "manage", "station" or "editor". Returns false when this
     /// edition cannot bill, and the app then says the feature is not available.
     fn open_billing(&mut self, _purpose: &'static str, _plan: Option<&'static str>, _cx: &Cx) -> bool {
         false

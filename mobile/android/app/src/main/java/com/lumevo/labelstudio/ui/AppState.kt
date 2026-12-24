@@ -54,7 +54,10 @@ class PlanInfo(val json: JSONObject) {
     val trialDaysLeft: Int get() = json.optInt("trialDaysLeft")
     val role: String get() = json.optString("role", "owner")
     val org: String get() = json.optString("org")
-    val printers: Int? get() = limit("printers")
+    /** Whether more stations can be bought for this plan, rather than a bigger one. */
+    val takesStations: Boolean get() = source == "subscription" && (id == "team" || id == "business")
+    /** Computers and phones that may print on printers of their own; null is unlimited. */
+    val stations: Int? get() = limit("stations")
     val editors: Int? get() = limit("editors")
     val templates: Int? get() = limit("templates")
     val historyDays: Int get() = json.optInt("historyDays")
@@ -66,7 +69,7 @@ class PlanInfo(val json: JSONObject) {
     val canDesign: Boolean get() = json.optBoolean("canDesign", true)
     val canManage: Boolean get() = json.optBoolean("canManage")
     val canBill: Boolean get() = json.optBoolean("canBill")
-    val printersUsed: Int get() = json.optInt("printersUsed")
+    val stationsUsed: Int get() = json.optInt("stationsUsed")
     val editorsUsed: Int get() = json.optInt("editorsUsed", 1)
     val printOnly: Int get() = json.optInt("printOnly")
     /** Whether other people work in this organization, sharing its labels, printers and data. */
@@ -353,8 +356,8 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
 
     var plan by mutableStateOf(PlanInfo(JSONObject()))
         private set
-    /** A print stopped at the plan's printer limit: (in use, limit). */
-    var printerLimit by mutableStateOf<Pair<Int, Int>?>(null)
+    /** A print stopped at the plan's station limit: (in use, limit). */
+    var stationLimit by mutableStateOf<Pair<Int, Int>?>(null)
 
     /** The cached plan, or a fresh one from the service (`refresh`). */
     suspend fun loadPlan(refresh: Boolean) {
@@ -382,22 +385,23 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     }
 
     /**
-     * Before a print: may this printer print on the plan? It counts once it prints, and the
-     * print goes into the team's log. Offline the cached plan decides.
+     * Before a print: may this phone print on the plan? It is a station once it prints, and the
+     * print goes into the team's log. Offline the cached plan decides. Null, or why not in words
+     * for whoever sent it from another device; this phone says it itself.
      */
-    private suspend fun checkPrint(p: Printer, label: String, labels: Int, copies: Int, via: String? = null): Boolean {
+    private suspend fun refusedPrint(p: Printer, label: String, labels: Int, copies: Int, via: String? = null): String? {
         val args = JSONObject().put("address", addressOf(p)).put("name", p.name).put("kind", p.kind)
             .put("label", label.ifBlank { "Label" }).put("labels", labels).put("copies", copies.coerceAtLeast(1))
         if (via != null) args.put("via", via)
-        val reply = Engine.cloud("check_print", args).getOrNull()?.let(::JSONObject) ?: return true
-        if (reply.optBoolean("ok", true)) return true
+        val reply = Engine.cloud("check_print", args).getOrNull()?.let(::JSONObject) ?: return null
+        if (reply.optBoolean("ok", true)) return null
         if (reply.optBoolean("removed")) {
             val day = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(reply.optLong("until")))
-            say("${p.name} was removed from your plan lately, so it cannot print on it until $day. Add a printer to the plan to use it now.", true)
-            return false
+            say("This phone was removed from your plan lately, so it cannot print on it until $day.", true)
+            return "$deviceName was removed from the plan lately, so it cannot print on it until $day."
         }
-        printerLimit = reply.optInt("used") to reply.optInt("limit")
-        return false
+        stationLimit = reply.optInt("used") to reply.optInt("limit")
+        return "All print stations on the plan are in use, so $deviceName cannot print. The plan's owner can add a station in LL Studio > Settings > Plan."
     }
 
     /** Opens a web page in the browser. */
@@ -418,8 +422,8 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         return runCatching { JSONObject(reply) }.getOrDefault(JSONObject())
     }
 
-    suspend fun releasePrinter(key: String) {
-        Engine.cloud("release_printer", JSONObject().put("key", key)).orSay()?.let { plan = PlanInfo(JSONObject(it)); say("Removed from the plan. Another printer can print in its place.") }
+    suspend fun releaseStation(key: String) {
+        Engine.cloud("release_station", JSONObject().put("key", key)).orSay()?.let { plan = PlanInfo(JSONObject(it)); say("Removed from the plan. Another computer or phone can print in its place.") }
     }
 
     /** Whether the open label may be saved on the plan; says why not and opens the plan. */
@@ -1005,10 +1009,10 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         val pages = job.getJSONArray("pages")
         val labels = if (job.optBoolean("alignment")) 1 else Engine.call("print_totals", JSONObject().put("project", job.getString("project")).put("pages", pages))
             .getOrNull()?.let { JSONObject(it).optInt("labels") } ?: pages.length()
-        val allowed = p == null || checkPrint(p, job.optString("name"), labels, job.optInt("copies", 1), via = from)
+        val refused = if (p == null) null else refusedPrint(p, job.optString("name"), labels, job.optInt("copies", 1), via = from)
         var part = 0
         val result: Result<String> = if (p == null) Result.failure(Exception("That printer is no longer set up on $deviceName"))
-        else if (!allowed) Result.failure(Exception("All printers on the plan are in use, so ${p.name} cannot print. The plan's owner can add a printer in LL Studio > Settings > Plan."))
+        else if (refused != null) Result.failure(Exception(refused))
         else runCatching {
             // Exactly as a print from this phone: same printer settings, same head check.
             val options = jobOptions(p, job.getJSONArray("pages"), job.optInt("copies", 1), job.optBoolean("alignment"))
@@ -1629,7 +1633,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             val run = kept.getLong("run")
             val labels = kept.getInt("labels")
             val p = knowHead(chosen)
-            if (!checkPrint(p, info.name, labels, copies)) {
+            if (refusedPrint(p, info.name, labels, copies) != null) {
                 Engine.call("print_end", JSONObject().put("run", run))
                 printing = false
                 return@launch

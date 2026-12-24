@@ -28,7 +28,7 @@ enum Reply {
 /// Something that needs a second click.
 #[derive(Clone, PartialEq)]
 enum Confirm {
-    /// Take a printer off the plan: (key, name).
+    /// Take a print station off the plan: (key, name).
     Release(String, String),
     Remove(String, String),
     Transfer(String, String),
@@ -212,7 +212,7 @@ impl PlanWindow {
                 self.plan_changed = true;
                 self.message = Some(match r {
                     Ok(()) => (
-                        "Removed from the plan. Another printer can print in its place.".into(),
+                        "Removed from the plan. Another computer or phone can print in its place.".into(),
                         false,
                     ),
                     Err(e) => (e, true),
@@ -379,27 +379,28 @@ impl PlanWindow {
         }
 
         theme::section(ui, "Usage");
-        meter(
-            ui,
-            "Printers",
-            plan.printers_used,
-            plan.printers,
-            "A printer counts once it prints, and stops counting after 30 days unused.",
-        );
-        if let Some(list) = details.and_then(|d| d["usage"]["printers"]["list"].as_array()) {
+        let used = |what: &str| details.and_then(|d| d["usage"][what]["list"].as_array());
+        if let Some(list) = used("stations") {
+            meter(
+                ui,
+                "Print stations",
+                plan.stations_used,
+                plan.stations,
+                "A print station is a computer or phone that prints on printers of its own, on as many as you like. It counts once it prints, and stops counting after 30 days unused.",
+            );
             for p in list {
                 ui.horizontal(|ui| {
                     ui.add_space(12.);
                     let locked = p["locked"].as_bool().unwrap_or(false);
-                    ui.label(RichText::new(p["name"].as_str().unwrap_or("Printer")).color(if locked { pal.muted } else { pal.text }));
+                    ui.label(RichText::new(p["name"].as_str().unwrap_or("Computer")).color(if locked { pal.muted } else { pal.text }));
                     ui.label(RichText::new(format!("last printed {}", date(uint(&p["last"]).unwrap_or(0)))).color(pal.muted).small());
                     if locked {
-                        theme::chip(ui, "Over the limit", pal.warning).on_hover_text("This printer cannot print on the current plan; free another one or add a printer");
+                        theme::chip(ui, "Over the limit", pal.warning).on_hover_text("It cannot print on the current plan; remove another one or add a station");
                     }
                     if plan.can_manage || plan.role == "owner" {
                         let key = p["key"].as_str().unwrap_or("").to_string();
-                        let name = p["name"].as_str().unwrap_or("Printer").to_string();
-                        if ui.small_button("Remove from plan").on_hover_text("Make room for another printer. This one cannot print on the plan for 30 days.").clicked() {
+                        let name = p["name"].as_str().unwrap_or("Computer").to_string();
+                        if ui.small_button("Remove from plan").on_hover_text("Make room for another computer or phone. This one cannot print on the plan for 30 days.").clicked() {
                             self.confirm = Some(Confirm::Release(key, name));
                         }
                     }
@@ -409,20 +410,30 @@ impl PlanWindow {
         if let Some(Confirm::Release(key, name)) = self.confirm.clone() {
             confirm(
                 ui,
-                &format!("Remove {name} from the plan? Another printer can print in its place, but {name} cannot print on this plan for 30 days. Up to 3 printers can be removed per 30 days."),
+                &format!("Remove {name} from the plan? Another computer or phone can print in its place, but {name} cannot print on this plan for 30 days. Up to 3 can be removed per 30 days."),
                 "Remove",
                 |yes| {
                     self.confirm = None;
                     if yes {
                         let key = key.clone();
                         self.run(&ctx, cloud, "Removing…", move |c| {
-                            let r = c.release_printer(&UreqHttp, &key);
+                            let r = c.release_station(&UreqHttp, &key);
                             let _ = c.refresh_plan(&UreqHttp);
                             Reply::Released(r)
                         });
                     }
                 },
             );
+        }
+        if let Some(list) = used("printers") {
+            let names: Vec<&str> = list.iter().filter_map(|p| p["name"].as_str()).collect();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Printers").color(pal.muted));
+                ui.label(format!("{} in use, no limit", names.len())).on_hover_text(names.join("\n"));
+            });
+            if let Some(rule) = details.and_then(|d| uint(&d["usage"]["printers"]["rule"])) {
+                ui.label(RichText::new(format!("Your plan is from before print stations: {rule} printers also print from any other computer or phone.")).color(pal.muted).small());
+            }
         }
         meter(
             ui,

@@ -22,8 +22,8 @@ export const homeFaq: Faq[] = [
   },
   {
     tab: "Counting",
-    q: "What counts as a printer, and who is an editor?",
-    a: "A printer is counted once, whichever device it is connected through. An editor is anyone who designs or changes templates. People who only print are free and unlimited on Team and above.",
+    q: "What is a print station, and who is an editor?",
+    a: "A print station is a computer or phone that prints on printers of its own: by USB, Bluetooth, network or Windows driver, on as many as you connect. A phone that prints through another device is not one. An editor is anyone who designs or changes templates. People who only print are free and unlimited on Team and above.",
   },
   {
     tab: "Trial",
@@ -54,12 +54,12 @@ export const pricingFaq: Faq[] = [
   {
     tab: "Trial",
     q: "Why does the trial give me Business, not Free?",
-    a: "So you can try the roles, history and extra printers before deciding. After 14 days, you pick a plan or you fall back to Free. No card is needed to start.",
+    a: "So you can try the roles, history and extra print stations before deciding. After 14 days, you pick a plan or you fall back to Free. No card is needed to start.",
   },
   {
     tab: "Printers",
-    q: "Can I add printers without changing plan?",
-    a: "On Team and Business, yes: extra printers are $4 and $3 a month each. On Solo and Free the limit is fixed, and the next plan up is the way to grow.",
+    q: "How many printers can I use?",
+    a: "As many as you like, on every plan, Free included. Plans count print stations instead: the computers and phones that have printers. On Team and Business you can add stations for $8 and $6 a month each (₹399 and ₹299 in India). Free and Solo have two, such as your PC and your phone.",
   },
   {
     tab: "Editors",
@@ -68,8 +68,8 @@ export const pricingFaq: Faq[] = [
   },
   {
     tab: "Replacing",
-    q: "Replacing a printer?",
-    a: "Remove the old one from your plan in Your plan > Usage and the new one takes its place. A printer counts once it prints and stops counting after 30 days unused. A removed printer can't print on that plan again for 30 days, and you can remove at most 3 printers per 30 days.",
+    q: "Replacing a computer or phone?",
+    a: "Remove the old one from your plan in Your plan > Usage and the new one takes its place. A print station counts once it prints and stops counting after 30 days unused. A removed one can't print on that plan again for 30 days, and you can remove at most 3 per 30 days. New printers need nothing: connect them and print.",
   },
   {
     tab: "Devices",
@@ -84,6 +84,6 @@ export const pricingFaq: Faq[] = [
   {
     tab: "Enterprise",
     q: "What does Enterprise add?",
-    a: "Unlimited printers and editors, single sign-on, API access, custom retention and a service-level agreement. Pricing depends on your size, from about $250 a month.",
+    a: "Unlimited print stations and editors, single sign-on, API access, custom retention and a service-level agreement. Pricing depends on your size, from about $250 a month.",
   },
 ];

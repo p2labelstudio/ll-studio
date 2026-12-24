@@ -15,8 +15,8 @@ import Shot from "@/components/Shot";
 const gained: Record<string, string[]> = {
   solo: ["Cloud sync between your PC and phone", "Unlimited templates and the ready-made library", "Spreadsheet printing", "Email support"],
   team: ["Print through other devices", "Unlimited print-only users, free", "Shared template library", "Basic roles and 30 days of print history"],
-  business: ["Full roles and permissions", "A year of audit log and print history", "API access and priority support", "Cheaper extra printers"],
-  enterprise: ["Single sign-on", "Custom retention", "A service-level agreement", "Unlimited printers and editors"],
+  business: ["Full roles and permissions", "A year of audit log and print history", "Print API, webhooks, file drop and priority support", "Cheaper extra stations"],
+  enterprise: ["Single sign-on", "Custom retention", "A service-level agreement", "Unlimited stations, printers and editors"],
 };
 
 function UpgradePath({ plans }: { plans: Plan[] }) {
@@ -26,7 +26,7 @@ function UpgradePath({ plans }: { plans: Plan[] }) {
     <ul className="row-list pad bg" style={{ marginTop: 56 }}>
       {order.slice(1).map((next, i) => {
         const prev = order[i];
-        const dp = prev.printers !== null && next.printers !== null ? next.printers - prev.printers : null;
+        const dp = prev.stations !== null && next.stations !== null ? next.stations - prev.stations : null;
         const de = prev.editors !== null && next.editors !== null ? next.editors - prev.editors : null;
         const price = prev.yearly !== null && next.yearly !== null ? next.yearly - prev.yearly : null;
         const priceInr =
@@ -34,10 +34,10 @@ function UpgradePath({ plans }: { plans: Plan[] }) {
         let honest: React.ReactNode = null;
         if (next.id === "business") {
           const t = planById("team");
-          const n = next.printers! - t.printers!;
+          const n = next.stations! - t.stations!;
           honest = (
             <>
-              Team with {n} extra printers would cost <Amt usd={t.yearly! + n * t.extraPrinter!} inr={t.inr ? t.inr.yearly! + n * (t.inr.extraPrinter ?? 0) : undefined} /> a
+              Team with {n} extra stations would cost <Amt usd={t.yearly! + n * t.extraStation!} inr={t.inr ? t.inr.yearly! + n * (t.inr.extraStation ?? 0) : undefined} /> a
               month. Business is <Amt usd={next.yearly!} inr={next.inr?.yearly ?? undefined} /> and adds {de} more editors, full roles, a year of history and API access.
             </>
           );
@@ -45,7 +45,7 @@ function UpgradePath({ plans }: { plans: Plan[] }) {
         if (next.id === "team")
           honest = (
             <>
-              Solo cannot add printers. Team goes up to 5, and you can add more at <Amt usd={next.extraPrinter!} inr={next.inr?.extraPrinter} /> each.
+              Solo prints from {prev.stations} computers or phones. Team has {next.stations}, and you can add more at <Amt usd={next.extraStation!} inr={next.inr?.extraStation} /> each.
             </>
           );
         return (
@@ -63,7 +63,7 @@ function UpgradePath({ plans }: { plans: Plan[] }) {
                   "Custom price"
                 )}
                 {[
-                  dp === null ? "unlimited printers" : `${dp} more printer${dp === 1 ? "" : "s"}`,
+                  dp === null ? "unlimited stations" : dp > 0 ? `${dp} more station${dp === 1 ? "" : "s"}` : null,
                   de === null ? "unlimited editors" : de > 0 ? `${de} more editor${de === 1 ? "" : "s"}` : null,
                 ]
                   .filter(Boolean)
@@ -88,11 +88,12 @@ function UpgradePath({ plans }: { plans: Plan[] }) {
 export const metadata: Metadata = {
   title: "Pricing: free label printing software and paid plans",
   description:
-    "Free, Solo, Team, Business and Enterprise. Priced by printers and editors, not by every person who presses Print. Every new account gets 14 days of Business.",
+    "Free, Solo, Team, Business and Enterprise. Unlimited printers on every plan, and people who only print are free on Team and up. Every new account gets 14 days of Business.",
 };
 
 const baseRows: [string, string, string, string, string, string][] = [
-  ["Printers", "1", "2", "5", "15", "Unlimited"],
+  ["Printers", "Unlimited", "Unlimited", "Unlimited", "Unlimited", "Unlimited"],
+  ["Print stations", "2", "2", "3", "10", "Unlimited"],
   ["Editors", "1", "1", "3", "10", "Unlimited"],
   ["Print-only users", "–", "–", "Unlimited", "Unlimited", "Unlimited"],
   ["Devices", "2", "3", "Unlimited (fair use)", "Unlimited", "Unlimited"],
@@ -104,9 +105,11 @@ const baseRows: [string, string, string, string, string, string][] = [
   ["Spreadsheet and database printing", "Basic", "Basic", "Yes", "Yes", "Yes"],
   ["Roles and permissions", "–", "–", "Basic", "Full", "Full and custom"],
   ["Print history and audit log", "–", "–", "30 days", "1 year", "Custom"],
-  ["API access", "–", "–", "–", "Yes", "Yes"],
+  ["Print API and webhooks", "–", "–", "–", "Yes", "Yes"],
+  ["File drop: a file in a folder prints", "–", "–", "–", "Yes", "Yes"],
+  ["Live Google Sheets, shop orders and schedules", "–", "–", "–", "Yes", "Yes"],
   ["Single sign-on", "–", "–", "–", "–", "Yes"],
-  ["Extra printers", "–", "–", "$4 a month each", "$3 a month each", "Included"],
+  ["Extra print stations", "–", "–", "$8 a month each", "$6 a month each", "Included"],
   ["Support", "Community", "Email", "Email", "Priority", "Service-level agreement"],
 ];
 
@@ -115,15 +118,15 @@ export default async function Pricing() {
   const by = (id: string) => plans.find((x) => x.id === id)!;
   const n = (v: number | null) => (v === null ? "Unlimited" : String(v));
   const rows = baseRows.map((r) => {
-    if (r[0] === "Printers") return ["Printers", ...plans.map((x) => n(x.printers))] as typeof r;
+    if (r[0] === "Print stations") return ["Print stations", ...plans.map((x) => n(x.stations))] as typeof r;
     if (r[0] === "Editors") return ["Editors", ...plans.map((x) => n(x.editors))] as typeof r;
-    if (r[0] === "Extra printers")
+    if (r[0] === "Extra print stations")
       return [
-        "Extra printers",
+        "Extra print stations",
         "–",
         "–",
-        <><Amt usd={by("team").extraPrinter!} inr={by("team").inr?.extraPrinter} /> a month each</>,
-        <><Amt usd={by("business").extraPrinter!} inr={by("business").inr?.extraPrinter} /> a month each</>,
+        <><Amt usd={by("team").extraStation!} inr={by("team").inr?.extraStation} /> a month each</>,
+        <><Amt usd={by("business").extraStation!} inr={by("business").inr?.extraStation} /> a month each</>,
         "Included",
       ] as unknown as typeof r;
     return r;
@@ -131,10 +134,10 @@ export default async function Pricing() {
   return (
     <>
       <PageHead
-        title="Plans for one printer or a hundred."
+        title="Unlimited printers on every plan."
         lead={
           BILLING_OPEN
-            ? "You pay for printers and the people who design labels. Everyone who only presses Print is free."
+            ? "You pay for the computers and phones that print, and the people who design labels. Everyone who only presses Print is free on Team and up."
             : "Paid plans are coming soon and can't be bought yet. These are the prices we plan to launch with. Until then, LL Studio is free to use."
         }
         color="var(--field-3)"
@@ -187,8 +190,9 @@ export default async function Pricing() {
           </table>
         </div>
         <p className="muted body" style={{ marginTop: 24 }}>
-          Prices are in US dollars, or Indian rupees for customers in India (GST is added on top), and billed yearly unless you choose monthly. Other taxes are added at checkout where they apply. Some Business
-          and Enterprise features, such as API access and single sign-on, are rolling out as plans launch.
+          Prices are in US dollars, or Indian rupees for customers in India (GST is added on top), and billed yearly unless you choose monthly. Other taxes are added at checkout where they apply. A
+          print station is a computer or phone with printers of its own. It uses as many as you connect, and a phone that prints through another
+          device is not one. The Print API and file drop are explained in the <Link href="/docs/automation">docs</Link>.
         </p>
       </section>
 
@@ -227,15 +231,15 @@ export default async function Pricing() {
         <div className="cols">
           <div className="col-a body" data-rv>
             <p>
-              Your plan, how many printers and editors you use, and when each printer last printed, on a single screen. A printer counts once it
-              prints and stops counting after 30 days unused.
+              Your plan, which computers and phones print on it, your printers and your editors, on a single screen. A print station counts once
+              it prints and stops counting after 30 days unused.
             </p>
             <p>
-              Replacing one? Remove the old printer from your plan and the new one takes its place.
+              Replacing a computer? Remove the old one from your plan and the new one takes its place.
             </p>
           </div>
           <div className="col-b" data-rv>
-            <Shot name="pc-plan" alt="The Plan and usage screen showing printers 3 of 15, editors 2 of 10 and what the plan includes" />
+            <Shot name="pc-plan" alt="The Plan and usage screen showing print stations 2 of 10, editors 2 of 10 and what the plan includes" />
           </div>
         </div>
       </section>

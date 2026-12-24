@@ -52,6 +52,67 @@ pub fn uint(v: &Value) -> Option<u64> {
         .or_else(|| v.as_f64().filter(|f| *f >= 0.0).map(|f| f.round() as u64))
 }
 
+/// This computer's name on the account: "PC FRONTDESK". Each is a print station of its own.
+pub fn device_name() -> String {
+    let name = std::env::var("COMPUTERNAME").ok().or_else(|| std::fs::read_to_string("/etc/hostname").ok());
+    match name.as_deref().map(str::trim) {
+        Some(n) if !n.is_empty() => format!("PC {n}"),
+        _ if cfg!(windows) => "Windows PC".into(),
+        _ => "Linux PC".into(),
+    }
+}
+
+/// What tells this computer or phone from others with the same name, as a print station: the
+/// same for everyone who signs in on it and after installing again. A computer has a number of
+/// its own, which never leaves it: only a one-way hash with its name does. A phone keeps a
+/// random one in `dir` (left out of Android's backups, so a copied phone gets its own).
+pub fn station_id(dir: &Path) -> Option<String> {
+    if let Some(machine) = machine_number() {
+        return Some(short_hash(&format!("LL Studio print station\n{machine}\n{}", device_name())));
+    }
+    let file = dir.join("station");
+    let kept = std::fs::read_to_string(&file).unwrap_or_default();
+    if kept.len() == 32 && kept.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Some(kept);
+    }
+    // The standard library seeds this from the system's random numbers.
+    let random = || std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), now_ms());
+    let new = short_hash(&format!("{}\n{}\n{}", crate::telemetry::random_id(), random(), random()));
+    // Without a place to keep it, each start would be another station.
+    std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&file, &new)).ok().map(|_| new)
+}
+
+/// 32 hexadecimal digits of the text's SHA-256.
+pub fn short_hash(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(windows)]
+fn machine_number() -> Option<String> {
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn RegGetValueW(key: isize, sub: *const u16, name: *const u16, flags: u32, kind: *mut u32, data: *mut u16, bytes: *mut u32) -> i32;
+    }
+    const LOCAL_MACHINE: isize = 0x8000_0002_u32 as i32 as isize;
+    const TEXT: u32 = 2;
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (key, name) = (wide(r"SOFTWARE\Microsoft\Cryptography"), wide("MachineGuid"));
+    let mut text = [0u16; 128];
+    let mut bytes = std::mem::size_of_val(&text) as u32;
+    // SAFETY: both names end in 0, and `bytes` is the size of the buffer that is written.
+    let found = unsafe { RegGetValueW(LOCAL_MACHINE, key.as_ptr(), name.as_ptr(), TEXT, std::ptr::null_mut(), text.as_mut_ptr(), &mut bytes) } == 0;
+    let end = text.iter().position(|c| *c == 0).unwrap_or(text.len());
+    (found && end > 0).then(|| String::from_utf16_lossy(&text[..end]))
+}
+
+#[cfg(not(windows))]
+fn machine_number() -> Option<String> {
+    let id = std::fs::read_to_string("/etc/machine-id").or_else(|_| std::fs::read_to_string("/var/lib/dbus/machine-id")).ok()?;
+    let id = id.trim();
+    (id.len() >= 32).then(|| id.to_string())
+}
+
 /// Where the Windows app keeps its account and sync state (`LABEL_STUDIO_CLOUD` overrides).
 pub fn desktop_folder() -> PathBuf {
     if let Some(dir) = std::env::var_os("LABEL_STUDIO_CLOUD") {
@@ -1965,7 +2026,7 @@ mod tests {
             ("business", "trial", 14)
         );
         b.cloud.refresh_plan(&UreqHttp).unwrap();
-        assert_eq!(a.cloud.plan().printers, Some(15));
+        assert_eq!(a.cloud.plan().stations, Some(10));
         let key = account::printer_key("ble://AA:BB:CC:DD:EE:01");
         assert_eq!(
             a.cloud

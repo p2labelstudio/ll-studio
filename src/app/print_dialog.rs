@@ -26,7 +26,7 @@ pub enum Range {
 
 pub(super) enum Msg {
     Progress(usize, usize, &'static str),
-    /// The plan's printer limit is reached: (in use, limit).
+    /// The plan's print stations are all in use: (in use, limit).
     Limit(u32, u32),
     Done(Result<String, CutShort>),
 }
@@ -62,14 +62,14 @@ impl CutShort {
 pub enum PlanRequest {
     /// The plan window, at its usage.
     Usage,
-    /// Billing: one more printer on the plan.
-    AddPrinter,
+    /// Billing: one more print station on the plan.
+    AddStation,
     /// Billing: choose a bigger plan.
     Upgrade,
 }
 
-/// Asks the plan before printing on `info` (it counts once it prints) and logs the print
-/// for the team. Err((in use, limit)) when the plan's printers are all taken; a printer
+/// Asks the plan before printing (this PC is a print station once it prints) and logs the
+/// print for the team. Err((in use, limit)) when the plan's stations are all taken; a PC
 /// removed from the plan lately is Err((0, 0)).
 pub(super) fn plan_allows(
     info: &PrinterInfo,
@@ -100,9 +100,14 @@ pub(super) fn plan_allows(
         via,
     ) {
         PrintCheck::Allowed => Ok(()),
-        PrintCheck::PrinterLimit { used, limit } => Err((used, limit)),
+        PrintCheck::StationLimit { used, limit } => Err((used, limit)),
         PrintCheck::Removed { .. } => Err((0, 0)),
     }
+}
+
+/// Who else prints on the plan, when this device may not.
+pub(super) fn stations_taken(limit: u32) -> String {
+    format!("All {limit} print stations (computers and phones) on your plan are in use.")
 }
 
 struct Job {
@@ -147,7 +152,7 @@ pub struct PrintDialog {
     pub shared_profiles: Arc<std::sync::Mutex<BTreeMap<String, Profile>>>,
     /// Whether this PC's printers are offered to the account's other devices.
     pub share: Arc<AtomicBool>,
-    /// The plan's printer limit stopped the last print: (in use, limit).
+    /// The plan's station limit stopped the last print: (in use, limit).
     limit: Option<(u32, u32)>,
     /// The printer that limit stopped: another one may still print.
     limit_for: String,
@@ -156,6 +161,8 @@ pub struct PrintDialog {
     /// The plan allows printing through other devices, and the owner may buy more.
     pub remote_allowed: bool,
     pub can_bill: bool,
+    /// Extra print stations can be added to this plan (Team and Business).
+    pub can_add_station: bool,
     /// Values typed for the label's {{ask:…}} fields, by name.
     pub answers: BTreeMap<String, String>,
     /// The run a first key press offered: pressing again prints it. Printing one record
@@ -323,6 +330,7 @@ impl PrintDialog {
             plan_request: None,
             remote_allowed: true,
             can_bill: true,
+            can_add_station: false,
             answers: BTreeMap::new(),
             offered: None,
             warnings: Vec::new(),
@@ -583,10 +591,10 @@ impl PrintDialog {
             let _ = tx.send(Msg::Progress(0, total, "Checking the plan"));
             if let Err((used, limit)) = plan_allows(&info, &project.name, labels, copies, None) {
                 let message = if limit == 0 {
-                    format!("{} was removed from your plan in the last 30 days, so it cannot print on it yet. Nothing was sent.", info.name)
+                    "This PC was removed from your plan in the last 30 days, so it cannot print on it yet. Nothing was sent.".to_string()
                 } else {
                     let _ = tx.send(Msg::Limit(used, limit));
-                    format!("{} cannot print: all {limit} printers on your plan are in use. Nothing was sent.", info.name)
+                    format!("{} Nothing was sent.", stations_taken(limit))
                 };
                 let _ = tx.send(Msg::Done(Err(message.into())));
                 return;
@@ -757,21 +765,22 @@ impl PrintDialog {
                 if let Some((used, limit)) = self.limit.filter(|_| self.job.is_none()) {
                     egui::Frame::new().fill(pal.warning.gamma_multiply(0.12)).corner_radius(8).inner_margin(10).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.label(RichText::new(format!("All {limit} printer{} on your plan {} in use", if limit == 1 { "" } else { "s" }, if limit == 1 { "is" } else { "are" })).strong().color(pal.text));
-                        ui.label(RichText::new(format!("{used} printer{} printed in the last 30 days. Add this one to your plan, or free up one you no longer use.", if used == 1 { "" } else { "s" })).color(pal.muted).small());
+                        ui.label(RichText::new(stations_taken(limit)).strong().color(pal.text)).on_hover_text(format!("{used} printed in the last 30 days"));
+                        let how = if self.can_add_station { "Add this PC to your plan, or remove one you no longer use." } else { "Choose a plan with more of them, or remove one you no longer use." };
+                        ui.label(RichText::new(format!("Each prints on any number of printers. {how}")).color(pal.muted).small());
                         ui.horizontal_wrapped(|ui| {
                             if self.can_bill {
-                                if theme::primary_button(ui, Some("plus"), "Add a printer to the plan").clicked() {
-                                    self.plan_request = Some(PlanRequest::AddPrinter);
+                                if self.can_add_station && theme::primary_button(ui, Some("plus"), "Add a print station").clicked() {
+                                    self.plan_request = Some(PlanRequest::AddStation);
                                 }
                                 if theme::secondary_button(ui, Some("star"), "Choose a plan").clicked() {
                                     self.plan_request = Some(PlanRequest::Upgrade);
                                 }
                             }
-                            if theme::secondary_button(ui, None, "See printers in use").clicked() {
+                            if theme::secondary_button(ui, None, "See stations in use").clicked() {
                                 self.plan_request = Some(PlanRequest::Usage);
                             }
-                            if theme::secondary_button(ui, Some("refresh"), "Try again").on_hover_text("After adding or freeing a printer").clicked() {
+                            if theme::secondary_button(ui, Some("refresh"), "Try again").on_hover_text("After adding or removing a station").clicked() {
                                 self.limit = None;
                             }
                         });
@@ -1352,7 +1361,7 @@ impl PrintDialog {
         self.remotes.set_for_test(devices);
     }
 
-    /// For UI tests: as if the plan's printer limit stopped a print.
+    /// For UI tests: as if the plan's station limit stopped a print.
     #[cfg(test)]
     pub fn set_limit(&mut self, used: u32, limit: u32) {
         self.limit = Some((used, limit));
