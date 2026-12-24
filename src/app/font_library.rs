@@ -39,14 +39,12 @@ impl Default for FontLibrary {
 }
 
 impl FontLibrary {
-    fn load(&mut self, ctx: &egui::Context) {
+    fn load(&mut self, ctx: &egui::Context, server: &str) {
         self.mine = fontlib::installed();
         self.loading = true;
-        let (tx, ctx) = (self.tx.clone(), ctx.clone());
+        let (tx, ctx, server) = (self.tx.clone(), ctx.clone(), server.to_string());
         std::thread::spawn(move || {
-            let _ = tx.send(Done::Catalogue(fontlib::catalogue(
-                &crate::sync::UreqHttp,
-            )));
+            let _ = tx.send(Done::Catalogue(fontlib::catalogue(&crate::sync::UreqHttp, &server)));
             ctx.request_repaint();
         });
     }
@@ -61,13 +59,13 @@ impl FontLibrary {
         });
     }
 
-    /// Shows the window when open. Returns a message for the status bar.
-    pub fn show(&mut self, ctx: &egui::Context) -> Option<(String, bool)> {
+    /// Shows the window when open; `server` is the one in use. Returns a message for the status bar.
+    pub fn show(&mut self, ctx: &egui::Context, server: impl Fn() -> String) -> Option<(String, bool)> {
         if !self.open {
             return None;
         }
         if self.fonts.is_empty() && !self.loading && self.error.is_none() {
-            self.load(ctx);
+            self.load(ctx, &server());
         }
         let mut say = None;
         while let Ok(done) = self.rx.try_recv() {
@@ -118,7 +116,7 @@ impl FontLibrary {
                     }
                     if ui.button("Refresh").clicked() {
                         self.error = None;
-                        self.load(ui.ctx());
+                        self.load(ui.ctx(), &server());
                     }
                 });
                 ui.separator();
@@ -164,7 +162,7 @@ impl FontLibrary {
                         }
                     });
                     if let Some(e) = &self.error {
-                        ui.colored_label(ui.visuals().error_fg_color, format!("{e}. Check the internet connection, then Refresh."));
+                        ui.colored_label(ui.visuals().error_fg_color, e);
                     } else if self.loading {
                         ui.horizontal(|ui| {
                             ui.spinner();

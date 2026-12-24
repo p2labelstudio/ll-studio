@@ -182,9 +182,17 @@ private fun LabelCanvas(s: AppState, info: LabelInfo, modifier: Modifier, object
         fun hit(at: Offset): Obj? {
             val mm = toMm(at)
             val slack = 2f / zoom
-            return info.objects.lastOrNull { o ->
-                o.visible && inSection(o) && mm.x >= o.x - slack && mm.x <= o.x + o.width + slack && mm.y >= o.y - slack && mm.y <= o.y + o.height + slack
+            fun within(o: Obj, grow: Float) = mm.x >= o.x - grow && mm.x <= o.x + o.width + grow && mm.y >= o.y - grow && mm.y <= o.y + o.height + grow
+            // As on the PC (`hit` in src/model.rs): inside a border or an empty frame, the object
+            // seen through it, or the innermost frame when there is none.
+            var frame: Obj? = null
+            for (o in info.objects.asReversed()) {
+                if (!o.visible || !inSection(o) || !within(o, slack)) continue
+                if (frame != null && o.width * o.height >= frame.width * frame.height) continue
+                if (!o.outline || !within(o, -(slack + o.strokeMm))) return o
+                frame = o
             }
+            return frame
         }
         val selected = s.selected?.let { i -> info.objects.getOrNull(i) }
 

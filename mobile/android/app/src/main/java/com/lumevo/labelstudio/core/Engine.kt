@@ -61,6 +61,8 @@ data class Obj(val json: JSONObject) {
     val border: String get() = json.optString("border")
     val fill get() = json.optBoolean("fill")
     val strokeMm get() = json.optDouble("stroke_mm", 0.2).toFloat()
+    /** Only its line shows (a border, an empty frame): what lies inside is seen through it. */
+    val outline get() = kind == "Rectangle" && (!fill || border.isNotEmpty())
     private val style get() = json.optJSONObject("style") ?: JSONObject()
     val bold get() = style.optBoolean("bold")
     val italic get() = style.optBoolean("italic")

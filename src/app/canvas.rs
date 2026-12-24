@@ -360,16 +360,9 @@ impl Canvas {
         }
     }
 
-    /// Topmost visible element under `mm`.
+    /// The visible element a click at `mm` means.
     fn hit(&self, p: &Project, mm: Pos2) -> Option<usize> {
-        let slack = 3. / self.zoom;
-        (0..p.elements.len()).rev().find(|i| {
-            let e = &p.elements[*i];
-            e.visible
-                && Rect::from_min_size(pos2(e.x, e.y), vec2(e.width, e.height))
-                    .expand(slack)
-                    .contains(mm)
-        })
+        crate::model::hit(&p.elements, mm.x, mm.y, 3. / self.zoom)
     }
 
     fn snap_targets(&self, p: &Project, exclude: &Selection) -> (Vec<f32>, Vec<f32>) {

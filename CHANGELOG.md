@@ -7,6 +7,16 @@ section into the release.
 
 ## Unreleased
 
+## 0.12.1 (2026-12-24)
+Small things that got in the way: the font search, clicking inside a border, and clearer barcode messages.
+
+- **Searching for a font** on the PC no longer closes the font list.
+- **Clicking inside a border or an empty frame** selects the object inside it, on the PC and the phone. Click the line of the border, or where nothing else is, for the border itself.
+- **A wrong barcode number is explained.** “The last digit is a check digit and should be 1” instead of a technical error, for every barcode type.
+- **An accented letter in a Codabar barcode** no longer closes the app.
+- **Table rows line up.** In low rows, a cell with a g, p or y stood a little higher than its neighbours.
+- **Fonts from your own server.** The community edition asks the server you use for its font library. Without a server, Line Emoji on the phone explains how to add its free font from a file.
+
 ## 0.12.0 (2026-12-24)
 Unlimited printers on every plan, and labels that print when your ERP saves a file.
 

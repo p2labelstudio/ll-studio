@@ -135,6 +135,8 @@ fn print_job(job: &relay::Claimed) -> Result<Value, String> {
 /// a callback, see ffi.rs).
 pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Value, String> {
     use label_studio::fontlib;
+    // The server in use, without waiting for a sync that holds the account.
+    let server = || DIR.lock().unwrap_or_else(|e| e.into_inner()).clone().map(|d| Cloud::open(d).service().to_string()).unwrap_or_default();
     // The font library needs the network but not the account.
     match method {
         // A newer signed release with an APK for this phone, or null.
@@ -153,11 +155,11 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
             return Ok(json!({ "ready": s.ready(), "text": s.text() }));
         }
         "font_library" => {
-            return serde_json::to_value(fontlib::catalogue(http)?).map_err(|e| e.to_string());
+            return serde_json::to_value(fontlib::catalogue(http, &server())?).map_err(|e| e.to_string());
         }
         "font_install" => {
             let family = args.get("family").and_then(Value::as_str).unwrap_or("");
-            let font = fontlib::catalogue(http)?.into_iter().find(|f| f.family == family).ok_or("That font is not in the library")?;
+            let font = fontlib::catalogue(http, &server())?.into_iter().find(|f| f.family == family).ok_or("That font is not in the library")?;
             fontlib::install(http, &font)?;
             return Ok(Value::Null);
         }

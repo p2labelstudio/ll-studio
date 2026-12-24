@@ -522,6 +522,24 @@ fn default_arc_degrees() -> f32 {
 fn default_stroke() -> f32 {
     0.2
 }
+/// The object a click at `x`, `y` means: the topmost one there. Inside a border or an empty
+/// frame that is the object seen through it, or the innermost frame when there is none.
+/// (The phone does the same: `hit` in LabelScreen.kt.)
+pub fn hit(elements: &[Element], x: f32, y: f32, slack: f32) -> Option<usize> {
+    let within = |e: &Element, grow: f32| x >= e.x - grow && x <= e.x + e.width + grow && y >= e.y - grow && y <= e.y + e.height + grow;
+    let area = |i: usize| elements[i].width * elements[i].height;
+    let mut frame: Option<usize> = None;
+    for (i, e) in elements.iter().enumerate().rev().filter(|(_, e)| e.visible && within(e, slack)) {
+        if e.is_outline() && within(e, -(slack + e.stroke_mm)) {
+            if frame.is_none_or(|f| area(i) < area(f)) {
+                frame = Some(i);
+            }
+        } else if frame.is_none_or(|f| area(i) < area(f)) {
+            return Some(i);
+        }
+    }
+    frame
+}
 impl Element {
     pub fn new(kind: Kind, content: impl Into<String>, x: f32, y: f32, w: f32, h: f32) -> Self {
         Self {
@@ -554,6 +572,10 @@ impl Element {
             native: None,
             wdfx_meta: BTreeMap::new(),
         }
+    }
+    /// Only its line shows (a border, an empty frame); what lies inside it is seen through it.
+    pub fn is_outline(&self) -> bool {
+        self.kind == Kind::Rectangle && (!self.fill || matches!(self.shape, ShapeKind::Border(_)))
     }
     /// Embedded bytes for this image element's current content, if any.
     pub fn embedded_image(&self, content: &str) -> Option<&[u8]> {
@@ -964,6 +986,32 @@ mod base64_bytes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_click_inside_a_border_means_what_is_inside() {
+        let text = Element::new(Kind::Text, "Price", 10., 10., 20., 5.);
+        let mut border = Element::new(Kind::Rectangle, "", 1., 1., 48., 28.);
+        border.shape = ShapeKind::Border(crate::borders::BorderStyle::SolidThin);
+        let photo = Element::new(Kind::Image, "", 0., 0., 50., 30.);
+        // The border on top, as when it is added last.
+        let all = [text.clone(), border.clone()];
+        assert_eq!(hit(&all, 15., 12., 0.3), Some(0), "the text inside");
+        assert_eq!(hit(&all, 1.1, 15., 0.3), Some(1), "the border on its line");
+        assert_eq!(hit(&all, 40., 25., 0.3), Some(1), "and where nothing else is");
+        assert_eq!(hit(&all, 60., 25., 0.3), None);
+        // A small empty frame on a picture is still the frame, and the innermost of two.
+        let small = Element::new(Kind::Rectangle, "", 8., 8., 24., 9.);
+        assert_eq!(hit(&[photo.clone(), small.clone()], 12., 9.5, 0.3), Some(1));
+        assert_eq!(hit(&[text.clone(), small.clone(), border.clone()], 9.5, 16., 0.3), Some(1));
+        assert_eq!(hit(&[text.clone(), small, border.clone()], 15., 12., 0.3), Some(0));
+        // A filled shape hides what is under it.
+        let mut filled = Element::new(Kind::Rectangle, "", 5., 5., 40., 20.);
+        filled.fill = true;
+        assert_eq!(hit(&[text.clone(), filled], 15., 12., 0.3), Some(1));
+        // What is hidden cannot be clicked.
+        border.visible = false;
+        assert_eq!(hit(&[text, border], 40., 25., 0.3), None);
+    }
     #[test]
     fn inch_preset_is_exact() {
         assert_eq!(mm_pixels(101.6, 300.), 1200);
