@@ -37,12 +37,12 @@ export const plans: Plan[] = [
     yearly: 0,
     monthly: 0,
     who: "Try it on your own",
-    stations: 1,
+    stations: 2,
     editors: 1,
     extraStation: null,
     blurb:
-      "One computer or phone that prints, on as many printers as you have. One editor and three templates. No account sync, no printing through other devices.",
-    includes: ["Unlimited printers", "1 print station", "1 editor", "2 devices", "3 templates", "Community support"],
+      "Two computers or phones that print, on as many printers as you have. One editor and three templates. No account sync, no printing through other devices.",
+    includes: ["Unlimited printers", "2 print stations", "1 editor", "2 devices", "3 templates", "Community support"],
     cta: "Start free",
   },
   {
@@ -52,14 +52,14 @@ export const plans: Plan[] = [
     yearly: 9,
     monthly: 12,
     who: "One person, any number of printers",
-    stations: 1,
+    stations: 2,
     editors: 1,
     extraStation: null,
     blurb:
       "Everything a one-person business needs: unlimited templates, the ready-made template library, cloud sync between your PC and phone, and basic data-linked printing from a spreadsheet.",
     includes: [
       "Unlimited printers",
-      "1 print station",
+      "2 print stations",
       "1 editor",
       "3 devices",
       "Unlimited templates",

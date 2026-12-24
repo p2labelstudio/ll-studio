@@ -65,7 +65,7 @@ impl Plan {
             trial_days_left: 0,
             role: "owner".into(),
             org_name: String::new(),
-            stations: Some(1),
+            stations: Some(2),
             editors: Some(1),
             templates: Some(3),
             history_days: 0,

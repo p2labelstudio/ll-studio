@@ -45,7 +45,7 @@ function UpgradePath({ plans }: { plans: Plan[] }) {
         if (next.id === "team")
           honest = (
             <>
-              Solo prints from one computer or phone. Team has {next.stations}, and you can add more at <Amt usd={next.extraStation!} inr={next.inr?.extraStation} /> each.
+              Solo prints from {prev.stations} computers or phones. Team has {next.stations}, and you can add more at <Amt usd={next.extraStation!} inr={next.inr?.extraStation} /> each.
             </>
           );
         return (
@@ -93,7 +93,7 @@ export const metadata: Metadata = {
 
 const baseRows: [string, string, string, string, string, string][] = [
   ["Printers", "Unlimited", "Unlimited", "Unlimited", "Unlimited", "Unlimited"],
-  ["Print stations", "1", "1", "3", "10", "Unlimited"],
+  ["Print stations", "2", "2", "3", "10", "Unlimited"],
   ["Editors", "1", "1", "3", "10", "Unlimited"],
   ["Print-only users", "–", "–", "Unlimited", "Unlimited", "Unlimited"],
   ["Devices", "2", "3", "Unlimited (fair use)", "Unlimited", "Unlimited"],

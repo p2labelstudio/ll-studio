@@ -109,13 +109,13 @@ fun StationLimitDialog(s: AppState) {
     AlertDialog(
         onDismissRequest = { s.stationLimit = null },
         icon = { Ic(R.drawable.ic_printer, null, tint = pal.warning) },
-        title = { Text(if (limit == 1) "Another computer or phone prints on your plan" else "All $limit print stations on your plan are in use") },
+        title = { Text("All $limit print stations on your plan are in use") },
         text = {
             Text(
-                (if (limit == 1) "Your plan prints from one computer or phone, on any number of printers. " else "$used computers and phones printed in the last 30 days, each on any number of printers. ") + when {
+                "$used computers and phones printed in the last 30 days, each on any number of printers. " + when {
                     !p.canBill -> "Ask the team's owner to add a print station."
                     addable -> "Add this phone to your plan, or remove one you no longer use."
-                    else -> "Choose a plan with more of them, or remove the one you no longer use."
+                    else -> "Choose a plan with more of them, or remove one you no longer use."
                 },
             )
         },

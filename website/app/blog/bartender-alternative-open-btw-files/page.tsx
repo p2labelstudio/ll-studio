@@ -65,7 +65,7 @@ export default function Post() {
         </li>
         <li>
           <b>Unlimited printers on every plan.</b> People who only press Print are free on Team and above, and there is a free plan to try it
-          on one computer or phone. <Link href="/pricing">See plans</Link>.
+          on two computers or phones. <Link href="/pricing">See plans</Link>.
         </li>
       </ul>
 

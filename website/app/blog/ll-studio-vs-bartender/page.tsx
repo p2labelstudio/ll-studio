@@ -7,10 +7,10 @@ export const metadata = articleMetadata(slug);
 const rows: [what: string, ours: string, theirs: string][] = [
   [
     "Lowest paid price, US list",
-    "Solo: $90 a year, or $12 month to month. 1 editor, one computer or phone that prints, unlimited printers.",
+    "Solo: $90 a year, or $12 month to month. 1 editor, two computers or phones that print, unlimited printers.",
     "Starter: from $199 a year. 1 user. Annual agreements only.",
   ],
-  ["Free use", "Free plan: one computer or phone that prints, unlimited printers, 3 templates. Community edition on your own server.", "30-day trial."],
+  ["Free use", "Free plan: two computers or phones that print, unlimited printers, 3 templates. Community edition on your own server.", "30-day trial."],
   ["Designing labels", "Windows, Linux and Android.", "Windows."],
   [
     "Data",

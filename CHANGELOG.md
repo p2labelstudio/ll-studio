@@ -6,9 +6,11 @@ Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` tur
 section into the release.
 
 ## Unreleased
+
+## 0.12.0 (2026-12-24)
 Unlimited printers on every plan, and labels that print when your ERP saves a file.
 
-- **Unlimited printers on every plan,** Free too. LL Studio Cloud counts print stations instead: the computers and phones that print on printers of their own. Subscriptions from before this change keep their old rule as well, whichever lets a print out.
+- **Unlimited printers on every plan,** Free too. LL Studio Cloud counts print stations instead: the computers and phones that print on printers of their own. Free and Solo have two, so your PC and your phone both print. Subscriptions from before this change keep their old rule as well, whichever lets a print out.
 - **File drop** (official edition, Business and Enterprise). Choose a folder, a label and a printer, and every CSV or Excel file another program saves there prints by itself. Printed files are put away, and one that fails says why.
 - **Clearer privacy wording.** The switch for app usage says who gets it: the LL Studio developers, to improve the app.
 

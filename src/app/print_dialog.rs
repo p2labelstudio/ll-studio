@@ -107,10 +107,7 @@ pub(super) fn plan_allows(
 
 /// Who else prints on the plan, when this device may not.
 pub(super) fn stations_taken(limit: u32) -> String {
-    match limit {
-        1 => "Your plan prints from one computer or phone, and another one is in use.".into(),
-        n => format!("All {n} print stations (computers and phones) on your plan are in use."),
-    }
+    format!("All {limit} print stations (computers and phones) on your plan are in use.")
 }
 
 struct Job {
