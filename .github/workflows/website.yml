@@ -1,7 +1,8 @@
 # Deploys the website (p2label.com) when it or the changelog changes on main, after every
 # release, or by hand (Actions > Website > Run workflow); pull requests that touch it are
-# built but not deployed. Nothing else starts it. Needs CLOUDFLARE_API_TOKEN in the
-# "release" environment.
+# built but not deployed. It also looks twice each morning for a blog post dated that day
+# (website/lib/posts.ts) and deploys if there is one. Nothing else starts it.
+# Needs CLOUDFLARE_API_TOKEN in the "release" environment.
 name: Website
 on:
   push:
@@ -9,6 +10,9 @@ on:
     paths: ["website/**", "CHANGELOG.md", ".github/workflows/website.yml"]
   pull_request:
     paths: ["website/**", "CHANGELOG.md", ".github/workflows/website.yml"]
+  schedule: # UTC; twice, because GitHub can skip a run
+    - cron: "17 0 * * *"
+    - cron: "17 6 * * *"
   workflow_call:
   workflow_dispatch:
 
@@ -27,8 +31,24 @@ jobs:
       - run: npm ci && npm run build
         working-directory: website
 
+  due:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-22.04
+    outputs:
+      posts: ${{ steps.due.outputs.posts }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - id: due
+        run: |
+          posts=$(node website/scripts/hold-scheduled-posts.mjs --due)
+          echo "Due today: ${posts:-none}"
+          echo "posts=$posts" >> "$GITHUB_OUTPUT"
+
   deploy:
-    if: github.event_name != 'pull_request'
+    needs: due
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && (github.event_name != 'schedule' || needs.due.outputs.posts != '') }}
     runs-on: ubuntu-22.04
     environment: release
     env:

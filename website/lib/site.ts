@@ -41,6 +41,9 @@ export const REVIEW = {
 /** The 55-second tour: on YouTube, and the same file served from this site. */
 export const TOUR = { youtube: "https://www.youtube.com/watch?v=-O-mYKZFXUQ", id: "-O-mYKZFXUQ" };
 
+/** The 6-minute guide to the label designer, on YouTube. */
+export const DESIGNER_VIDEO = { youtube: "https://www.youtube.com/watch?v=47NsL2oaclU", id: "47NsL2oaclU" };
+
 /** Product Hunt launch day (00:01 to 23:59 Pacific, 17 December 2026). */
 export const LAUNCH = {
   url: "https://www.producthunt.com/posts/ll-studio",

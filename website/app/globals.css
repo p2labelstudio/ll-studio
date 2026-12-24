@@ -2578,6 +2578,30 @@ table.compare {
   background: #ffffff1a;
   overflow-wrap: anywhere;
 }
+.prose kbd {
+  font: inherit;
+  font-size: 0.86em;
+  padding: 0.1em 0.45em;
+  border: 1px solid #ffffff4d;
+  border-radius: 6px;
+}
+.prose .tour-video {
+  margin: 1.4em 0;
+}
+/* The poster's words are at the bottom left. */
+.prose .tour-play {
+  top: clamp(14px, 2vw, 24px);
+  bottom: auto;
+  width: clamp(48px, 5vw, 60px);
+  height: clamp(48px, 5vw, 60px);
+}
+.prose .tour-play svg {
+  width: 50%;
+  height: 50%;
+}
+.prose .shot + .post-note {
+  margin-top: 0;
+}
 .prose .shot {
   margin: 1.4em 0;
 }
