@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +65,7 @@ data class LibFont(val family: String, val group: String, val sizeKb: Int, val i
 data class MyFont(val family: String, val files: List<String>)
 
 const val EmojiFont = "Noto Emoji"
+private val FontFileTypes = arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream")
 
 /** A Compose font family from font files the app has downloaded, for previews. */
 fun previewFamily(dir: File, files: List<String>): FontFamily? =
@@ -84,7 +86,7 @@ fun FontsScreen(s: AppState) {
                     "Add a font here and it can be chosen for any text on your labels. Fonts you add stay on this phone.",
                     color = pal.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp),
                 )
-                OutlinedButton({ pick.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream")) }, Modifier.padding(horizontal = 16.dp)) {
+                OutlinedButton({ pick.launch(FontFileTypes) }, Modifier.padding(horizontal = 16.dp)) {
                     Ic(R.drawable.ic_file_up, null)
                     Spacer(Modifier.width(8.dp))
                     Text("Add a font file (.ttf, .otf)")
@@ -159,6 +161,8 @@ fun LineEmojiSheet(s: AppState, onDismiss: () -> Unit) {
     val family = remember(mine) { mine?.let { previewFamily(dir, it.files) } }
     var query by remember { mutableStateOf("") }
     var group by remember { mutableStateOf(EmojiGroups.first().first) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(s::importFont) }
+    val browser = LocalUriHandler.current
     LaunchedEffect(Unit) { s.loadFonts() }
     ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = pal.panel) {
         Column(Modifier.fillMaxWidth().height(520.dp)) {
@@ -168,8 +172,21 @@ fun LineEmojiSheet(s: AppState, onDismiss: () -> Unit) {
                     Spacer(Modifier.height(10.dp))
                     Text("Line Emoji", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text("Emoji drawn in black lines, so they print sharp on labels. They need the Noto Emoji font (about 2 MB), downloaded once.", color = pal.muted, modifier = Modifier.padding(vertical = 10.dp))
-                    if (EmojiFont in s.fontBusy) CircularProgressIndicator() else Button({ s.installFont(EmojiFont) }) { Text("Download") }
-                    s.fontError?.let { Text(it, color = pal.danger, modifier = Modifier.padding(top = 8.dp)) }
+                    val error = s.fontError
+                    when {
+                        EmojiFont in s.fontBusy -> CircularProgressIndicator()
+                        error == null -> Button({ s.installFont(EmojiFont) }) { Text("Download") }
+                        // No server, or it has no fonts: the font is free, so it can come from a file.
+                        else -> {
+                            Text(error, color = pal.danger)
+                            Text("Noto Emoji is free on Google Fonts. Download it there, unpack it and choose its .ttf file here.", color = pal.muted, modifier = Modifier.padding(vertical = 10.dp))
+                            Button({ pick.launch(FontFileTypes) }) { Text("Choose the font file") }
+                            Row {
+                                TextButton({ runCatching { browser.openUri("https://fonts.google.com/noto/specimen/Noto+Emoji") } }) { Text("Open Google Fonts") }
+                                TextButton({ s.loadFonts() }) { Text("Try again") }
+                            }
+                        }
+                    }
                 }
                 return@Column
             }

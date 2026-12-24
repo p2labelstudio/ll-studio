@@ -179,6 +179,9 @@ struct TextBox<'a> {
     width: u32,
     height: u32,
     valign_center: bool,
+    /// Highest and lowest ink of all the text this shares a line with (a row of a table), so
+    /// that every cell has the same baseline. None: its own.
+    line_ink: Option<(f32, f32)>,
 }
 
 fn draw_text_box(layer: &mut RgbaImage, b: TextBox, fallback: &FontArc, top: f32) {
@@ -195,8 +198,9 @@ fn draw_text_box(layer: &mut RgbaImage, b: TextBox, fallback: &FontArc, top: f32
     };
     // A font leaves room for accents above its capitals. In a box as low as the letters
     // that room would push the tails of g, p and y out at the bottom: use it for them.
-    let first = lines.first().and_then(|l| ink_range(&font, scale, l));
-    let last = lines.last().and_then(|l| ink_range(&font, scale, l));
+    let shared = b.line_ink.filter(|_| lines.len() == 1);
+    let first = shared.or_else(|| lines.first().and_then(|l| ink_range(&font, scale, l)));
+    let last = shared.or_else(|| lines.last().and_then(|l| ink_range(&font, scale, l)));
     let top = match (first, last) {
         (Some((ink_top, _)), Some((_, ink_bottom))) => {
             let baseline = top + scaled.ascent();
@@ -204,6 +208,9 @@ fn draw_text_box(layer: &mut RgbaImage, b: TextBox, fallback: &FontArc, top: f32
             let above = baseline + ink_top;
             if below > 0. && below <= above {
                 top - below
+            } else if shared.is_some() && below > 0. {
+                // Not enough room for the whole row: what there is goes to all of it.
+                top - above.max(0.)
             } else {
                 top
             }
@@ -544,6 +551,10 @@ pub fn barcode_matrix(
     if content.is_empty() {
         return Err(format!("{} needs a value", format.label()));
     }
+    // The Codabar encoder cannot take anything but plain characters (it would stop the app).
+    if *format == BarcodeFormat::Codabar && !content.is_ascii() {
+        return Err(wrong_value(format, content));
+    }
     let matrix = if format.is_gs1() {
         // GS1: FNC1 first, then the elements with separators where GS1 needs them.
         let elements = crate::gs1::parse(content)?;
@@ -558,8 +569,60 @@ pub fn barcode_matrix(
     } else {
         MultiFormatWriter.encode(content, &rformat, 0, 0)
     }
-    .map_err(|v| format!("{}: {v}", format.label()))?;
+    .map_err(|_| wrong_value(format, content))?;
     Ok(trim_quiet_zone(matrix, format.is_2d()))
+}
+
+/// The 11 digits of the UPC-A number that a UPC-E of 7 digits stands for: its check digit is
+/// worked out from those. None unless it starts with 0 or 1.
+fn upc_e_in_full(short: &str) -> Option<String> {
+    let system = short.get(..1).filter(|s| matches!(*s, "0" | "1"))?;
+    let (d, last) = (short.get(1..6)?, short.get(6..7)?);
+    Some(match last {
+        "0" | "1" | "2" => format!("{system}{}{last}0000{}", &d[..2], &d[2..]),
+        "3" => format!("{system}{}00000{}", &d[..3], &d[3..]),
+        "4" => format!("{system}{}00000{}", &d[..4], &d[4..]),
+        _ => format!("{system}{d}0000{last}"),
+    })
+}
+
+/// What is wrong with a value the encoder refused, in words for the person typing it.
+fn wrong_value(format: &BarcodeFormat, content: &str) -> String {
+    let name = format.label();
+    let count = content.chars().count();
+    let digits = content.bytes().all(|b| b.is_ascii_digit());
+    // Codes of a fixed length, whose last digit is worked out from the others.
+    if let Some(full) = match format {
+        BarcodeFormat::Ean13 => Some(13),
+        BarcodeFormat::UpcA => Some(12),
+        BarcodeFormat::Ean8 | BarcodeFormat::UpcE => Some(8),
+        _ => None,
+    } {
+        if !digits {
+            return format!("{name} takes digits only");
+        }
+        if count != full && count != full - 1 {
+            return format!("{name} needs {full} digits, or {} and the last one is worked out. This has {count}.", full - 1);
+        }
+        let start = &content[..full - 1];
+        let right = if *format == BarcodeFormat::UpcE { upc_e_in_full(start) } else { Some(start.to_string()) }.and_then(|s| crate::gs1::check_digit(&s));
+        return match right {
+            Some(d) => format!("{name}: the last digit is a check digit and should be {d}. Correct it, or leave it out."),
+            None => format!("{name}: the first digit must be 0 or 1"),
+        };
+    }
+    let foreign = |ok: fn(char) -> bool| content.chars().find(|c| !ok(*c)).map(|c| if c.is_control() { "that character".to_string() } else { format!("“{c}”") });
+    match format {
+        BarcodeFormat::Itf25 | BarcodeFormat::Itf14 if !digits => format!("{name} takes digits only"),
+        BarcodeFormat::Itf25 if count % 2 == 1 => format!("{name} needs an even number of digits. Put a 0 in front."),
+        BarcodeFormat::Codabar => format!("{name} takes digits and - $ : / . + only, with a letter A to D at both ends or at neither"),
+        _ => match foreign(if format.is_2d() { |c| (c as u32) < 256 } else { |c| c.is_ascii() }) {
+            Some(c) if format.is_2d() => format!("{name} cannot hold {c}. A QR code can."),
+            Some(c) => format!("{name} cannot hold {c}"),
+            None if count > 40 => format!("This is too long for {name} ({count} characters)"),
+            None => format!("{name} cannot hold this value"),
+        },
+    }
 }
 
 /// rxing pads 1D symbols with a quiet zone; strip empty margin columns so callers
@@ -936,6 +999,7 @@ fn hr_layer(
             width,
             height: text_h,
             valign_center: true,
+            line_ink: None,
         },
         font,
         0.,
@@ -998,6 +1062,7 @@ fn render_element(
                     width: tw,
                     height: th,
                     valign_center: false,
+                    line_ink: None,
                 },
                 font,
                 top,
@@ -1188,7 +1253,14 @@ fn render_element(
             }
             let padding = mm(0.5);
             let em = mm(e.font_mm).min(cell_h * 0.8);
+            let row_font = element_font(&e.style, font);
+            let row_scale = styled_scale(&row_font, em, &e.style);
             for (row_index, cells) in rows.iter().enumerate() {
+                let line_ink = cells
+                    .iter()
+                    .filter(|c| !e.style.wrap || wrap_lines(&row_font, row_scale, c, Some((cell_w - 2. * padding).max(1.) as u32 as f32)).len() == 1)
+                    .filter_map(|c| ink_range(&row_font, row_scale, c))
+                    .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
                 for (column, cell) in cells.iter().enumerate() {
                     if cell.is_empty() {
                         continue;
@@ -1205,6 +1277,7 @@ fn render_element(
                             width: cw,
                             height: ch,
                             valign_center: true,
+                            line_ink,
                         },
                         font,
                         0.,
@@ -1370,6 +1443,78 @@ pub fn data_row_for_element(project: &Project, page: usize, element: &Element) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whatever is typed, the app keeps running and says what is wrong in plain words.
+    #[test]
+    fn a_wrong_barcode_value_is_explained() {
+        let why = |f: BarcodeFormat, v: &str| barcode_matrix(&f, v).unwrap_err();
+        assert_eq!(why(BarcodeFormat::Ean13, "4006381333932"), "EAN-13: the last digit is a check digit and should be 1. Correct it, or leave it out.");
+        assert_eq!(why(BarcodeFormat::UpcA, "036000291453"), "UPC-A: the last digit is a check digit and should be 2. Correct it, or leave it out.");
+        assert_eq!(why(BarcodeFormat::Ean13, "12345"), "EAN-13 needs 13 digits, or 12 and the last one is worked out. This has 5.");
+        assert_eq!(why(BarcodeFormat::UpcA, "4006381333931"), "UPC-A needs 12 digits, or 11 and the last one is worked out. This has 13.");
+        assert_eq!(why(BarcodeFormat::Ean8, "ABC"), "EAN-8 takes digits only");
+        assert_eq!(why(BarcodeFormat::UpcE, "51234565"), "UPC-E: the first digit must be 0 or 1");
+        assert_eq!(why(BarcodeFormat::Itf25, "123"), "ITF-25 needs an even number of digits. Put a 0 in front.");
+        assert_eq!(why(BarcodeFormat::Code128, "Caf\u{e9}"), "Code 128 cannot hold \u{201c}\u{e9}\u{201d}");
+        assert_eq!(why(BarcodeFormat::DataMatrix, "\u{65e5}\u{672c}"), "Data Matrix cannot hold \u{201c}\u{65e5}\u{201d}. A QR code can.");
+        assert!(why(BarcodeFormat::Codabar, "A\u{e9}B").starts_with("Codabar takes digits and"), "it used to stop the app");
+        // The digit it names is right: with it, the code is accepted. Every last digit of UPC-E,
+        // which decides how the number is written in full.
+        let numbers = (0..10).map(|n| (BarcodeFormat::UpcE, format!("012345{n}"))).chain([(BarcodeFormat::UpcE, "1987653".into()), (BarcodeFormat::Ean8, "7351353".into()), (BarcodeFormat::Ean13, "590123412345".into())]);
+        for (f, start) in numbers {
+            let good: Vec<_> = (0..10).filter(|d| barcode_matrix(&f, &format!("{start}{d}")).is_ok()).collect();
+            assert_eq!(good.len(), 1, "{start}");
+            let wrong = why(f, &format!("{start}{}", (good[0] + 1) % 10));
+            assert!(wrong.contains(&format!("should be {}.", good[0])), "{start}: {wrong}");
+        }
+        let long = "7".repeat(83);
+        for f in BarcodeFormat::ALL {
+            for v in ["1", "12", "A12", "a", "ABC", "-", "$ /", "A1B", "\u{e9}", "A\u{e9}A", "\u{65e5}\u{672c}", "\u{1f600}", "\t", "\u{0}", "0123456", "51234565", "5123456", "(01)1", &long] {
+                if let Err(e) = barcode_matrix(f, v) {
+                    assert!(!e.contains("Exception") && !e.contains("null") && e.contains(f.label()) || f.is_gs1(), "{f:?} {v:?}: {e}");
+                    assert!(!e.contains("Exception"), "{f:?} {v:?}: {e}");
+                }
+            }
+        }
+    }
+
+    /// "Item" and "Qty" in one row stand on one line, also where the tail of the "y" hardly fits.
+    #[test]
+    fn cells_of_a_table_row_share_a_baseline() {
+        let font = load_font().unwrap();
+        let bottom_of_first = |text: &str, height: f32| {
+            let mut p = Project { width: 40., height: 10., ..Default::default() };
+            let mut e = Element::new(Kind::Table, text, 0., 0., 40., height);
+            e.font_mm = 3.;
+            e.stroke_mm = 0.1;
+            p.elements = vec![e];
+            let img = render(&p, Calibration::default(), 600., &font, false).unwrap();
+            // The lowest ink of the first cell, clear of the lines around it.
+            let (w, h) = (img.width() / 2 - 12, (height / 25.4 * 600.) as u32 - 8);
+            (8..h).rev().find(|y| (8..w).any(|x| img.get_pixel(x, *y)[0] < 128)).unwrap()
+        };
+        for height in [3.4, 3.6, 3.8, 4., 4.2, 4.6, 5., 8.] {
+            // Same letters first: alone they are where they were, next to tails they go along.
+            let (tails, both) = (bottom_of_first("nnn\tnnn", height), bottom_of_first("nnn\tgypj", height));
+            let second = bottom_of_first("nnngypj\tnnn", height);
+            assert!(both <= tails, "{height}");
+            assert!(second > both, "{height}: tails hang below the line");
+        }
+        // The same word in both cells, one of them with a tail: one baseline.
+        let ink = |text: &str| {
+            let mut p = Project { width: 40., height: 3.6, ..Default::default() };
+            let mut e = Element::new(Kind::Table, text, 0., 0., 40., 3.6);
+            e.font_mm = 3.;
+            e.stroke_mm = 0.1;
+            p.elements = vec![e];
+            let img = render(&p, Calibration::default(), 600., &font, false).unwrap();
+            let half = img.width() / 2;
+            let top = |from: u32, to: u32| (6..img.height()).find(|y| (from..to).any(|x| img.get_pixel(x, *y)[0] < 128)).unwrap();
+            (top(8, half - 12), top(half + 8, img.width() - 12))
+        };
+        let (left, right) = ink("Hn\tHy");
+        assert_eq!(left, right);
+    }
     fn element(kind: Kind, content: &str, x: f32, y: f32, w: f32, h: f32) -> Element {
         Element::new(kind, content, x, y, w, h)
     }

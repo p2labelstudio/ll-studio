@@ -1171,7 +1171,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
                     LibFont(o.getString("family"), o.optString("group"), kb.toInt(), o.optBoolean("installed"))
                 }
             }
-            .onFailure { fontError = (it.message ?: "The font library is not available") + ". Check the internet connection." }
+            .onFailure { fontError = it.message ?: "The font library is not available right now. Try again later." }
     }
 
     fun installFont(family: String) = scope.launch {

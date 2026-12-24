@@ -240,6 +240,11 @@ impl CloudPanel {
     }
 
     /// Only while no worker is running (it holds the lock for its whole job).
+    /// The server in use, "" when none is chosen.
+    pub fn server(&self) -> String {
+        self.cloud().service().to_string()
+    }
+
     fn cloud(&self) -> std::sync::MutexGuard<'_, Cloud> {
         self.cloud.lock().unwrap_or_else(|e| e.into_inner())
     }

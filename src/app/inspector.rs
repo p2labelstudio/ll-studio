@@ -10,7 +10,7 @@ pub struct Inspector {
     pub focus_content: bool,
     /// The font library window was asked for.
     pub open_fonts: bool,
-    font_query: String,
+    pub(super) font_query: String,
     aspect_locked: bool,
     /// The QR content builder's form (Wi-Fi, contact, email…).
     qr_form: crate::qr_content::QrContent,
@@ -1029,7 +1029,10 @@ impl Inspector {
             })
             .width(ui.available_width())
             .height(360.)
+            // A click in the search field must not close the list; choosing a font does.
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show_ui(ui, |ui| {
+                let mut chosen = false;
                 ui.add(
                     egui::TextEdit::singleline(&mut self.font_query)
                         .hint_text(theme::hint(ui, "Search fonts"))
@@ -1041,7 +1044,7 @@ impl Inspector {
                     .clicked()
                 {
                     self.open_fonts = true;
-                    ui.close_menu();
+                    chosen = true;
                 }
                 let query = self.font_query.to_lowercase();
                 if ui
@@ -1050,6 +1053,7 @@ impl Inspector {
                     .clicked()
                 {
                     for_each(doc, selection, |el| el.style.family.clear());
+                    chosen = true;
                 }
                 for name in crate::fonts::families() {
                     if !query.is_empty() && !name.to_lowercase().contains(&query) {
@@ -1061,7 +1065,12 @@ impl Inspector {
                         .clicked()
                     {
                         for_each(doc, selection, |el| el.style.family = name.clone());
+                        chosen = true;
                     }
+                }
+                if chosen {
+                    self.font_query.clear();
+                    ui.memory_mut(|m| m.close_popup());
                 }
             });
         if !installed {

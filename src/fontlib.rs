@@ -38,20 +38,36 @@ fn safe(file: &str) -> Option<&str> {
     ok.then_some(file)
 }
 
-/// The fonts in the library, marked with whether each is already on this device.
-pub fn catalogue(http: &dyn Http) -> Result<Vec<LibraryFont>, String> {
+/// The fonts in the library, marked with whether each is already on this device. `server` is
+/// the one this device uses ("" when none is chosen); a build with a server of its own gets
+/// the fonts there when the chosen one has none.
+pub fn catalogue(http: &dyn Http, server: &str) -> Result<Vec<LibraryFont>, String> {
+    let own = crate::sync::service_url();
+    match (server, own.as_str()) {
+        ("", "") => Err("The font library is kept on a server, and this app is not connected to one. Add a font file instead.".into()),
+        ("", own) => fetch(http, own),
+        (server, own) => match fetch(http, server) {
+            Ok(fonts) if !fonts.is_empty() => Ok(fonts),
+            _ if !own.is_empty() && own != server => fetch(http, own),
+            Ok(_) => Err("Your server has no fonts yet. Its owner can put them there, or add a font file here.".into()),
+            Err(e) => Err(e),
+        },
+    }
+}
+
+fn fetch(http: &dyn Http, server: &str) -> Result<Vec<LibraryFont>, String> {
     let body = json!({ "path": "fonts:list", "args": {}, "format": "json" }).to_string();
     let reply = http
         .post(
-            &format!("{}/api/query", crate::sync::service_url()),
+            &format!("{server}/api/query"),
             "application/json",
             body.as_bytes(),
         )
-        .map_err(|e| format!("Could not reach the font library: {e}"))?;
+        .map_err(|e| format!("Could not reach the font library ({e}). Check the internet connection."))?;
     let reply: Value = serde_json::from_slice(&reply)
-        .map_err(|_| "The font library gave an unreadable answer".to_string())?;
+        .map_err(|_| "The font library gave an unreadable answer. Try again.".to_string())?;
     if reply["status"] != "success" {
-        return Err("The font library is not available right now".into());
+        return Err("The font library is not available right now. Try again later.".into());
     }
     let mut out: Vec<LibraryFont> = Vec::new();
     for f in reply["value"].as_array().into_iter().flatten() {
@@ -229,6 +245,32 @@ mod tests {
         }
     }
 
+    /// Without a server there is nobody to ask; with one of your own, that one is asked.
+    #[test]
+    fn the_library_is_on_the_server_in_use() {
+        struct Asked(RefCell<Vec<String>>, &'static str);
+        impl Http for Asked {
+            fn post(&self, url: &str, _ct: &str, _body: &[u8]) -> Result<Vec<u8>, String> {
+                self.0.borrow_mut().push(url.into());
+                Ok(self.1.as_bytes().to_vec())
+            }
+            fn get(&self, _url: &str) -> Result<Vec<u8>, String> {
+                Err("not asked for".into())
+            }
+        }
+        let own = crate::sync::service_url();
+        let http = Asked(RefCell::default(), r#"{"status":"success","value":[]}"#);
+        if own.is_empty() {
+            let e = catalogue(&http, "").unwrap_err();
+            assert!(e.contains("not connected to one"), "{e}");
+            assert!(http.0.borrow().is_empty(), "nothing to ask");
+            assert!(catalogue(&http, "http://192.168.1.5:3210").unwrap_err().contains("no fonts yet"));
+        } else {
+            let _ = catalogue(&http, "http://192.168.1.5:3210");
+        }
+        assert_eq!(http.0.borrow()[0], "http://192.168.1.5:3210/api/query");
+    }
+
     #[test]
     #[cfg_attr(not(windows), ignore = "uses Windows' Arial as the font to install")]
     fn library_install_import_and_remove() {
@@ -245,12 +287,12 @@ mod tests {
             asked: RefCell::new(vec![]),
         };
 
-        let list = catalogue(&http).unwrap();
+        let list = catalogue(&http, "http://own").unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].files.len(), 1, "unsafe file names are dropped");
         assert!(!list[0].installed);
         install(&http, &list[0]).unwrap();
-        assert!(catalogue(&http).unwrap()[0].installed);
+        assert!(catalogue(&http, "http://own").unwrap()[0].installed);
         assert_eq!(installed().len(), 1);
 
         let src = tmp

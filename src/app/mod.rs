@@ -1901,7 +1901,7 @@ impl eframe::App for App {
             self.fonts.open = true;
         }
         if !hidden {
-            if let Some((text, error)) = self.fonts.show(ctx) {
+            if let Some((text, error)) = self.fonts.show(ctx, || self.cloud.server()) {
                 self.say(text, error);
             }
         }

@@ -741,6 +741,39 @@ fn selecting_an_object_shows_its_properties() {
     shot(&mut h, "15-print-paper-open");
 }
 
+/// The font list stays open while one searches in it, and closes when a font is chosen.
+#[test]
+fn searching_for_a_font_keeps_the_list_open() {
+    let _gpu = gpu();
+    let area = |n: &egui_kittest::kittest::Node<'_>| n.bounding_box().map(|b| egui::Rect::from_min_max(Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32))).unwrap();
+    let Some(sample) = fixture("btw/Yellow-Yellow.btw") else { return };
+    let mut h = harness(Some(sample));
+    let e = crate::model::Element::new(crate::model::Kind::Text, "Price", 5., 5., 20., 5.);
+    h.state_mut().doc.edit().elements.push(e);
+    let i = h.state().doc.project.elements.len() - 1;
+    h.state_mut().selection = [i].into();
+    h.state_mut().tab = RightTab::Properties;
+    h.run_steps(6);
+    let list = area(&h.get_by_role(egui::accesskit::Role::ComboBox)).center();
+    click(&mut h, list);
+    h.run_steps(4);
+    let open = |h: &Harness<'static, App>| h.query_by_label("Get more fonts…").map(|n| area(&n));
+    let more = open(&h).expect("the list is open");
+    // The search field is right above that button.
+    click(&mut h, more.center_top() - vec2(0., 14.));
+    h.run_steps(4);
+    assert!(open(&h).is_some(), "a click in the search field leaves the list open");
+    h.input_mut().events.push(egui::Event::Text("arial".into()));
+    h.run_steps(4);
+    assert_eq!(h.state().inspector.font_query, "arial");
+    assert!(open(&h).is_some());
+    let arial = h.get_all_by_label("Arial").last().map(|n| area(&n).center()).expect("Arial is found");
+    click(&mut h, arial);
+    h.run_steps(4);
+    assert!(open(&h).is_none(), "choosing a font closes the list");
+    assert_eq!(h.state().doc.project.elements[i].style.family, "Arial");
+}
+
 /// The plan window (usage, team) and the printer-limit prompt, from a cached plan. The sync
 /// address is unreachable, so nothing leaves the machine.
 #[test]
