@@ -8,7 +8,7 @@ EDITION=$1
 BUILT=$2
 VERSION=$(sed -n 's/^version = "\([0-9.]*\)"/\1/p' Cargo.toml | head -1)
 if [ "$EDITION" = official ]; then
-  NAME=ll-studio TITLE="LL Studio" LICENSE=Proprietary
+  NAME=ll-studio TITLE="LL Studio" LICENSE=proprietary
   TEXT=""
   # Databases over ODBC.
   EXTRA="      - libodbc2"

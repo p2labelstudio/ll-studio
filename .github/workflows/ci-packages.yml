@@ -45,11 +45,19 @@ jobs:
         run: sh tools/linux/build.sh community
       - uses: actions/upload-artifact@v7
         with: { name: linux, path: "dist/linux/community/*" }
+
+  usb:
+    needs: linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: linux, path: built }
       - name: Print on a USB printer
         run: |
-          # Docker made the files as root.
-          sudo chmod +x dist/linux/community/ll-studio
-          bash tools/linux/test-usb.sh "$PWD/dist/linux/community/ll-studio" "$HOME/.local/share/Label Studio"
+          chmod +x built/ll-studio
+          uname -r; find "/lib/modules/$(uname -r)" -name 'vhci*' -o -name 'usblp*'
+          bash tools/linux/test-usb.sh "$PWD/built/ll-studio" "$HOME/.local/share/Label Studio"
 
   snap:
     needs: linux

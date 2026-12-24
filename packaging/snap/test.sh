@@ -39,7 +39,7 @@ if [ "$NAME" = ll-studio-community ]; then
   sudo snap connect "$NAME:raw-usb"
   PROFILE=/var/lib/snapd/apparmor/profiles/snap.$NAME.$NAME
   sudo sed -i '$ d' "$PROFILE"
-  printf '/sys/devices/platform/dummy_hcd** r,\n}\n' | sudo tee -a "$PROFILE" > /dev/null
+  printf '/sys/devices/platform/vhci_hcd** r,\n}\n' | sudo tee -a "$PROFILE" > /dev/null
   sudo apparmor_parser -r "$PROFILE"
   bash tools/linux/test-usb.sh "$NAME" "$HOME/snap/$NAME/common/data/Label Studio"
 fi
