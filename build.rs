@@ -1,5 +1,7 @@
-//! Puts the app icon into LL Studio.exe, so Explorer, shortcuts and a pinned taskbar
-//! button show it even while the app is closed.
+// Puts the app icon, name and version into LL Studio.exe, so Explorer, shortcuts and a pinned
+// taskbar button show them even while the app is closed.
+include!("assets/resource.rs");
+
 fn main() {
     // Only the three public browser SDK settings belong in the native apps.
     // Don't embed the env file or write its contents to the build log.
@@ -25,12 +27,12 @@ fn main() {
         ),
     )
     .expect("write app analytics configuration");
-    println!("cargo:rerun-if-changed=assets/app.rc");
+    println!("cargo:rerun-if-changed=assets/resource.rs");
     println!("cargo:rerun-if-changed=assets/app-icon.ico");
     let windows = std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows");
     let app = std::env::var("CARGO_FEATURE_DESKTOP").is_ok();
     if windows && app {
-        embed_resource::compile("assets/app.rc", embed_resource::NONE)
+        embed_resource::compile(windows_resource("assets/app-icon.ico".as_ref(), "LL Studio Community"), embed_resource::NONE)
             .manifest_optional()
             .expect("could not embed the app icon (windres is needed with the GNU toolchain)");
     }

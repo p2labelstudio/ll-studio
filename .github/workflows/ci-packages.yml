@@ -1,0 +1,65 @@
+# The store packages, made and tried on clean machines: the Windows installer (also what winget
+# installs) and the Snap. Runs only when they, or what they are built from, change.
+name: Packages
+on:
+  pull_request:
+    paths:
+      - "packaging/**"
+      - ".cargo/**"
+      - "assets/resource.rs"
+      - "build.rs"
+      - "build.ps1"
+      - "src/print/direct.rs"
+      - "tools/linux/**"
+      - "tools/release/winget.mjs"
+      - ".github/workflows/ci-packages.yml"
+
+concurrency:
+  group: ci-packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test and build (build.ps1)
+        shell: pwsh
+        run: ./build.ps1
+      - name: Installer
+        shell: pwsh
+        run: |
+          packaging\windows\build.ps1 -Edition community -Source dist\community
+          packaging\windows\test.ps1 -Edition community -Setup dist\community\LL-Studio-Setup.exe
+      - uses: actions/upload-artifact@v7
+        with: { name: windows, path: "dist/community/*" }
+
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build in Docker (tools/linux/build.sh)
+        run: sh tools/linux/build.sh community
+      - uses: actions/upload-artifact@v7
+        with: { name: linux, path: "dist/linux/community/*" }
+      - name: Print on a USB printer
+        run: |
+          chmod +x dist/linux/community/ll-studio
+          bash tools/linux/test-usb.sh "$PWD/dist/linux/community/ll-studio" "$HOME/.local/share/Label Studio"
+
+  snap:
+    needs: linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: linux, path: built }
+      - run: sh packaging/snap/prepare.sh community built
+      - uses: snapcore/action-build@v1
+        id: snap
+      - run: sudo apt-get update && sudo apt-get install -y xvfb
+      - run: bash packaging/snap/test.sh "${{ steps.snap.outputs.snap }}"
+      - uses: actions/upload-artifact@v7
+        with: { name: snap, path: "${{ steps.snap.outputs.snap }}" }

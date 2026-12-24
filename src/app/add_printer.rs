@@ -114,7 +114,7 @@ impl AddPrinter {
             .default_width(460.)
             .anchor(egui::Align2::CENTER_CENTER, [0., 0.])
             .show(ctx, |ui| {
-                ui.label(RichText::new("Printers reached directly: no Windows driver or printer setup needed.").color(pal.muted));
+                ui.label(RichText::new("Printers reached directly: no driver or printer setup needed.").color(pal.muted));
                 ui.add_space(6.);
                 ui.horizontal_wrapped(|ui| {
                     for (tab, label, tip) in [

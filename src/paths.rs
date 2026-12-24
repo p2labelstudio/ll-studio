@@ -26,6 +26,12 @@ pub fn local_data_or_temp() -> PathBuf {
     local_data().unwrap_or_else(std::env::temp_dir)
 }
 
+/// The name this app has as a Snap, when it is one: its sandbox asks for permissions by name.
+pub fn snap() -> Option<String> {
+    std::env::var_os("SNAP")?;
+    std::env::var("SNAP_INSTANCE_NAME").ok()
+}
+
 /// The user's Documents folder (the template library lives there).
 pub fn documents() -> PathBuf {
     if !cfg!(windows) {

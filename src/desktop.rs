@@ -311,6 +311,8 @@ pub fn run(ext: Box<dyn crate::app::ext::Extension>) -> eframe::Result {
             let mut app = crate::app::App::new(cc, open, ext);
             app.listen(&cc.egui_ctx, running);
             crate::update::clean_up();
+            #[cfg(windows)]
+            crate::update::tell_windows();
             Ok(Box::new(app))
         }),
     )

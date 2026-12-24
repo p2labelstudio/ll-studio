@@ -1,0 +1,98 @@
+# The Snap Store package. packaging/snap/prepare.sh fills in the edition and version and puts
+# the built app (tools/linux/build.sh) next to it. The Snap Store does the updates.
+name: @NAME@
+title: @TITLE@
+version: "@VERSION@"
+summary: Design labels and print them on label printers
+description: |
+  LL Studio designs labels and prints them: barcodes, QR codes, tables, pictures, and one
+  label for every row of a CSV or Excel file.
+
+  - Prints on thermal label printers over the network, USB and Bluetooth, in the printer's
+    own language (TSPL, ZPL, ESC/POS), and on AirPrint/IPP printers.
+  - Opens BarTender (.btw) and Weida (.wdfx) label files.
+  - Shares labels and printers between your computers and phones when you sign in.
+
+  Network printers work right away. Bluetooth and USB printers need a permission once:
+
+      sudo snap connect @NAME@:bluez
+      sudo snap connect @NAME@:raw-usb
+
+  USB printers also need your account in the "lp" group:
+
+      sudo usermod -aG lp $USER
+@EDITION_TEXT@
+website: https://p2label.com
+contact: https://p2label.com/contact
+issues: https://github.com/p2labelstudio/ll-studio/issues
+source-code: https://github.com/p2labelstudio/ll-studio
+license: @LICENSE@
+icon: snap/local/icon.png
+base: core24
+grade: stable
+confinement: strict
+platforms:
+  amd64:
+
+plugs:
+  # OpenGL drivers.
+  gpu-2404:
+    interface: content
+    target: $SNAP/gpu-2404
+    default-provider: mesa-2404
+
+apps:
+  @NAME@:
+    command: ll-studio
+    command-chain: [bin/gpu-2404-wrapper]
+    desktop: share/applications/ll-studio.desktop
+    environment:
+      # One folder for every version of the snap, so nothing is copied at each update.
+      XDG_DATA_HOME: $SNAP_USER_COMMON/data
+      # The person's own Documents, not a hidden one inside the snap.
+      XDG_DOCUMENTS_DIR: $SNAP_REAL_HOME/Documents
+    plugs:
+      - desktop
+      - desktop-legacy
+      - wayland
+      - x11
+      - opengl
+      - home
+      - removable-media
+      - network
+      - network-bind
+      - bluez
+      - raw-usb
+
+parts:
+  app:
+    plugin: dump
+    source: snap/local/app
+    stage-packages:
+      - fontconfig-config
+      - fonts-dejavu-core
+      - libdbus-1-3
+      - libegl1
+      - libgl1
+      - libssl3t64
+      - libwayland-client0
+      - libwayland-cursor0
+      - libwayland-egl1
+      - libx11-6
+      - libx11-xcb1
+      - libxcursor1
+      - libxi6
+      - libxkbcommon-x11-0
+      - libxkbcommon0
+      - libxrandr2
+@EXTRA_PACKAGES@
+
+  gpu-2404:
+    after: [app]
+    source: https://github.com/canonical/gpu-snap.git
+    plugin: dump
+    override-prime: |
+      craftctl default
+      ${CRAFT_PART_SRC}/bin/gpu-2404-cleanup mesa-2404
+    prime:
+      - bin/gpu-2404-wrapper

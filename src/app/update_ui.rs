@@ -59,7 +59,9 @@ impl Updates {
         if matches!(self.state, State::Installing(_) | State::Ready(_)) {
             return;
         }
-        if update::configured().is_none() {
+        if update::store().is_some() {
+            self.state = State::Current;
+        } else if update::configured().is_none() {
             self.state = State::Failed("Updates are unavailable in this build. Install a published build to enable updates.".into());
         } else {
             self.state = State::Checking;
@@ -130,7 +132,10 @@ impl Updates {
                         ui.label("Checking for updates…");
                     }
                     State::Current => {
-                        ui.label(format!("LL Studio {} is up to date.", update::VERSION));
+                        ui.label(match update::store() {
+                            Some(store) => format!("LL Studio {}. {store} updates this copy by itself.", update::VERSION),
+                            None => format!("LL Studio {} is up to date.", update::VERSION),
+                        });
                         if theme::secondary_button(ui, None, "Close").clicked() {
                             self.state = State::Idle;
                         }

@@ -68,14 +68,21 @@ fn runtime() -> &'static tokio::runtime::Runtime {
     })
 }
 
+/// Why Bluetooth cannot be used. As a Snap the app needs a permission, and without it the
+/// system only says "access denied".
+fn unavailable(e: impl std::fmt::Display) -> String {
+    match crate::paths::snap() {
+        Some(snap) => format!("Bluetooth: {e}. Run \"sudo snap connect {snap}:bluez\" in a terminal to allow Bluetooth printers."),
+        None => format!("Bluetooth: {e}"),
+    }
+}
+
 async fn adapter() -> Result<Adapter, String> {
-    let manager = Manager::new()
-        .await
-        .map_err(|e| format!("Bluetooth: {e}"))?;
+    let manager = Manager::new().await.map_err(unavailable)?;
     manager
         .adapters()
         .await
-        .map_err(|e| format!("Bluetooth: {e}"))?
+        .map_err(unavailable)?
         .into_iter()
         .next()
         .ok_or_else(|| "No Bluetooth adapter found".to_string())

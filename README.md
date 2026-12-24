@@ -80,7 +80,8 @@ built and signed by GitHub Actions from this repository. The Android app is also
 
 | Platform | File | |
 |---|---|---|
-| Windows 10/11 | `LL-Studio-community-<version>-windows-x64.zip` | Unzip, run `LL Studio.exe` |
+| Windows 10/11 | `LL-Studio-community-<version>-windows-x64-setup.exe` | Installs for you, no administrator needed |
+| Windows, without installing | `LL-Studio-community-<version>-windows-x64.zip` | Unzip, run `LL Studio.exe` |
 | Linux (x86-64) | `LL-Studio-community-<version>-linux-x64.tar.gz` | Unpack, run `./ll-studio` (Ubuntu 24.04, Debian 12, Fedora 38 or newer) |
 | Android 8.0+ | `LL-Studio-community-<version>-android-universal.apk` | Allow installs from your browser |
 
@@ -249,7 +250,8 @@ assets/brand/                      the logo and app icons (see TRADEMARKS.md)
 mobile/                            phone core (Rust), the Android app, the iPhone app
 server/                            the community server (self-hosted Convex, Docker)
 website/                           the website (Next.js)
-tools/linux/                       Linux build (Docker) and smoke test
+packaging/                         the Windows installer and the Snap package
+tools/linux/                       Linux build (Docker), smoke test and USB printing test
 ```
 
 `src/main.rs` runs the community edition. Other editions are separate programs built
