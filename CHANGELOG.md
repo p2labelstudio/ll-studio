@@ -6,6 +6,8 @@ Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` tur
 section into the release.
 
 ## Unreleased
+
+## 0.12.1 (2026-12-24)
 Small things that got in the way: the font search, clicking inside a border, and clearer barcode messages.
 
 - **Searching for a font** on the PC no longer closes the font list.
