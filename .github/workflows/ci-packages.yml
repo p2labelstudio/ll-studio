@@ -34,6 +34,7 @@ jobs:
           packaging\windows\build.ps1 -Edition community -Source dist\community
           packaging\windows\test.ps1 -Edition community -Setup dist\community\LL-Studio-Setup.exe
       - uses: actions/upload-artifact@v7
+        if: always()
         with: { name: windows, path: "dist/community/*" }
 
   linux:
@@ -46,7 +47,8 @@ jobs:
         with: { name: linux, path: "dist/linux/community/*" }
       - name: Print on a USB printer
         run: |
-          chmod +x dist/linux/community/ll-studio
+          # Docker made the files as root.
+          sudo chmod +x dist/linux/community/ll-studio
           bash tools/linux/test-usb.sh "$PWD/dist/linux/community/ll-studio" "$HOME/.local/share/Label Studio"
 
   snap:
@@ -62,4 +64,5 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y xvfb
       - run: bash packaging/snap/test.sh "${{ steps.snap.outputs.snap }}"
       - uses: actions/upload-artifact@v7
+        if: always()
         with: { name: snap, path: "${{ steps.snap.outputs.snap }}" }

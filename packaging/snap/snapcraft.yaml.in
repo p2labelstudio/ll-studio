@@ -51,6 +51,8 @@ apps:
       XDG_DATA_HOME: $SNAP_USER_COMMON/data
       # The person's own Documents, not a hidden one inside the snap.
       XDG_DOCUMENTS_DIR: $SNAP_REAL_HOME/Documents
+      # Keyboard layouts.
+      XKB_CONFIG_ROOT: $SNAP/usr/share/X11/xkb
     plugs:
       - desktop
       - desktop-legacy
@@ -85,6 +87,7 @@ parts:
       - libxkbcommon-x11-0
       - libxkbcommon0
       - libxrandr2
+      - xkb-data
 @EXTRA_PACKAGES@
 
   gpu-2404:

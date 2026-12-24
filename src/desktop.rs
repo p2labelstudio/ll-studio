@@ -299,23 +299,61 @@ pub fn run(ext: Box<dyn crate::app::ext::Extension>) -> eframe::Result {
     if let Some(icon) = icon {
         viewport = viewport.with_icon(icon);
     }
-    eframe::run_native(
-        "Label Studio",
-        eframe::NativeOptions {
-            viewport,
+    let made = open_window(viewport, move |cc| {
+        let mut app = crate::app::App::new(cc, open, ext);
+        app.listen(&cc.egui_ctx, running);
+        crate::update::clean_up();
+        #[cfg(windows)]
+        crate::update::tell_windows();
+        Box::new(app)
+    });
+    if let Err(e) = &made {
+        // Nobody sees what a windowed program prints.
+        let why = format!("LL Studio could not open its window: {e}. Updating the graphics driver usually helps.");
+        rfd::MessageDialog::new().set_title("LL Studio").set_level(rfd::MessageLevel::Error).set_description(why).show();
+    }
+    made
+}
+
+/// Opens the window and runs the app until it is closed. It is drawn with OpenGL. A PC without a
+/// graphics driver (a virtual machine, a fresh Windows, some remote desktops) has none that is
+/// good enough; Windows can then still draw with DirectX, on the processor if need be.
+fn open_window(
+    viewport: eframe::egui::ViewportBuilder, make: impl FnOnce(&eframe::CreationContext<'_>) -> Box<dyn eframe::App>,
+) -> eframe::Result {
+    let make = std::cell::RefCell::new(Some(make));
+    let run = |renderer: eframe::Renderer| {
+        #[allow(unused_mut)] // changed on Windows only
+        let mut options = eframe::NativeOptions {
+            viewport: viewport.clone(),
             // See app/pace.rs: waiting for a screen that is off would stop the app.
             vsync: false,
+            renderer,
             ..Default::default()
-        },
-        Box::new(move |cc| {
-            let mut app = crate::app::App::new(cc, open, ext);
-            app.listen(&cc.egui_ctx, running);
-            crate::update::clean_up();
-            #[cfg(windows)]
-            crate::update::tell_windows();
-            Ok(Box::new(app))
-        }),
-    )
+        };
+        #[cfg(windows)]
+        {
+            options.wgpu_options.present_mode = wgpu::PresentMode::AutoNoVsync;
+        }
+        eframe::run_native(
+            "Label Studio",
+            options,
+            Box::new(|cc| {
+                let make = make.borrow_mut().take().ok_or("The window was made twice")?;
+                Ok(make(cc))
+            }),
+        )
+    };
+    let opened = run(eframe::Renderer::Glow);
+    #[cfg(windows)]
+    if let Err(e) = &opened {
+        // Not when the app was already running: it must not start over.
+        if make.borrow().is_some() {
+            eprintln!("OpenGL: {e}. Drawing with DirectX.");
+            return run(eframe::Renderer::Wgpu);
+        }
+    }
+    opened
 }
 
 /// Release builds use the GUI subsystem; reattach to the parent console for CLI output.

@@ -26,6 +26,13 @@ function Wait-For($what, [scriptblock]$test, $seconds = 40) {
     for ($i = 0; $i -lt $seconds * 2 -and -not (& $test); $i++) { Start-Sleep -Milliseconds 500 }
     Check $what (& $test)
 }
+function Save-Screen($path) {
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $picture = [Drawing.Bitmap]::new($area.Width, $area.Height)
+    [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+    $picture.Save($path)
+}
 $quiet = '/SP-', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
 
 $version = (Get-Item $Setup).VersionInfo.ProductVersion.Trim()
@@ -44,9 +51,14 @@ Check 'it needs no Visual C++ runtime' ($text -notmatch '(?i)(vcruntime140|msvcp
 $env:LABEL_STUDIO_CLOUD = Join-Path $env:RUNNER_TEMP 'll-cloud'
 $env:LABEL_STUDIO_LIBRARY = Join-Path $env:RUNNER_TEMP 'll-library'
 Set-ItemProperty $entry DisplayVersion '0.0.1' # as if the app had updated itself since
-$app = Start-Process $exe -PassThru
+$said = Join-Path $env:RUNNER_TEMP 'll-said.txt'
+$app = Start-Process $exe -PassThru -RedirectStandardError $said
 Wait-For 'it starts' { $app.HasExited -or (Test-Path "$env:LABEL_STUDIO_CLOUD\running.txt") }
-Check 'it stays open' (-not $app.WaitForExit(5000))
+Start-Sleep 8
+Get-Content $said
+Check 'it stays open' (-not $app.HasExited)
+Check 'its window is there' ($app.Refresh() -or $app.MainWindowTitle -like '*LL Studio*')
+Save-Screen (Join-Path (Split-Path $Setup) 'screen.png')
 Wait-For 'it corrects its version in the list of apps' { (Get-ItemProperty $entry).DisplayVersion -eq $version }
 
 # While it is open nothing is replaced, and nothing it holds is lost.
