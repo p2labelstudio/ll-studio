@@ -13,10 +13,10 @@ import { Amt } from "@/lib/currency";
 import Shot from "@/components/Shot";
 
 const gained: Record<string, string[]> = {
-  solo: ["Cloud sync between your PC and phone", "Unlimited templates and the ready-made library", "Spreadsheet printing", "Email support"],
+  solo: ["Cloud sync between your PC and phone", "Unlimited templates and the ready-made library", "3 devices instead of 2", "Email support"],
   team: ["Print through other devices", "Unlimited print-only users, free", "Shared template library", "Basic roles and 30 days of print history"],
   business: ["Full roles and permissions", "A year of audit log and print history", "Print API, webhooks, file drop and priority support", "Cheaper extra stations"],
-  enterprise: ["Single sign-on", "Custom retention", "A service-level agreement", "Unlimited stations, printers and editors"],
+  enterprise: ["Single sign-on", "Custom retention", "A service-level agreement", "Custom roles and onboarding help"],
 };
 
 function UpgradePath({ plans }: { plans: Plan[] }) {
@@ -38,14 +38,14 @@ function UpgradePath({ plans }: { plans: Plan[] }) {
           honest = (
             <>
               Team with {n} extra stations would cost <Amt usd={t.yearly! + n * t.extraStation!} inr={t.inr ? t.inr.yearly! + n * (t.inr.extraStation ?? 0) : undefined} /> a
-              month. Business is <Amt usd={next.yearly!} inr={next.inr?.yearly ?? undefined} /> and adds {de} more editors, full roles, a year of history and API access.
+              month. Business is <Amt usd={next.yearly!} inr={next.inr?.yearly ?? undefined} /> and brings everything below as well.
             </>
           );
         }
         if (next.id === "team")
           honest = (
             <>
-              Solo prints from {prev.stations} computers or phones. Team has {next.stations}, and you can add more at <Amt usd={next.extraStation!} inr={next.inr?.extraStation} /> each.
+              Solo prints from {prev.stations} computers or phones. Team has {next.stations}, and you can add more at <Amt usd={next.extraStation!} inr={next.inr?.extraStation} /> a month each.
             </>
           );
         return (
@@ -217,12 +217,15 @@ export default async function Pricing() {
         </div>
       </section>
 
-      {/* <section className="band" aria-labelledby="pr-up" style={{ background: "var(--surface)" }}>
+      <section className="band" aria-labelledby="pr-up">
         <h2 id="pr-up" className="h2" data-rv>
           Why the next plan is better
         </h2>
+        <p className="muted" style={{ marginTop: 16 }} data-rv>
+          Prices are per month, billed yearly.
+        </p>
         <UpgradePath plans={plans} />
-      </section> */}
+      </section>
 
       <section className="band" aria-labelledby="pr-usage">
         <h2 id="pr-usage" className="h2" data-rv>
