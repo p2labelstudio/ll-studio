@@ -65,7 +65,7 @@ export default function Download() {
           </article>
           <article className="dl" data-rv style={{ ["--d" as string]: "60ms", background: "var(--field-1)" }}>
             <h3>Windows</h3>
-            <p>The full designer, data printing and print-from-anywhere, for your desk. Windows 10 and 11, 64-bit. Keeps printing in the background for your other devices.</p>
+            <p>The full designer, data printing and print-from-anywhere, for your desk. Windows 10 and 11, 64-bit; installs without administrator rights. Keeps printing in the background for your other devices.</p>
             <footer className="dl-actions">
               <a className="btn" href={windowsUrl ?? "/contact?topic=early"} data-track="file_download" data-track-props='{"platform":"windows","edition":"official"}'>
                 {windowsUrl ? "Download for Windows" : "Get the Windows installer"}
