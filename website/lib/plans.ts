@@ -72,19 +72,19 @@ export const plans: Plan[] = [
   },
   {
     id: "team",
-    inr: { yearly: 1499, monthly: 1799, yearlyTotal: 14990, extraStation: 399, extraEditor: 399 },
+    inr: { yearly: 1499, monthly: 1799, yearlyTotal: 14990, extraStation: 499, extraEditor: 399 },
     name: "Team",
     yearly: 29,
     monthly: 35,
     who: "A small shop or workshop",
-    stations: 3,
+    stations: 5,
     editors: 3,
-    extraStation: 8,
+    extraStation: 10,
     blurb:
       "Print from any device to any printer in the building. Three editors design the labels, and everyone else on the team prints them for free.",
     includes: [
       "Unlimited printers",
-      "3 print stations",
+      "5 print stations",
       "3 editors",
       "Unlimited print-only users",
       "Unlimited devices (fair use)",

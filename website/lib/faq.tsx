@@ -59,7 +59,7 @@ export const pricingFaq: Faq[] = [
   {
     tab: "Printers",
     q: "How many printers can I use?",
-    a: "As many as you like, on every plan, Free included. Plans count print stations instead: the computers and phones that have printers. On Team and Business you can add stations for $8 and $6 a month each (₹399 and ₹299 in India). Free and Solo have two, such as your PC and your phone.",
+    a: "As many as you like, on every plan, Free included. Plans count print stations instead: the computers and phones that have printers. On Team and Business you can add stations for $10 and $6 a month each (₹499 and ₹299 in India). Free and Solo have two, such as your PC and your phone.",
   },
   {
     tab: "Editors",

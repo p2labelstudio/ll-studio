@@ -93,7 +93,7 @@ export const metadata: Metadata = {
 
 const baseRows: [string, string, string, string, string, string][] = [
   ["Printers", "Unlimited", "Unlimited", "Unlimited", "Unlimited", "Unlimited"],
-  ["Print stations", "2", "2", "3", "10", "Unlimited"],
+  ["Print stations", "2", "2", "5", "10", "Unlimited"],
   ["Editors", "1", "1", "3", "10", "Unlimited"],
   ["Print-only users", "–", "–", "Unlimited", "Unlimited", "Unlimited"],
   ["Devices", "2", "3", "Unlimited (fair use)", "Unlimited", "Unlimited"],
@@ -109,7 +109,7 @@ const baseRows: [string, string, string, string, string, string][] = [
   ["File drop: a file in a folder prints", "–", "–", "–", "Yes", "Yes"],
   ["Live Google Sheets, shop orders and schedules", "–", "–", "–", "Yes", "Yes"],
   ["Single sign-on", "–", "–", "–", "–", "Yes"],
-  ["Extra print stations", "–", "–", "$8 a month each", "$6 a month each", "Included"],
+  ["Extra print stations", "–", "–", "$10 a month each", "$6 a month each", "Included"],
   ["Support", "Community", "Email", "Email", "Priority", "Service-level agreement"],
 ];
 
