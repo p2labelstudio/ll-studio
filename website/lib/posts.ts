@@ -1,16 +1,27 @@
 // The blog's articles, newest first. Each one also has its page at app/blog/<slug>/page.tsx;
 // this list feeds the blog index, the RSS feed and each article's header and metadata.
+// A post dated in the future is held back: builds leave it out of the blog, the feed and the
+// sitemap, and its page answers 404 (scripts/hold-scheduled-posts.mjs),
+// until a build on or after that day (UTC). The Website workflow deploys on the morning a post is due.
 export type Post = {
   slug: string;
   title: string;
   description: string;
-  /** ISO date it was published. */
+  /** ISO date it was published, or is to be published. */
   date: string;
   /** Short topic shown on the card. */
   topic: string;
 };
 
-export const posts: Post[] = [
+const all: Post[] = [
+  {
+    slug: "how-to-design-a-label",
+    title: "How to design a label in LL Studio, step by step",
+    description:
+      "Design a product label from a blank page: text, a barcode, a QR code, a photo, a table and a date. Then fill it from a spreadsheet, or make it on your phone. With a 6-minute video.",
+    date: "2027-01-01",
+    topic: "Guide",
+  },
   {
     slug: "ll-studio-vs-bartender",
     title: "LL Studio vs BarTender: an honest comparison",
@@ -45,8 +56,19 @@ export const posts: Post[] = [
   },
 ];
 
+// The day this build counts as. POSTS_AS_OF=2027-01-01 previews a later day; `next dev` shows everything.
+const today = process.env.NODE_ENV === "development" ? "9999-12-31" : process.env.POSTS_AS_OF || new Date().toISOString().slice(0, 10);
+
+/** The posts that are out, newest first. */
+export const posts = all.filter((p) => p.date <= today);
+
+/** Written, but not out yet. */
+export const scheduled = all.filter((p) => p.date > today);
+
+export const dueToday = all.filter((p) => p.date === today);
+
 export const post = (slug: string): Post => {
-  const p = posts.find((x) => x.slug === slug);
+  const p = all.find((x) => x.slug === slug);
   if (!p) throw new Error(`No blog post "${slug}" in lib/posts.ts`);
   return p;
 };

@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import { track } from "@/components/Analytics";
-import { TOUR } from "@/lib/site";
 
 const YT = "https://www.youtube-nocookie.com";
 const MARKS = [25, 50, 75];
@@ -23,18 +22,18 @@ function playerUpdate(raw: unknown): { state?: number; percent?: number } | null
 }
 
 /**
- * How much of the tour is watched: play, 25/50/75% and the end, once each. The player reports
+ * How much of the video is watched: play, 25/50/75% and the end, once each. The player reports
  * its time through postMessage once asked (enablejsapi), so YouTube's own script never loads.
  */
-function useWatchProgress(frame: React.RefObject<HTMLIFrameElement | null>, on: boolean) {
+function useWatchProgress(frame: React.RefObject<HTMLIFrameElement | null>, name: string, on: boolean) {
   useEffect(() => {
     if (!on) return;
     const seen = new Set<string>();
-    const once = (name: string, data: Record<string, unknown> = {}) => {
-      const key = `${name}:${String(data.percent ?? "")}`;
+    const once = (event: string, data: Record<string, unknown> = {}) => {
+      const key = `${event}:${String(data.percent ?? "")}`;
       if (seen.has(key)) return;
       seen.add(key);
-      track(name, { video: "tour", ...data });
+      track(event, { video: name, ...data });
     };
     const onMessage = (e: MessageEvent) => {
       if (e.origin !== YT || e.source !== frame.current?.contentWindow) return;
@@ -45,34 +44,37 @@ function useWatchProgress(frame: React.RefObject<HTMLIFrameElement | null>, on: 
     };
     addEventListener("message", onMessage);
     return () => removeEventListener("message", onMessage);
-  }, [frame, on]);
+  }, [frame, name, on]);
 }
 
-/** The tour on YouTube. Until someone presses play, only our own poster loads: no request to YouTube. */
-export default function TourVideo() {
+/**
+ * One of our videos on YouTube. Until someone presses play, only our own poster loads: no
+ * request to YouTube. `name` tells the videos apart in the analytics.
+ */
+export default function YouTubeVideo({ id, name, title, poster }: { id: string; name: string; title: string; poster: string }) {
   const [playing, setPlaying] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
-  useWatchProgress(frame, playing);
+  useWatchProgress(frame, name, playing);
   if (playing) {
     return (
       <iframe
         ref={frame}
         className="tour-video"
-        src={`${YT}/embed/${TOUR.id}?autoplay=1&rel=0&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`}
-        title="A 55-second tour of LL Studio"
+        src={`${YT}/embed/${id}?autoplay=1&rel=0&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`}
+        title={title}
         width={1920}
         height={1080}
         allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
         allowFullScreen
         // Ask the player to report its state and time to this page.
-        onLoad={(e) => e.currentTarget.contentWindow?.postMessage(JSON.stringify({ event: "listening", id: "tour", channel: "widget" }), YT)}
+        onLoad={(e) => e.currentTarget.contentWindow?.postMessage(JSON.stringify({ event: "listening", id: name, channel: "widget" }), YT)}
       />
     );
   }
   return (
-    <button type="button" className="tour-video tour-poster" onClick={() => setPlaying(true)} aria-label="Play the 55-second tour of LL Studio (YouTube)">
+    <button type="button" className="tour-video tour-poster" onClick={() => setPlaying(true)} aria-label={`Play the video: ${title} (YouTube)`}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/media/ll-studio-tour.jpg" width={1280} height={720} alt="" loading="lazy" decoding="async" />
+      <img src={poster} width={1280} height={720} alt="" loading="lazy" decoding="async" />
       <span className="tour-play" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="40" height="40" focusable="false">
           <path d="M8 5v14l11-7z" fill="currentColor" />

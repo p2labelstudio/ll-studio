@@ -9,7 +9,7 @@ import CtaBand from "@/components/CtaBand";
 import { homeFaq } from "@/lib/faq";
 import { JsonLd, SITE, appSchema, faqSchema } from "@/lib/seo";
 import { TOUR } from "@/lib/site";
-import TourVideo from "@/components/TourVideo";
+import YouTubeVideo from "@/components/YouTubeVideo";
 
 const tourSchema = {
   "@context": "https://schema.org",
@@ -90,7 +90,7 @@ export default async function Home() {
         <h2 id="tour-h" className="h2" data-rv>
           See it in 55 seconds.
         </h2>
-        <TourVideo />
+        <YouTubeVideo id={TOUR.id} name="tour" title="A 55-second tour of LL Studio" poster="/media/ll-studio-tour.jpg" />
         <p className="tour-alt">
           Also on <a href={TOUR.youtube}>YouTube</a>.
         </p>

@@ -50,7 +50,7 @@ export default function Privacy() {
             </li>
             <li>
               <b>Visits to this website and the account pages:</b> which pages you open, links and buttons you click, how far you scroll, how
-              much of the tour video you watch, the page you came from, your browser&rsquo;s language, time zone and screen size, and an
+              much of our videos you watch, the page you came from, your browser&rsquo;s language, time zone and screen size, and an
               approximate location derived from your IP address. Also how fast pages load and any errors in our pages&rsquo; code (the error
               message and file only). On the account pages (app.p2label.com), when you sign up, sign in, sign out or buy a plan, and, once you
               are signed in, your account&rsquo;s email address, so we can see those visits as yours. We never record what you type into a form
@@ -125,7 +125,7 @@ export default function Privacy() {
               those pictures.
             </li>
             <li>
-              <b>YouTube</b> (Google) plays the tour video on the home page, only after you press play, from its privacy-enhanced
+              <b>YouTube</b> (Google) plays the videos on the home page and in the blog, only after you press play, from its privacy-enhanced
               youtube-nocookie.com address.
             </li>
           </ul>

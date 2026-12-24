@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import type { MetadataRoute } from "next";
+import { scheduled } from "@/lib/posts";
 
 export const dynamic = "force-static";
 
@@ -59,6 +60,7 @@ function changed(file: string): Date {
 
 export default function sitemap(): MetadataRoute.Sitemap {
   return routes()
+    .filter(({ route }) => !scheduled.some((p) => route === `/blog/${p.slug}`))
     .sort((a, b) => (weight[b.route]?.priority ?? 0.5) - (weight[a.route]?.priority ?? 0.5) || a.route.localeCompare(b.route))
     .map(({ route, file }) => ({
       url: route === "/" ? `${SITE}/` : `${SITE}${route}`,
