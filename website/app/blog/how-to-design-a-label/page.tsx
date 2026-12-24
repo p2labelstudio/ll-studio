@@ -15,7 +15,7 @@ const POSTER = "/media/ll-studio-designer.jpg";
 /** A link to the moment in the video where a step is shown. */
 function At({ time }: { time: string }) {
   const [m, s] = time.split(":").map(Number);
-  return <a href={`${DESIGNER_VIDEO.youtube}&t=${m * 60 + s}s`}>Watch this step at {time}</a>;
+  return <a href={`${DESIGNER_VIDEO.youtube}&t=${m * 60 + s}s`}>Watch this step on YouTube ({time})</a>;
 }
 
 export default function Post() {
@@ -47,7 +47,7 @@ export default function Post() {
         <b>Custom size</b> and choose <b>Create</b>. The pickle label is 60 × 40 mm.
       </p>
       <p>
-        With nothing selected, the <b>Properties</b> tab on the right shows the label itself: its name, size, rounded corners and the gap
+        With nothing selected, the <b>Properties</b> tab on the right shows the label itself: its name, size, rounded corners (only for the preview) and the gap
         between labels on the roll. Get these right first, because everything you place depends on them. <At time="0:06" />.
       </p>
 
@@ -89,6 +89,7 @@ export default function Post() {
         A thermal printer prints black or nothing, with no greys. When you add a picture, choose how it is converted: <b>Black &amp; white</b>{" "}
         for logos and line art, <b>Dither</b> for photos. Adjust the level and brightness until it looks clear on screen.
       </p>
+      <p>You can also add:</p>
       <ul>
         <li>
           <b>Table:</b> good for nutrition facts or specifications. Type the cells, and use Tab to move to the next column.
@@ -136,11 +137,12 @@ export default function Post() {
         click something inside it. <At time="2:36" />.
       </p>
       <Shot name="pc-designer" alt="The LL Studio designer on Windows, with a jam label open and its barcode selected" />
+      <p className="post-note">Another example, a jam label: Layers on the left, Properties on the right.</p>
 
       <h2>6. Turn one design into many labels</h2>
       <p>
-        Drop an Excel or CSV file on the window, and every row becomes a label. Click some text and then the column that should fill it.
-        Barcodes and QR codes work the same way. Step through the rows before you print, and look for the longest name and the longest code.
+        Drop an Excel or CSV file on the window, and every row becomes a label. Select a text box, barcode or QR code, then click the
+        column that should fill it, next to <b>Insert</b> on the right. Step through the rows before you print, and look for the longest name and the longest code.
       </p>
       <p>
         You can also add a serial number that counts up on each label, and a date worked out for you: the{" "}
@@ -153,7 +155,7 @@ export default function Post() {
 
       <h2>7. Save it, or start from a template</h2>
       <p>
-        Press <kbd>Ctrl</kbd>+<kbd>S</kbd> and the label is kept in your own templates, ready for next time. The Free plan keeps three; paid
+        Press <kbd>Ctrl</kbd>+<kbd>S</kbd> and a new label is kept in your own templates, ready for next time. The Free plan keeps three; paid
         plans have no limit. If you would rather not start from a blank page, the Solo plan and up include ready-made designs, sorted by trade.
         Open one and change what you need. <At time="4:10" />.
       </p>

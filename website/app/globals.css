@@ -2595,6 +2595,13 @@ table.compare {
   width: clamp(48px, 5vw, 60px);
   height: clamp(48px, 5vw, 60px);
 }
+.prose .tour-play svg {
+  width: 50%;
+  height: 50%;
+}
+.prose .shot + .post-note {
+  margin-top: 0;
+}
 .prose .shot {
   margin: 1.4em 0;
 }
