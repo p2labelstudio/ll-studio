@@ -258,7 +258,7 @@ pub fn discover_local() -> Vec<Found> {
 
 #[cfg(windows)]
 mod native {
-    use super::Found;
+    use super::{device_id_field, usb_name, Found};
     use std::ffi::c_void;
     use std::io::Write;
     use std::os::windows::io::AsRawHandle;
@@ -517,17 +517,10 @@ mod native {
                     .collect();
                 let path = String::from_utf16_lossy(&words);
                 let id = ieee1284(&path);
-                let model = id.as_deref().and_then(|s| field(s, &["MDL", "MODEL"]));
-                let make = id
-                    .as_deref()
-                    .and_then(|s| field(s, &["MFG", "MANUFACTURER"]));
-                let name = match (make, model) {
-                    (Some(a), Some(b)) if !b.to_lowercase().starts_with(&a.to_lowercase()) => {
-                        format!("{a} {b}")
-                    }
-                    (_, Some(b)) => b,
-                    _ => "USB printer".into(),
-                };
+                let name = usb_name(
+                    id.as_deref().and_then(|s| device_id_field(s, &["MFG", "MANUFACTURER"])),
+                    id.as_deref().and_then(|s| device_id_field(s, &["MDL", "MODEL"])),
+                );
                 out.push(Found {
                     name,
                     address: format!("usb://{path}"),
@@ -537,15 +530,6 @@ mod native {
             SetupDiDestroyDeviceInfoList(set);
         }
         out
-    }
-
-    fn field(id: &str, keys: &[&str]) -> Option<String> {
-        id.split(';').find_map(|kv| {
-            let (k, v) = kv.split_once(':')?;
-            keys.iter()
-                .any(|w| k.trim().eq_ignore_ascii_case(w))
-                .then(|| v.trim().to_string())
-        })
     }
 
     /// The printer's IEEE 1284 device id ("MFG:…;MDL:…;").
@@ -591,18 +575,119 @@ mod native {
 
 #[cfg(not(windows))]
 mod native {
-    use super::Found;
+    use super::{device_id_field, usb_name, Found};
+    use std::io::Write;
+    use std::path::{Path, PathBuf};
+
     pub fn serial_write(_: &str, _: u32, _: &[u8], _: bool) -> Result<(), String> {
         Err("Serial printing is available on Windows".into())
     }
     pub fn serial_ports() -> Vec<Found> {
         Vec::new()
     }
-    pub fn usb_printers() -> Vec<Found> {
-        Vec::new()
+
+    /// A USB printer the Linux kernel's own printer driver (usblp) serves.
+    pub(super) struct UsbPrinter {
+        pub found: Found,
+        /// The device it is written to, such as `/dev/usb/lp0`. Its number changes with the
+        /// order printers are switched on in, so it is looked up for every job.
+        pub node: PathBuf,
     }
-    pub fn usb_write(_: &str, _: &[u8]) -> Result<(), String> {
-        Err("USB printing is available on Windows".into())
+
+    /// Reads the kernel's list of USB devices. Every printer has a folder for its printer
+    /// interface with the IEEE 1284 id and the device's name in it.
+    pub(super) fn usb_list(devices: &Path) -> Vec<UsbPrinter> {
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(devices).into_iter().flatten().flatten() {
+            let folder = entry.path();
+            let interface = entry.file_name().to_string_lossy().into_owned();
+            // "1-2:1.0" is interface 1.0 of the device in port 1-2.
+            let Some((port, _)) = interface.split_once(':') else { continue };
+            let Some(node) = std::fs::read_dir(folder.join("usbmisc"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.file_name())
+                .find(|n| n.to_string_lossy().starts_with("lp"))
+            else {
+                continue;
+            };
+            let read = |path: PathBuf| std::fs::read_to_string(path).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+            let device = |name: &str| read(devices.join(port).join(name));
+            let (Some(vendor), Some(product)) = (device("idVendor"), device("idProduct")) else { continue };
+            let id = read(folder.join("ieee1284_id")).unwrap_or_default();
+            // Without a serial number, the port tells two printers of one model apart.
+            let which = device("serial").map_or(format!("@{port}"), |serial| format!("/{serial}"));
+            out.push(UsbPrinter {
+                found: Found {
+                    name: usb_name(
+                        device_id_field(&id, &["MFG", "MANUFACTURER"]).or_else(|| device("manufacturer")),
+                        device_id_field(&id, &["MDL", "MODEL"]).or_else(|| device("product")),
+                    ),
+                    address: format!("usb://{vendor}:{product}{which}"),
+                    detail: "USB".into(),
+                },
+                node: Path::new("/dev/usb").join(node),
+            });
+        }
+        out.sort_by(|a, b| a.found.address.cmp(&b.found.address));
+        out
+    }
+
+    fn connected() -> Vec<UsbPrinter> {
+        usb_list(Path::new("/sys/bus/usb/devices"))
+    }
+
+    pub fn usb_printers() -> Vec<Found> {
+        connected().into_iter().map(|p| p.found).collect()
+    }
+
+    pub fn usb_write(which: &str, bytes: &[u8]) -> Result<(), String> {
+        let printer = connected()
+            .into_iter()
+            .find(|p| p.found.address.trim_start_matches("usb://").eq_ignore_ascii_case(which))
+            .ok_or("The USB printer is not connected. Is it switched on?")?;
+        write_to(&printer.node, bytes)
+    }
+
+    pub(super) fn write_to(node: &Path, bytes: &[u8]) -> Result<(), String> {
+        let mut file = std::fs::OpenOptions::new().write(true).open(node).map_err(|e| match e.kind() {
+            std::io::ErrorKind::PermissionDenied => no_access(crate::paths::snap().as_deref()),
+            std::io::ErrorKind::ResourceBusy => "Another program is using the USB printer. Close it and print again.".to_string(),
+            _ => format!("USB printer: {e}. Is it switched on and connected?"),
+        })?;
+        for part in bytes.chunks(16384) {
+            file.write_all(part).map_err(|e| format!("USB printer: {e}"))?;
+        }
+        file.flush().map_err(|e| e.to_string())
+    }
+
+    /// Linux lets only members of the "lp" group write to a USB printer; the Snap Store's
+    /// sandbox asks for a permission as well.
+    pub(super) fn no_access(snap: Option<&str>) -> String {
+        let group = "run \"sudo usermod -aG lp $USER\" in a terminal, then sign out and in again";
+        if let Some(snap) = snap {
+            format!("LL Studio may not use USB printers yet. Run \"sudo snap connect {snap}:raw-usb\" in a terminal. If that is not enough, {group}.")
+        } else {
+            format!("Linux does not let you use USB printers yet: {group}.")
+        }
+    }
+}
+
+/// One field of an IEEE 1284 device id ("MFG:…;MDL:…;").
+fn device_id_field(id: &str, keys: &[&str]) -> Option<String> {
+    id.split(';').find_map(|kv| {
+        let (k, v) = kv.split_once(':')?;
+        (keys.iter().any(|w| k.trim().eq_ignore_ascii_case(w)) && !v.trim().is_empty()).then(|| v.trim().to_string())
+    })
+}
+
+/// The maker and model as one name, without the maker twice.
+fn usb_name(make: Option<String>, model: Option<String>) -> String {
+    match (make, model) {
+        (Some(a), Some(b)) if !b.to_lowercase().starts_with(&a.to_lowercase()) => format!("{a} {b}"),
+        (_, Some(b)) => b,
+        _ => "USB printer".into(),
     }
 }
 
@@ -637,6 +722,73 @@ mod tests {
         assert_eq!(kind(&address), "Network");
         remove(&address).unwrap();
         assert!(saved().is_empty());
+    }
+
+    #[test]
+    fn a_usb_printer_is_named_after_its_maker_and_model() {
+        let id = "MFG:Xprinter;CMD:TSPL;MDL:XP-420B;CLS:PRINTER;";
+        let name = |id: &str| usb_name(device_id_field(id, &["MFG"]), device_id_field(id, &["MDL"]));
+        assert_eq!(name(id), "Xprinter XP-420B");
+        assert_eq!(name("MFG:Zebra;MDL:Zebra ZD421;"), "Zebra ZD421");
+        assert_eq!(name("MFG:;MDL:;"), "USB printer");
+    }
+
+    /// The kernel's device list as Linux 6 shows it, with a printer that has a serial number,
+    /// one without, and a keyboard.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_usb_printers_keep_their_address_when_the_number_changes() {
+        let root = std::env::temp_dir().join(format!("ll-usb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let put = |path: &str, text: &str| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        put("1-2/idVendor", "2d37\n");
+        put("1-2/idProduct", "83d7\n");
+        put("1-2/serial", "A1 77\n");
+        put("1-2:1.0/ieee1284_id", "MFG:Xprinter;CMD:TSPL;MDL:XP-420B;\n");
+        put("1-2:1.0/usbmisc/lp0/dev", "180:0\n");
+        put("3-1.4/idVendor", "0fe6\n");
+        put("3-1.4/idProduct", "811e\n");
+        put("3-1.4/product", "Label printer\n");
+        put("3-1.4:1.0/usbmisc/lp1/dev", "180:1\n");
+        put("1-5/idVendor", "046d\n");
+        put("1-5:1.0/bInterfaceClass", "03\n");
+        let seen = || {
+            native::usb_list(&root)
+                .into_iter()
+                .map(|p| (p.found.name, p.found.address, p.node.to_string_lossy().into_owned()))
+                .collect::<Vec<_>>()
+        };
+        let row = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        assert_eq!(
+            seen(),
+            [
+                row("Label printer", "usb://0fe6:811e@3-1.4", "/dev/usb/lp1"),
+                row("Xprinter XP-420B", "usb://2d37:83d7/A1 77", "/dev/usb/lp0"),
+            ]
+        );
+        std::fs::rename(root.join("1-2:1.0/usbmisc/lp0"), root.join("1-2:1.0/usbmisc/lp4")).unwrap();
+        assert_eq!(seen()[1], row("Xprinter XP-420B", "usb://2d37:83d7/A1 77", "/dev/usb/lp4"));
+        assert!(native::usb_list(&root.join("none")).is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_linux_usb_job_arrives_whole_and_a_refusal_says_what_to_do() {
+        let file = std::env::temp_dir().join(format!("ll-usb-job-{}", std::process::id()));
+        std::fs::write(&file, b"").unwrap();
+        let job: Vec<u8> = (0..40_000u32).map(|n| n as u8).collect();
+        native::write_to(&file, &job).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), job);
+        std::fs::remove_file(&file).unwrap();
+        assert!(native::write_to(&file, &job).unwrap_err().contains("switched on"));
+        assert!(send("usb://ffff:ffff/none", &job, false).unwrap_err().contains("not connected"));
+        assert!(native::no_access(None).contains("usermod -aG lp"));
+        assert!(native::no_access(Some("ll-studio")).contains("snap connect ll-studio:raw-usb"));
     }
 
     #[test]

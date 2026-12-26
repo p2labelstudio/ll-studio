@@ -7,6 +7,14 @@ section into the release.
 
 ## Unreleased
 
+## 0.13.0 (2026-12-26)
+A proper Windows installer, and USB printers on Linux.
+
+- **Windows installer.** Puts LL Studio in the Start menu and in the list of installed apps, without administrator rights. Your labels and settings stay when you remove it. The zip is still there.
+- **Works on a fresh Windows.** On a PC without Microsoft's Visual C++ runtime the app did not start. It no longer needs it.
+- **No graphics driver needed.** On a virtual machine or a PC without an OpenGL driver the window closed at once. LL Studio now draws with DirectX there.
+- **USB printers on Linux.** Add a printer, USB: the app finds it and prints without a driver. If Linux does not allow it yet, the app shows the command that does.
+
 ## 0.12.1 (2026-12-24)
 Small things that got in the way: the font search, clicking inside a border, and clearer barcode messages.
 

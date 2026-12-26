@@ -1,6 +1,6 @@
 [package]
 name = "label-studio"
-version = "0.12.1"
+version = "0.13.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Windows label designer and printing tool with native BarTender, Weida and printer-language support"
@@ -8,7 +8,7 @@ description = "Windows label designer and printing tool with native BarTender, W
 [features]
 default = ["desktop"]
 # The desktop editor. The mobile core builds the library without it.
-desktop = ["lan", "dep:pdfium-render", "dep:raw-window-handle", "dep:eframe", "dep:egui_extras", "dep:rfd", "dep:ureq", "dep:btleplug", "dep:tokio", "dep:mdns-sd", "dep:futures", "dep:uuid"]
+desktop = ["lan", "dep:pdfium-render", "dep:raw-window-handle", "dep:eframe", "dep:wgpu", "dep:egui_extras", "dep:rfd", "dep:ureq", "dep:btleplug", "dep:tokio", "dep:mdns-sd", "dep:futures", "dep:uuid"]
 # Printing straight to the account's other devices on the local network.
 lan = ["dep:mdns-sd", "dep:chacha20poly1305", "dep:getrandom"]
 
@@ -54,6 +54,9 @@ uuid = { version = "1", optional = true }
 ureq = { version = "3", optional = true, default-features = false, features = ["native-tls"] }
 
 [target.'cfg(windows)'.dependencies]
+# DirectX, for a PC without an OpenGL driver (see desktop.rs, open_window).
+eframe = { version = "0.31.1", optional = true, default-features = false, features = ["wgpu"] }
+wgpu = { version = "24", optional = true, default-features = false, features = ["dx12"] }
 tray-icon = "=0.21.0"
 
 # Linux needs a windowing backend (Windows and macOS have theirs built in).

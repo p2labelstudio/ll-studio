@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=LL Studio
+GenericName=Label designer
+Comment=Design labels and print them on label printers
+Exec=@NAME@ %f
+Icon=${SNAP}/share/icons/ll-studio.png
+Terminal=false
+Categories=Office;Graphics;
+Keywords=label;barcode;qr;thermal;printer;zpl;tspl;
+StartupWMClass=Label Studio

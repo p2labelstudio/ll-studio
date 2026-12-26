@@ -42,9 +42,30 @@ impl Release {
 
 /// Where this build looks for updates, and the key its releases are signed with.
 pub fn configured() -> Option<(String, String)> {
+    if store().is_some() {
+        return None;
+    }
     let url = option_env!("LL_UPDATE_URL").unwrap_or("").trim();
     let key = option_env!("LL_UPDATE_KEY").unwrap_or("").trim();
     (!url.is_empty() && !key.is_empty()).then(|| (url.to_string(), key.to_string()))
+}
+
+/// The store this copy came from, when that store does the updates. Its copy of the app is
+/// read-only, and the store would not know about a version installed past it.
+pub fn store() -> Option<&'static str> {
+    store_of(|name| std::env::var_os(name).is_some())
+}
+
+fn store_of(has: impl Fn(&str) -> bool) -> Option<&'static str> {
+    if !cfg!(target_os = "linux") {
+        None
+    } else if has("SNAP") && has("SNAP_REVISION") {
+        Some("The Snap Store")
+    } else if has("FLATPAK_ID") {
+        Some("Flatpak")
+    } else {
+        None
+    }
 }
 
 /// The desktop platform this build runs on, as manifests name it.
@@ -271,6 +292,60 @@ mod desktop {
         Ok(())
     }
 
+    /// Windows' list of installed apps, and winget with it, shows the version the installer
+    /// wrote there. The app updates itself, so it keeps that number right.
+    #[cfg(windows)]
+    pub fn tell_windows() {
+        for id in INSTALLER_IDS {
+            let key = format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{id}_is1");
+            let Some(folder) = registry::read(&key, "InstallLocation") else { continue };
+            let here = std::env::current_exe().ok().and_then(|exe| exe.parent()?.canonicalize().ok());
+            if here.is_none() || here != Path::new(&folder).canonicalize().ok() {
+                continue;
+            }
+            if registry::read(&key, "DisplayVersion").as_deref() != Some(VERSION) {
+                registry::write(&key, "DisplayVersion", VERSION);
+            }
+        }
+    }
+
+    /// `AppId` of each edition in packaging/windows/installer.iss.
+    #[cfg(windows)]
+    pub(super) const INSTALLER_IDS: [&str; 2] = ["LLStudio", "LLStudioCommunity"];
+
+    /// Text values under HKEY_CURRENT_USER.
+    #[cfg(windows)]
+    pub(super) mod registry {
+        #[link(name = "advapi32")]
+        unsafe extern "system" {
+            fn RegGetValueW(key: isize, sub: *const u16, name: *const u16, flags: u32, kind: *mut u32, data: *mut u16, bytes: *mut u32) -> i32;
+            fn RegSetKeyValueW(key: isize, sub: *const u16, name: *const u16, kind: u32, data: *const u16, bytes: u32) -> i32;
+        }
+        const CURRENT_USER: isize = 0x8000_0001_u32 as i32 as isize;
+        const TEXT: u32 = 2; // RRF_RT_REG_SZ
+        const REG_SZ: u32 = 1;
+
+        fn wide(s: &str) -> Vec<u16> {
+            s.encode_utf16().chain([0]).collect()
+        }
+
+        pub fn read(key: &str, name: &str) -> Option<String> {
+            let (key, name) = (wide(key), wide(name));
+            let mut text = [0u16; 1024];
+            let mut bytes = std::mem::size_of_val(&text) as u32;
+            // SAFETY: both names end in 0, and `bytes` is the size of the buffer that is written.
+            let found = unsafe { RegGetValueW(CURRENT_USER, key.as_ptr(), name.as_ptr(), TEXT, std::ptr::null_mut(), text.as_mut_ptr(), &mut bytes) } == 0;
+            let end = text.iter().position(|c| *c == 0)?;
+            found.then(|| String::from_utf16_lossy(&text[..end]))
+        }
+
+        pub fn write(key: &str, name: &str, value: &str) -> bool {
+            let (key, name, value) = (wide(key), wide(name), wide(value));
+            // SAFETY: the names and the value end in 0, and the size is the value's, in bytes.
+            unsafe { RegSetKeyValueW(CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_SZ, value.as_ptr(), std::mem::size_of_val(&value[..]) as u32) == 0 }
+        }
+    }
+
     /// Never scan the app's neighbours for .old or .new files. They may be user backups.
     pub fn clean_up() {
         if let Ok(exe) = std::env::current_exe() {
@@ -317,11 +392,33 @@ mod desktop {
 
 #[cfg(feature = "desktop")]
 pub use desktop::{check, clean_up, install, restart};
+#[cfg(all(feature = "desktop", windows))]
+pub use desktop::tell_windows;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
+
+    #[test]
+    fn a_store_updates_its_own_copies() {
+        let from = |vars: &[&str]| store_of(|name| vars.contains(&name));
+        let linux = |store| cfg!(target_os = "linux").then_some(store);
+        assert_eq!(from(&["SNAP", "SNAP_REVISION"]), linux("The Snap Store"));
+        assert_eq!(from(&["FLATPAK_ID"]), linux("Flatpak"));
+        // SNAP alone can be anything a person has set.
+        assert_eq!(from(&["SNAP"]), None);
+        assert_eq!(from(&[]), None);
+    }
+
+    #[test]
+    #[cfg(all(feature = "desktop", windows))]
+    fn the_installer_uses_the_ids_the_app_looks_for() {
+        let script = include_str!("../packaging/windows/installer.iss");
+        for id in desktop::INSTALLER_IDS {
+            assert!(script.contains(&format!("#define Id \"{id}\"")), "{id}");
+        }
+    }
 
     fn keys() -> (SigningKey, String) {
         let signing = SigningKey::from_bytes(&[7u8; 32]);

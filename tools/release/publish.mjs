@@ -77,6 +77,11 @@ if (windows) {
     : spawnSync("zip", ["-j", "-q", zip, ...names.map((n) => join(windows, n))], { stdio: "inherit" });
   if (r.status !== 0) throw new Error("Could not make the Windows zip");
   downloads.push({ path: zip, key: `${edition}/${version}/LL-Studio-windows-x64.zip`, latest: `${edition}/latest/LL-Studio-windows-x64.zip` });
+  // The installer (packaging/windows/build.ps1), for the website and winget. The versioned file
+  // never changes: winget refuses one whose hash is not the one it was told.
+  const setup = join(windows, "LL-Studio-Setup.exe");
+  if (existsSync(setup)) downloads.push({ path: setup, key: `${edition}/${version}/LL-Studio-Setup.exe`, latest: `${edition}/latest/LL-Studio-Setup.exe` });
+  else if (!dry) throw new Error(`No installer in ${windows}`);
 }
 // The Linux download: the program and the PDF engine it loads from its own folder, in one
 // .tar.gz that keeps the program executable.

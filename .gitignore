@@ -11,6 +11,11 @@
 # Benchmark/test scratch output
 /bench/out/
 
+# Store packages: made by packaging/snap/prepare.sh and tools/release/winget.mjs
+/snap/
+/*.snap
+/winget/
+
 # Editors / OS
 .vscode/
 .idea/

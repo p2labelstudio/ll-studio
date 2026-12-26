@@ -45,6 +45,11 @@ jobs:
       - name: Test and build (build.ps1)
         shell: pwsh
         run: ./build.ps1
+      - name: Installer
+        shell: pwsh
+        run: |
+          packaging\windows\build.ps1 -Edition community -Source dist\community
+          packaging\windows\test.ps1 -Edition community -Setup dist\community\LL-Studio-Setup.exe
       - uses: actions/upload-artifact@v7
         with: { name: windows, path: "dist/community/*" }
 
@@ -87,6 +92,29 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: android, path: "dist/mobile/community/*.apk" }
 
+  # The Snap Store package. It goes to the store once SNAPCRAFT_STORE_CREDENTIALS is set in the
+  # "release" environment (made with `snapcraft export-login`); until then it is only kept here.
+  snap:
+    needs: linux
+    runs-on: ubuntu-24.04
+    environment: release
+    env:
+      SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { name: linux, path: built }
+      - run: sh packaging/snap/prepare.sh community built
+      - uses: snapcore/action-build@v1
+        id: snap
+      - run: sudo apt-get update && sudo apt-get install -y xvfb
+      - run: bash packaging/snap/test.sh "${{ steps.snap.outputs.snap }}"
+      - uses: actions/upload-artifact@v7
+        with: { name: snap, path: "${{ steps.snap.outputs.snap }}" }
+      - name: Snap Store
+        if: env.SNAPCRAFT_STORE_CREDENTIALS != ''
+        run: snapcraft upload --release=stable "${{ steps.snap.outputs.snap }}"
+
   publish:
     needs: [check, windows, linux, android]
     runs-on: ubuntu-22.04
@@ -108,6 +136,7 @@ jobs:
           mkdir -p "$out"
           chmod +x built/linux/ll-studio # artifacts lose the executable bit
           (cd built/windows && zip -q "$out/LL-Studio-community-$VERSION-windows-x64.zip" "LL Studio.exe" pdfium.dll)
+          cp built/windows/LL-Studio-Setup.exe "$out/LL-Studio-community-$VERSION-windows-x64-setup.exe"
           tar -czf "$out/LL-Studio-community-$VERSION-linux-x64.tar.gz" -C built/linux ll-studio libpdfium.so
           for apk in built/android/*.apk; do cp "$apk" "$out/$(basename "$apk" .apk | sed "s/^LL-Studio-/LL-Studio-community-$VERSION-android-/").apk"; done
           node tools/release/notes.mjs "$VERSION" > notes.md
