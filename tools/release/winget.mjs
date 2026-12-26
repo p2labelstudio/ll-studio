@@ -37,7 +37,7 @@ const sha256 = createHash("sha256").update(data).digest("hex").toUpperCase();
 const date = releases().find((r) => r.version === version)?.date;
 if (!date) throw new Error(`CHANGELOG.md has no ${version} with a date`);
 
-const schema = "1.10.0";
+const schema = "1.28.0";
 const file = (type, body) => `# yaml-language-server: $schema=https://aka.ms/winget-manifest.${type}.${schema}.schema.json
 
 PackageIdentifier: ${id}

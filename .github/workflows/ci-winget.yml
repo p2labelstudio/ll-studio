@@ -1,0 +1,47 @@
+# Installs a published release through winget, from the listing tools/release/winget.mjs writes, on
+# a clean Windows. Run it before sending that listing to microsoft/winget-pkgs.
+name: winget
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "tools/release/winget.mjs"
+      - ".github/workflows/ci-winget.yml"
+
+jobs:
+  install:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { edition: official, name: LL Studio }
+          - { edition: community, name: LL Studio Community }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - name: Write, check, install and remove
+        shell: pwsh
+        env:
+          EDITION: ${{ matrix.edition }}
+          APP: ${{ matrix.name }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          $listing = node tools/release/winget.mjs $version --edition $env:EDITION --out listing
+          winget --version
+          winget settings --enable LocalManifestFiles
+          winget validate --manifest $listing
+          winget install --manifest $listing --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+
+          $entry = { Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -eq $env:APP }
+          $app = & $entry
+          if (-not $app) { throw "$env:APP is not in Windows' list of apps" }
+          if ($app.DisplayVersion -ne $version) { throw "Windows lists $($app.DisplayVersion), not $version" }
+          winget list --name $env:APP --exact --accept-source-agreements --disable-interactivity
+
+          winget uninstall --manifest $listing --silent --disable-interactivity
+          if (& $entry) { throw "$env:APP is still listed after its removal" }
+      - uses: actions/upload-artifact@v7
+        with: { name: "winget-${{ matrix.edition }}", path: listing }
