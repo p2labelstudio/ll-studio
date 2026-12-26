@@ -14,6 +14,8 @@ export const STORES = {
   winget: { official: "winget install P2Label.LLStudio", community: "winget install P2Label.LLStudio.Community" },
   snapLive: process.env.NEXT_PUBLIC_SNAP_LIVE === "true",
   snap: { official: "sudo snap install ll-studio", community: "sudo snap install ll-studio-community" },
+  /** Removed from Orion's catalogue on 20 December 2026; true again once it is restored (also README.md). */
+  orionLive: false,
   orion: "https://rookieenough.github.io/Orion-Data/app/?id=ll-studio",
   obtainium: `https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/${REPO}`,
 };

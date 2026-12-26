@@ -154,17 +154,19 @@ export default function Download() {
               Add to Obtainium
             </a>
           </li>
-          <li data-rv style={{ ["--d" as string]: "120ms" }}>
-            <span className="oss-plat">Android</span>
-            <h3 className="oss-name">
-              <img src="/stores/orion.svg" alt="" width="24" height="24" />
-              Orion Store
-            </h3>
-            <p>Android: the community app in the Orion Store catalogue.</p>
-            <a className="btn" href={STORES.orion} data-track="cta_click" data-track-props='{"label":"orion","location":"download"}'>
-              Get it on Orion Store
-            </a>
-          </li>
+          {STORES.orionLive && (
+            <li data-rv style={{ ["--d" as string]: "120ms" }}>
+              <span className="oss-plat">Android</span>
+              <h3 className="oss-name">
+                <img src="/stores/orion.svg" alt="" width="24" height="24" />
+                Orion Store
+              </h3>
+              <p>Android: the community app in the Orion Store catalogue.</p>
+              <a className="btn" href={STORES.orion} data-track="cta_click" data-track-props='{"label":"orion","location":"download"}'>
+                Get it on Orion Store
+              </a>
+            </li>
+          )}
           {(STORES.wingetLive || STORES.snapLive) && (
             <li data-rv>
               <span className="oss-plat">{[STORES.wingetLive && "Windows", STORES.snapLive && "Linux"].filter(Boolean).join(" · ")}</span>
