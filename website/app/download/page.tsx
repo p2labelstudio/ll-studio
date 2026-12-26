@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import Code from "@/components/Code";
 import PageHead from "@/components/PageHead";
 import { REPO, REVIEW, STORES } from "@/lib/site";
 
@@ -65,7 +66,13 @@ export default function Download() {
           </article>
           <article className="dl" data-rv style={{ ["--d" as string]: "60ms", background: "var(--field-1)" }}>
             <h3>Windows</h3>
-            <p>The full designer, data printing and print-from-anywhere, for your desk. Windows 10 and 11, 64-bit. Keeps printing in the background for your other devices.</p>
+            <p>The full designer, data printing and print-from-anywhere, for your desk. Windows 10 and 11, 64-bit; installs without administrator rights. Keeps printing in the background for your other devices.</p>
+            {STORES.wingetLive && (
+              <div className="dl-cmd">
+                <p>Or with winget, in a terminal:</p>
+                <Code label="winget command for Windows">{STORES.winget.official}</Code>
+              </div>
+            )}
             <footer className="dl-actions">
               <a className="btn" href={windowsUrl ?? "/contact?topic=early"} data-track="file_download" data-track-props='{"platform":"windows","edition":"official"}'>
                 {windowsUrl ? "Download for Windows" : "Get the Windows installer"}
@@ -76,6 +83,14 @@ export default function Download() {
             <article className="dl" data-rv style={{ ["--d" as string]: "120ms", background: "var(--field-4)" }}>
               <h3>Linux</h3>
               <p>The same desktop app for 64-bit Linux: Ubuntu 24.04, Debian 12, Fedora 38 or newer. Unpack it and run ll-studio.</p>
+              {STORES.snapLive && (
+                <div className="dl-cmd">
+                  <p>
+                    Or from the <a href="https://snapcraft.io/ll-studio">Snap Store</a>, in a terminal:
+                  </p>
+                  <Code label="Snap command for Linux">{STORES.snap.official}</Code>
+                </div>
+              )}
               <footer className="dl-actions">
                 <a className="btn" href={linuxUrl} data-track="file_download" data-track-props='{"platform":"linux","edition":"official"}'>
                   Download for Linux
@@ -139,17 +154,43 @@ export default function Download() {
               Add to Obtainium
             </a>
           </li>
-          <li data-rv style={{ ["--d" as string]: "120ms" }}>
-            <span className="oss-plat">Android</span>
-            <h3 className="oss-name">
-              <img src="/stores/orion.svg" alt="" width="24" height="24" />
-              Orion Store
-            </h3>
-            <p>Android: the community app in the Orion Store catalogue.</p>
-            <a className="btn" href={STORES.orion} data-track="cta_click" data-track-props='{"label":"orion","location":"download"}'>
-              Get it on Orion Store
-            </a>
-          </li>
+          {STORES.orionLive && (
+            <li data-rv style={{ ["--d" as string]: "120ms" }}>
+              <span className="oss-plat">Android</span>
+              <h3 className="oss-name">
+                <img src="/stores/orion.svg" alt="" width="24" height="24" />
+                Orion Store
+              </h3>
+              <p>Android: the community app in the Orion Store catalogue.</p>
+              <a className="btn" href={STORES.orion} data-track="cta_click" data-track-props='{"label":"orion","location":"download"}'>
+                Get it on Orion Store
+              </a>
+            </li>
+          )}
+          {(STORES.wingetLive || STORES.snapLive) && (
+            <li data-rv>
+              <span className="oss-plat">{[STORES.wingetLive && "Windows", STORES.snapLive && "Linux"].filter(Boolean).join(" · ")}</span>
+              <h3 className="oss-name">In a terminal</h3>
+              {STORES.wingetLive && (
+                <div className="oss-cmd">
+                  <p>Windows, with winget:</p>
+                  <Code label="winget command for the community edition">{STORES.winget.community}</Code>
+                </div>
+              )}
+              {STORES.snapLive && (
+                <div className="oss-cmd">
+                  <p>
+                    Linux, from the{" "}
+                    <a href="https://snapcraft.io/ll-studio-community" className="link">
+                      Snap Store
+                    </a>
+                    :
+                  </p>
+                  <Code label="Snap command for the community edition">{STORES.snap.community}</Code>
+                </div>
+              )}
+            </li>
+          )}
         </ul>
       </section>
 

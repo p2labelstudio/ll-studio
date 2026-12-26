@@ -1758,6 +1758,56 @@ table.compare {
 .dl-actions .btn {
   margin-top: 0;
 }
+/* The same app from a package manager: one line to copy, above the download button. */
+.dl-cmd {
+  margin-top: auto;
+  font-size: var(--step-small);
+}
+.dl-cmd a {
+  text-decoration: underline;
+}
+.dl-cmd + .dl-actions {
+  margin-top: 0;
+}
+.dl-cmd .codeblock {
+  margin: 8px 0 0;
+  color: var(--ink);
+}
+.dl-cmd .codeblock :is(.codeblock-scroll, .codeblock-copy):focus-visible {
+  outline-color: #000;
+}
+.oss-cmd .codeblock {
+  margin: 6px 0 0;
+}
+/* These boxes are narrow: the command wraps beside the Copy button, and "Copied" takes its place. */
+:is(.dl-cmd, .oss-cmd) .codeblock {
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+}
+:is(.dl-cmd, .oss-cmd) .codeblock-scroll {
+  flex: 1;
+  min-width: 0;
+}
+:is(.dl-cmd, .oss-cmd) .codeblock pre {
+  padding: 14px 0 14px 12px;
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+:is(.dl-cmd, .oss-cmd) .codeblock-copy {
+  position: static;
+  flex: none;
+}
+:is(.dl-cmd, .oss-cmd) .codeblock-said:not(:empty) {
+  top: 50%;
+  right: 8px;
+  translate: 0 -50%;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
 .dl .btn.btn-alt {
   background: transparent;
   color: #000;

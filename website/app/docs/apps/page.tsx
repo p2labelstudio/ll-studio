@@ -22,8 +22,9 @@ export default function ConnectApps() {
       </p>
       <ul>
         <li>
-          <b>Windows 10 and 11:</b> <code>LL-Studio-community-…-windows-x64.zip</code>. Unzip it anywhere and run <code>LL Studio.exe</code>{" "}
-          (keep <code>pdfium.dll</code> next to it).
+          <b>Windows 10 and 11:</b> <code>LL-Studio-community-…-windows-x64-setup.exe</code> installs without administrator rights. To run it without
+          installing, take the <code>.zip</code>, unzip it anywhere and run <code>LL Studio.exe</code> (keep <code>pdfium.dll</code> next to
+          it).
         </li>
         <li>
           <b>Linux (64-bit):</b> <code>LL-Studio-community-…-linux-x64.tar.gz</code>. Unpack it and run <code>./ll-studio</code>. Ubuntu
