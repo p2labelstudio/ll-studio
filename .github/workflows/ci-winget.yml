@@ -32,7 +32,12 @@ jobs:
           $listing = node tools/release/winget.mjs $version --edition $env:EDITION --out listing
           winget --version
           winget settings --enable LocalManifestFiles
+          # GitHub's winget is older than the listing format and only warns about its number (this
+          # exit code); an error in the listing still stops here.
+          $PSNativeCommandUseErrorActionPreference = $false
           winget validate --manifest $listing
+          if ($LASTEXITCODE -notin 0, -1978335192) { throw "The listing is not valid ($LASTEXITCODE)" }
+          $PSNativeCommandUseErrorActionPreference = $true
           winget install --manifest $listing --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
 
           $entry = { Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -eq $env:APP }
