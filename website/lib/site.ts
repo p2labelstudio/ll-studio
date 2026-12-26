@@ -5,10 +5,15 @@ export const REPO = (process.env.NEXT_PUBLIC_REPO_URL ?? "https://github.com/p2l
 
 export const PORTAL = (process.env.NEXT_PUBLIC_PORTAL_URL ?? "https://app.p2label.com").replace(/\/$/, "");
 
-/** Where else the apps are listed. Google Play shows once NEXT_PUBLIC_PLAY_LIVE is "true". */
+/** Where else the apps are listed. Google Play, winget and the Snap Store each show once their
+ *  NEXT_PUBLIC_…_LIVE is "true" (.env.production): only after the store has published both editions. */
 export const STORES = {
   play: "https://play.google.com/store/apps/details?id=com.p2label.llstudio",
   playLive: process.env.NEXT_PUBLIC_PLAY_LIVE === "true",
+  wingetLive: process.env.NEXT_PUBLIC_WINGET_LIVE === "true",
+  winget: { official: "winget install P2Label.LLStudio", community: "winget install P2Label.LLStudio.Community" },
+  snapLive: process.env.NEXT_PUBLIC_SNAP_LIVE === "true",
+  snap: { official: "sudo snap install ll-studio", community: "sudo snap install ll-studio-community" },
   orion: "https://rookieenough.github.io/Orion-Data/app/?id=ll-studio",
   obtainium: `https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/${REPO}`,
 };
