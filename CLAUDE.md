@@ -11,6 +11,7 @@ Where LL Studio is listed. Use these links when the site, README, emails or laun
 | GetApp | https://www.getapp.com/all-software/a/ll-studio/ | Published |
 | Software Advice | https://www.softwareadvice.com/product/814863-LL-Studio/ | Published |
 | AlternativeTo | https://alternativeto.net/software/ll-studio/ | Pending review |
+| SaaSHub | https://www.saashub.com/ll-studio | Verified 26 December 2026, pending approval (the page is already public); verify again every quarter |
 | Product Hunt | https://www.producthunt.com/posts/ll-studio (launch id 1347335) | Launched 17 December 2026 |
 | YouTube | https://www.youtube.com/watch?v=-O-mYKZFXUQ (channel https://www.youtube.com/@P2Label-ll-studio) | Published |
 | LinkedIn | https://www.linkedin.com/company/p2label/ | Published |

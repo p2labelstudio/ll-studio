@@ -32,6 +32,7 @@ export const LISTINGS: [name: string, url: string][] = [
   ["Software Advice", "https://www.softwareadvice.com/product/814863-LL-Studio/"],
   ["Product Hunt", "https://www.producthunt.com/posts/ll-studio"],
   ["AlternativeTo", "https://alternativeto.net/software/ll-studio/"],
+  ["SaaSHub", "https://www.saashub.com/ll-studio"],
   ["YouTube", "https://www.youtube.com/@P2Label-ll-studio"],
   ["LinkedIn", "https://www.linkedin.com/company/p2label/"],
 ];

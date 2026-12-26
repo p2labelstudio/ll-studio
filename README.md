@@ -72,7 +72,7 @@ One click on the moon in the top bar; the setting follows you to your other devi
   <img src="website/public/shots/phone-printers.png" width="160" alt="The Android app: Bluetooth and USB printers">
 </p>
 
-Find LL Studio on [G2](https://www.g2.com/products/ll-studio/reviews), [Capterra](https://www.capterra.com/p/10307537/LL-Studio/), [GetApp](https://www.getapp.com/all-software/a/ll-studio/), [Software Advice](https://www.softwareadvice.com/product/814863-LL-Studio/), [Product Hunt](https://www.producthunt.com/posts/ll-studio), [AlternativeTo](https://alternativeto.net/software/ll-studio/) and [YouTube](https://www.youtube.com/@P2Label-ll-studio). Using it? A [short review on G2](https://www.g2.com/products/ll-studio/take_survey) helps other people find it.
+Find LL Studio on [G2](https://www.g2.com/products/ll-studio/reviews), [Capterra](https://www.capterra.com/p/10307537/LL-Studio/), [GetApp](https://www.getapp.com/all-software/a/ll-studio/), [Software Advice](https://www.softwareadvice.com/product/814863-LL-Studio/), [Product Hunt](https://www.producthunt.com/posts/ll-studio), [AlternativeTo](https://alternativeto.net/software/ll-studio/), [SaaSHub](https://www.saashub.com/ll-studio) and [YouTube](https://www.youtube.com/@P2Label-ll-studio). Using it? A [short review on G2](https://www.g2.com/products/ll-studio/take_survey) helps other people find it.
 
 ## Download
 
