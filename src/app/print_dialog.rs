@@ -1,6 +1,6 @@
 //! Print dialog and background print jobs.
 use super::theme::{self, row};
-use ab_glyph::FontArc;
+use crate::fonts::LabelFont;
 use eframe::egui::{self, RichText, Vec2};
 use crate::{
     model::{Calibration, Project},
@@ -187,7 +187,7 @@ struct LookingOn {
 }
 
 impl LookingOn {
-    fn start(ctx: &egui::Context, project: Project, pages: Vec<usize>, font: FontArc, printing: crate::print_check::Printing) -> Self {
+    fn start(ctx: &egui::Context, project: Project, pages: Vec<usize>, font: LabelFont, printing: crate::print_check::Printing) -> Self {
         let (tx, found) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let (stop, ctx) = (cancel.clone(), ctx.clone());
@@ -268,6 +268,20 @@ fn pages_for(
             (subset, vec![0])
         }
     }
+}
+
+/// Windows calls a printer of another computer \\\\COMPUTER\\Printer: "Printer on COMPUTER".
+fn titled(name: &str) -> String {
+    match name.strip_prefix(r"\\").and_then(|rest| rest.split_once('\\')) {
+        Some((computer, printer)) if !printer.is_empty() => format!("{printer} on {computer}"),
+        _ => name.to_string(),
+    }
+}
+
+#[test]
+fn a_shared_printer_has_a_plain_name() {
+    assert_eq!(titled(r"\\OFFICE\4BARCODE 4B-2054N"), "4BARCODE 4B-2054N on OFFICE");
+    assert_eq!(titled("Zebra ZD421"), "Zebra ZD421");
 }
 
 /// For a printer added by address, whether it answers (checked in the background).
@@ -504,6 +518,14 @@ impl PrintDialog {
         }
     }
 
+    /// The printer as a person calls it.
+    pub fn printer_title(&self) -> String {
+        match &self.remote {
+            Some(r) => format!("{} on {}", titled(&r.name), r.device),
+            None => titled(&self.printer),
+        }
+    }
+
     pub fn busy(&self) -> bool {
         self.job.is_some()
     }
@@ -598,7 +620,7 @@ impl PrintDialog {
         project: Project,
         pages: Vec<usize>,
         copies: u32,
-        font: FontArc,
+        font: LabelFont,
         calibration_sheet: bool,
     ) {
         let labels = if calibration_sheet { 1 } else { crate::print_plan::totals(&project, &pages).1 };
@@ -701,7 +723,7 @@ impl PrintDialog {
         &mut self,
         ui: &mut egui::Ui,
         project: &mut Project,
-        font: &FontArc,
+        font: &LabelFont,
         current: usize,
         picked: &[usize],
         generation: u64,
@@ -748,7 +770,9 @@ impl PrintDialog {
         let quantities = crate::print_plan::has_quantities(project);
         let unreadable = crate::print_plan::problem(&subset, &pages);
         let length_mm = sheets as f32 * (project.height + project.gap_mm);
-        let stock = if length_mm < 1000. {
+        let stock = if crate::units::inches() {
+            if length_mm < 304.8 { format!("{:.1} in", length_mm / 25.4) } else { format!("{:.1} ft", length_mm / 304.8) }
+        } else if length_mm < 1000. {
             format!("{length_mm:.0} mm")
         } else {
             format!("{:.2} m", length_mm / 1000.)
@@ -783,7 +807,9 @@ impl PrintDialog {
             (self.stop, self.warnings) = (found.stop, found.warnings);
             self.looking_on = None;
         }
-        let problem = self.validated.as_ref().and_then(|(p, _)| p.clone()).or_else(|| self.stop.as_ref().map(|s| s.text.clone()));
+        let problem = self.validated.as_ref().and_then(|(p, _)| p.clone()).or_else(|| self.stop.as_ref().map(|s| s.text.clone()))
+            // Without the answers a code has no value yet; that is asked for by itself.
+            .filter(|_| missing.is_empty());
         if self.limit.is_some() && self.limit_for != self.printer_label() {
             self.limit = None;
         }
@@ -798,7 +824,7 @@ impl PrintDialog {
                     ui.label(RichText::new(format!("{labels} label{} · ≈ {stock} of stock", if labels == 1 { "" } else { "s" })).color(pal.muted).small());
                     if self.has_printer() {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.add(egui::Label::new(RichText::new(format!("to {}", self.printer_label())).color(pal.muted).small()).truncate());
+                            ui.add(egui::Label::new(RichText::new(format!("to {}", self.printer_title())).color(pal.muted).small()).truncate());
                         });
                     }
                 });
@@ -900,7 +926,7 @@ impl PrintDialog {
                         self.advance_on_success = has_data && self.range == Range::Current && self.advance;
                         self.start(subset.clone(), pages, copies, font.clone(), false);
                     } else if waiting && enabled && self.last.is_none() {
-                        ui.label(RichText::new(format!("Press Enter again to print on {}", self.printer_label())).color(pal.accent));
+                        ui.label(RichText::new(format!("Press Enter again to print on {}", self.printer_title())).color(pal.accent));
                         ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
                     }
                 }
@@ -946,7 +972,7 @@ impl PrintDialog {
                             Some(r) => format!("{}  ·  on {}", r.name, r.device),
                             None if self.looking() => "Looking for printers…".to_string(),
                             None if self.printer.is_empty() => "No printer".to_string(),
-                            None => self.printer.clone(),
+                            None => titled(&self.printer),
                         };
                         // The list takes what the two buttons leave; a long name is cut short.
                         let width = ui.available_width() - 92.;
@@ -969,7 +995,7 @@ impl PrintDialog {
                                 }
                                 for p in &here {
                                     let status = status_of(p);
-                                    let text = format!("{}{}  ·  {}", p.name, if p.is_default { " (default)" } else { "" }, status.0);
+                                    let text = format!("{}{}  ·  {}", titled(&p.name), if p.is_default { " (default)" } else { "" }, status.0);
                                     if ui.selectable_label(self.remote.is_none() && p.name == self.printer, text).on_hover_text(format!("Driver: {}\nPort: {}", p.driver, p.port)).clicked() {
                                         self.printer = p.name.clone();
                                         self.remote = None;
@@ -1005,7 +1031,7 @@ impl PrintDialog {
                                             ui.label(RichText::new("OFFLINE ON THIS PC").small().color(pal.muted));
                                         }
                                         for p in away {
-                                            let text = format!("{}  ·  {}", p.name, status_of(&p).0);
+                                            let text = format!("{}  ·  {}", titled(&p.name), status_of(&p).0);
                                             if ui.selectable_label(self.remote.is_none() && p.name == self.printer, RichText::new(text).color(pal.muted))
                                                 .on_hover_text("Check power and the connection. For Bluetooth, bring the printer closer.").clicked()
                                             {
@@ -1109,7 +1135,7 @@ impl PrintDialog {
                         Range::Current => {
                             ui.label(RichText::new(format!("{} {} of {total}", if per_page > 1 { "Sheet" } else { "Record" }, current + 1)).color(pal.muted));
                             let one = if per_page > 1 { "sheet" } else { "record" };
-                            ui.checkbox(&mut self.advance, format!("Then go to the next {one}")).on_hover_text(format!("Print one by one: each Print moves on to the next {one}"));
+                            theme::checkbox(ui, &mut self.advance, format!("Then go to the next {one}")).on_hover_text(format!("Print one by one: each Print moves on to the next {one}"));
                         }
                         Range::All => {
                             let records = project.data.as_ref().map_or(0, |d| d.count());
@@ -1235,7 +1261,7 @@ impl PrintDialog {
                     .on_hover_text("Moves the print right on this label; negative moves it left. Drag the value for fine steps.");
                 row(ui, "Move down", |ui| stepper(ui, &mut project.offset_y, -20., 20., 0.5, |v| mm(v as f32)))
                     .on_hover_text("Moves the print down on this label; negative moves it up. Drag the value for fine steps.");
-                ui.checkbox(&mut project.print_flip, "Print upside down").on_hover_text("Turn this label 180° (stock loaded the other way round)");
+                theme::checkbox(ui, &mut project.print_flip, "Print upside down").on_hover_text("Turn this label 180° (stock loaded the other way round)");
                 ui.label(RichText::new("These belong to this label and are saved with it, so it prints the same on any printer.").color(pal.muted).small());
                 if remote.is_none() {
                     ui.horizontal_wrapped(|ui| {
@@ -1284,14 +1310,14 @@ impl PrintDialog {
                         .on_hover_text("Added to every label's own position on this printer");
                     row(ui, "Width", |ui| stepper(ui, &mut profile.calibration.scale, 90., 110., 0.5, |v| format!("{v:.1} %")))
                         .on_hover_text("Stretches the print to match the real label width on this printer");
-                    ui.checkbox(&mut profile.flip, "This printer feeds labels upside down").on_hover_text("Turns every label 180° on this printer; a label set to upside down then prints the right way");
+                    theme::checkbox(ui, &mut profile.flip, "This printer feeds labels upside down").on_hover_text("Turns every label 180° on this printer; a label set to upside down then prints the right way");
                     // Cutter, peeler and label sensing: printer languages only (a driver has its own).
                     if matches!(profile.language, Language::Auto | Language::Tspl | Language::Zpl | Language::EscPos) {
                         ui.add_space(4.);
                         ui.label(RichText::new("Paper and finishing").strong()).on_hover_text("What this printer has: a cutter or peeler, and how it finds the end of a label");
                         let o = &mut profile.output;
                         if matches!(profile.language, Language::Zpl | Language::Auto) {
-                            ui.checkbox(&mut o.plain, "Plain picture data (Zebra)").on_hover_text("Only if labels come out as rubbish: sends pictures the long way, which is slower");
+                            theme::checkbox(ui, &mut o.plain, "Plain picture data (Zebra)").on_hover_text("Only if labels come out as rubbish: sends pictures the long way, which is slower");
                         }
                         row(ui, "After printing", |ui| {
                             egui::ComboBox::from_id_salt("finish").selected_text(o.finish.label()).width(ui.available_width()).show_ui(ui, |ui| {
@@ -1559,6 +1585,8 @@ fn stepper<T: egui::emath::Numeric>(
     ui.spacing_mut().button_padding = Vec2::splat(4.);
     let (lo, hi) = (min.to_f64(), max.to_f64());
     let v = value.to_f64();
+    // Lengths are typed in the unit they are shown in, or with one of their own.
+    let lengths = format(0.).ends_with(crate::units::suffix());
     let side = |ui: &mut egui::Ui, icon: &str, enabled: bool, tip: &str| {
         ui.add_enabled(
             enabled,
@@ -1581,8 +1609,11 @@ fn stepper<T: egui::emath::Numeric>(
             .range(min..=max)
             .speed(step * 0.1)
             .custom_formatter(move |v, _| format(v))
-            .custom_parser(|s| {
+            .custom_parser(move |s| {
                 let s = s.trim();
+                if lengths {
+                    return crate::units::parse(s).map(f64::from);
+                }
                 if s.to_ascii_lowercase().starts_with("auto") {
                     return Some(0.);
                 }
@@ -1609,12 +1640,7 @@ fn darkness_word(v: u8) -> &'static str {
     }
 }
 
-/// A length in millimetres without trailing zeros: "3 mm", "0.5 mm", "-1.25 mm".
-fn mm(v: f32) -> String {
-    let s = format!("{v:.2}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
-    format!("{} mm", if s == "-0" { "0" } else { s })
-}
+use crate::units::length as mm;
 
 fn media(project: &Project, dpi: u32, profile: &Profile) -> MediaSettings {
     MediaSettings {
@@ -1645,7 +1671,7 @@ pub(super) fn run_job(
     project: &Project,
     pages: &[usize],
     copies: u32,
-    font: &FontArc,
+    font: &LabelFont,
     calibration: Calibration,
     calibration_sheet: bool,
     tx: &mpsc::Sender<Msg>,
@@ -1740,7 +1766,7 @@ fn export_pdf(
     project: &Project,
     pages: &[usize],
     calibration: Calibration,
-    font: &FontArc,
+    font: &LabelFont,
 ) -> (bool, String) {
     if pages.is_empty() {
         return (true, "Nothing to export".into());
@@ -1781,7 +1807,7 @@ fn export_images(
     project: &Project,
     pages: &[usize],
     calibration: Calibration,
-    font: &FontArc,
+    font: &LabelFont,
     ext: &str,
 ) -> (bool, String) {
     if pages.is_empty() {
@@ -1840,7 +1866,7 @@ fn save_prn(
     pages: &[usize],
     copies: u32,
     calibration: Calibration,
-    font: &FontArc,
+    font: &LabelFont,
 ) -> (bool, String) {
     let Some(path): Option<PathBuf> = rfd::FileDialog::new()
         .add_filter("Printer file", &["prn"])

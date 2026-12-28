@@ -212,7 +212,7 @@ private fun ContinueCard(s: AppState, t: Template) {
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(t.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("%.0f × %.0f mm".format(t.width, t.height) + if (t.records > 0) " · ${t.records} records" else "", color = pal.muted, style = MaterialTheme.typography.bodySmall)
+                Text(Units.size(t.width, t.height) + if (t.records > 0) " · ${t.records} records" else "", color = pal.muted, style = MaterialTheme.typography.bodySmall)
             }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(bottom = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -319,7 +319,7 @@ private fun HomeTab(s: AppState) {
         )
         SectionTitle(T("More ways to create"))
         TileRow(
-            { m -> Tile(R.drawable.ic_package, T("Shipping labels"), "Amazon, Flipkart, Meesho PDFs", m) { s.shipping = true; pdf.launch(arrayOf("application/pdf")) } },
+            { m -> Tile(R.drawable.ic_package, T("Shipping labels"), if (Units.india) "Amazon, Flipkart, Meesho PDFs" else "PDFs of Amazon and other shops", m) { s.shipping = true; pdf.launch(arrayOf("application/pdf")) } },
             { m -> Tile(R.drawable.ic_hash, T("Serial labels"), "001, 002, 003 with barcodes", m) { s.start = Start.Serial; s.screen = Screen.NewLabel } },
         )
         Spacer(Modifier.height(10.dp))

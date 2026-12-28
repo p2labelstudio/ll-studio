@@ -131,8 +131,8 @@ private fun PrinterRow(
             connecting -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             }
-            connected -> TextButton(onDisconnect, enabled = !busy) { Text("Disconnect", color = pal.muted) }
-            else -> TextButton(onConnect, enabled = !busy) { Text("Connect") }
+            connected -> TextButton(onDisconnect, enabled = !busy) { Text(T("Disconnect"), color = pal.muted) }
+            else -> TextButton(onConnect, enabled = !busy) { Text(T("Connect")) }
         }
         IconAction(R.drawable.ic_sliders, "Printer settings", onClick = onEdit)
     }
@@ -206,7 +206,7 @@ private fun Nearby(onAdd: (Printer) -> Unit) {
                 modifier = Modifier.weight(1f),
             )
             if (!scanning) {
-                Tip("Scan again") { TextButton({ if (allowed) scanning = true else ask.launch(btPermissions()) }) { Text("Scan") } }
+                Tip("Scan again") { TextButton({ if (allowed) scanning = true else ask.launch(btPermissions()) }) { Text(T("Scan")) } }
             }
         }
         SwitchRow("Show unnamed devices", "Also list devices that do not advertise a name", showAll, Modifier.padding(horizontal = 12.dp)) { showAll = it }
@@ -292,7 +292,7 @@ private fun AirPrintTab(onAdd: (Printer) -> Unit) {
             OutlinedTextField(manual, { manual = it.trim() }, label = { Text("ipp:// address") }, singleLine = true, modifier = Modifier.weight(1f))
             Tip("Add this IPP printer") {
                 OutlinedButton({ onAdd(Printer(name = "IPP printer", link = Link.Ipp, address = if (manual.contains("://")) manual else "ipp://$manual/ipp/print", language = Language.Tspl, dpi = 300)) }, enabled = manual.isNotBlank()) {
-                    Text("Add")
+                    Text(T("Add"))
                 }
             }
         }
@@ -311,7 +311,7 @@ private fun Network(onAdd: (Printer) -> Unit) {
         }
         Tip("Add this network printer") {
             OutlinedButton({ onAdd(Printer(name = "Printer at $host", link = Link.Tcp, address = "$host:$port", language = Language.Tspl)) }, enabled = host.isNotBlank()) {
-                Text("Add")
+                Text(T("Add"))
             }
         }
     }
@@ -357,7 +357,7 @@ fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRem
         title = { Text(if (isNew) "Add printer" else "Printer settings") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
+                OutlinedTextField(name, { name = it }, label = { Text(T("Name")) }, singleLine = true)
                 Text("${p.link.label} · ${p.address}", color = pal.muted, style = MaterialTheme.typography.bodySmall)
                 if (sharing != null) {
                     SwitchRow("Share this phone's printers", "While LL Studio is open here, others can print on this phone's printers", share, hint = if (inTeam) "With your team, while LL Studio is open here" else "With your other devices, while LL Studio is open here") { share = it }
@@ -442,7 +442,7 @@ fun PrinterSettings(p: Printer, isNew: Boolean, onSave: (Printer) -> Unit, onRem
             }
         },
         confirmButton = { TextButton({ sharing?.second?.invoke(share); onSave(build()) }) { Text(if (isNew) "Add" else "Save") } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onDismiss) { Text(T("Cancel")) } },
     )
     report?.let { text ->
         AlertDialog(
@@ -537,7 +537,7 @@ fun PrintersScreen(s: AppState, snackbar: SnackbarHostState) {
         Surface(color = pal.panel, shadowElevation = 1.dp) {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconAction(R.drawable.ic_arrow_left, "Back") { back() }
-                Text("Printers", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(T("Printers"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             }
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -614,12 +614,12 @@ fun PrintersScreen(s: AppState, snackbar: SnackbarHostState) {
             item { SectionTitle("Add a printer", Modifier.padding(horizontal = 16.dp)) }
             item {
                 Column(Modifier.padding(horizontal = 12.dp).clip(RoundedCornerShape(12.dp)).background(pal.panel).border(1.dp, pal.border, RoundedCornerShape(12.dp))) {
-                    androidx.compose.material3.ScrollableTabRow(tab, containerColor = pal.panel, edgePadding = 4.dp) {
-                        Tab(tab == 0, { tab = 0 }, text = { Text("Nearby") }, icon = { Ic(R.drawable.ic_bluetooth, null) })
-                        Tab(tab == 1, { tab = 1 }, text = { Text("Paired") }, icon = { Ic(R.drawable.ic_link, null) })
-                        Tab(tab == 2, { tab = 2 }, text = { Text("Wi-Fi") }, icon = { Ic(R.drawable.ic_wifi, null) })
-                        Tab(tab == 3, { tab = 3 }, text = { Text("USB") }, icon = { Ic(R.drawable.ic_printer, null) })
-                        Tab(tab == 4, { tab = 4 }, text = { Text("AirPrint") }, icon = { Ic(R.drawable.ic_radar, null) })
+                    androidx.compose.material3.TabRow(tab, containerColor = pal.panel) {
+                        Tab(tab == 0, { tab = 0 }, text = { Text(T("Nearby"), maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) }, icon = { Ic(R.drawable.ic_bluetooth, null) })
+                        Tab(tab == 1, { tab = 1 }, text = { Text("Paired", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) }, icon = { Ic(R.drawable.ic_link, null) })
+                        Tab(tab == 2, { tab = 2 }, text = { Text("Wi-Fi", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) }, icon = { Ic(R.drawable.ic_wifi, null) })
+                        Tab(tab == 3, { tab = 3 }, text = { Text("USB", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) }, icon = { Ic(R.drawable.ic_printer, null) })
+                        Tab(tab == 4, { tab = 4 }, text = { Text("AirPrint", maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) }, icon = { Ic(R.drawable.ic_radar, null) })
                     }
                     val add: (Printer) -> Unit = { editing = it to true }
                     when (tab) {

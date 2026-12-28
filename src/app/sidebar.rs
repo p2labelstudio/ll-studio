@@ -229,6 +229,8 @@ impl Sidebar {
                         e.name.clone()
                     } else if e.content.trim().is_empty() {
                         e.kind.label().to_string()
+                    } else if e.kind == Kind::Time {
+                        crate::clock::now().format(&e.content).to_string()
                     } else {
                         plain_fields(e.content.lines().next().unwrap_or("")).chars().take(40).collect()
                     };

@@ -1,5 +1,8 @@
 package com.lumevo.labelstudio.ui
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -78,7 +81,9 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -99,10 +104,9 @@ private fun snap(v: Float) = (v * 2f).roundToInt() / 2f
 
 @Composable
 private fun ObjectPicker(objects: List<Obj>, selectedIndex: Int?, onDismiss: () -> Unit, onEdit: (Int) -> Unit) {
-    val mm = remember { java.text.NumberFormat.getNumberInstance().apply { maximumFractionDigits = 2 } }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Select object") },
+        title = { Text(T("Select object")) },
         text = {
             if (objects.isEmpty()) {
                 Text("No objects on this label.")
@@ -119,7 +123,7 @@ private fun ObjectPicker(objects: List<Obj>, selectedIndex: Int?, onDismiss: () 
                             .clickable(role = Role.Button, onClickLabel = "Edit properties") { onEdit(obj.index) }
                             .padding(12.dp),
                     ) {
-                        val title = listOf(obj.kindLabel, obj.name).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+                        val title = listOf(T(obj.kindLabel), obj.name).filter { it.isNotBlank() }.distinct().joinToString(" · ")
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("${obj.index + 1}. $title", Modifier.weight(1f), color = pal.text, fontWeight = FontWeight.SemiBold)
                             Ic(R.drawable.ic_chevron_right, null, Modifier.size(20.dp), tint = pal.text)
@@ -129,7 +133,7 @@ private fun ObjectPicker(objects: List<Obj>, selectedIndex: Int?, onDismiss: () 
                         }
                         Text(
                             buildString {
-                                append("X ${mm.format(obj.x)} mm, Y ${mm.format(obj.y)} mm")
+                                append("X ${Units.length(obj.x)}, Y ${Units.length(obj.y)}")
                                 append(if (obj.locked) " · Locked" else " · Unlocked")
                                 if (!obj.visible) append(" · Hidden")
                                 if (!obj.visible || !obj.printable) append(" · Will not print")
@@ -403,7 +407,7 @@ private fun LabelCanvas(s: AppState, info: LabelInfo, modifier: Modifier, object
             ) {
                 Ic(R.drawable.ic_locate, null, tint = Color.White)
                 Spacer(Modifier.width(8.dp))
-                Text("Back to label")
+                Text(T("Back to label"))
             }
         }
     }
@@ -418,9 +422,9 @@ private fun SectionBar(s: AppState, info: LabelInfo) {
         Modifier.fillMaxWidth().background(pal.panel).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        FilterChip(info.editEach, { s.updateLabel(JSONObject().put("edit_each", true)) }, { Text("Each label") })
+        FilterChip(info.editEach, { s.updateLabel(JSONObject().put("edit_each", true)) }, { Text(T("Each label")) })
         Spacer(Modifier.width(6.dp))
-        FilterChip(!info.editEach, { s.updateLabel(JSONObject().put("edit_each", false)) }, { Text("All together") })
+        FilterChip(!info.editEach, { s.updateLabel(JSONObject().put("edit_each", false)) }, { Text(T("All together")) })
         if (info.editEach) {
             Spacer(Modifier.width(10.dp))
             IconAction(R.drawable.ic_chevron_left, "Previous label", enabled = section > 0) { s.section = section - 1; s.selected = null }
@@ -566,6 +570,7 @@ fun LabelScreen(s: AppState, snackbar: SnackbarHostState) {
     var settings by remember { mutableStateOf(false) }
     var objectsOpen by remember(info.id, s.editing) { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
+    var naming by remember(info.id) { mutableStateOf(false) }
     LaunchedEffect(s.askLeave) { if (s.askLeave) leaving = true }
     LaunchedEffect(leaving) { if (!leaving) s.askLeave = false }
     val dataPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(s::attachData) }
@@ -583,7 +588,7 @@ fun LabelScreen(s: AppState, snackbar: SnackbarHostState) {
                 IconAction(R.drawable.ic_arrow_left, T("Back")) { if (info.dirty) leaving = true else s.closeLabel() }
                 Column(Modifier.weight(1f)) {
                     Text(info.name.ifBlank { "Untitled label" } + if (info.dirty) " •" else "", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("${num(info.width)} × ${num(info.height)} mm" + (info.dataName?.let { " · $it" } ?: ""), color = pal.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(Units.size(info.width, info.height) + (info.dataName?.let { " · $it" } ?: ""), color = pal.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 // Undo and redo only while editing, leaving room for the name.
                 if (s.editing) {
@@ -595,13 +600,13 @@ fun LabelScreen(s: AppState, snackbar: SnackbarHostState) {
                     IconAction(R.drawable.ic_pencil, "Edit label") { s.editing = true }
                 }
                 if (info.dirty || info.id == null) {
-                    Box(Modifier.tour(s, "save")) { IconAction(R.drawable.ic_save, T("Save")) { s.save() } }
+                    Box(Modifier.tour(s, "save")) { IconAction(R.drawable.ic_save, T("Save")) { if (info.nameIdea != null) naming = true else s.save() } }
                 }
                 Box {
                     IconAction(R.drawable.ic_more, "More") { menu = true }
                     DropdownMenu(menu, { menu = false }) {
                         if (s.editing) {
-                            DropdownMenuItem({ Text("Select object") }, { menu = false; objectsOpen = true }, leadingIcon = { Ic(R.drawable.ic_layers, null) })
+                            DropdownMenuItem({ Text(T("Select object")) }, { menu = false; objectsOpen = true }, leadingIcon = { Ic(R.drawable.ic_layers, null) })
                         }
                         DropdownMenuItem({ Text("Label size & settings") }, { menu = false; settings = true }, leadingIcon = { Ic(R.drawable.ic_sliders, null) })
                         if (info.columns > 1 || info.rows > 1) {
@@ -627,36 +632,75 @@ fun LabelScreen(s: AppState, snackbar: SnackbarHostState) {
                             DropdownMenuItem({ Text("Remove data") }, { menu = false; s.clearData() }, leadingIcon = { Ic(R.drawable.ic_x, null) })
                         }
                         DropdownMenuItem({ Text("Print alignment sheet") }, { menu = false; s.print(alignment = true) }, leadingIcon = { Ic(R.drawable.ic_fit, null) })
-                        DropdownMenuItem({ Text("Printers") }, { menu = false; s.screen = Screen.Printers }, leadingIcon = { Ic(R.drawable.ic_printer, null) })
+                        DropdownMenuItem({ Text(T("Printers")) }, { menu = false; s.screen = Screen.Printers }, leadingIcon = { Ic(R.drawable.ic_printer, null) })
                     }
                 }
             }
         }
-        if (s.editing && info.columns * info.rows > 1) SectionBar(s, info)
-        Box(Modifier.weight(1f)) {
-            LabelCanvas(s, info, Modifier.fillMaxSize(), objectsOpen) { objectsOpen = it }
-            ContinueGuide(s, Modifier.align(Alignment.TopCenter).padding(top = 4.dp))
-            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+        @Composable
+        fun ColumnScope.label() {
+            if (s.editing && info.columns * info.rows > 1) SectionBar(s, info)
+            Box(Modifier.weight(1f)) {
+                LabelCanvas(s, info, Modifier.fillMaxSize(), objectsOpen) { objectsOpen = it }
+                ContinueGuide(s, Modifier.align(Alignment.TopCenter).padding(top = 4.dp))
+                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+            }
+            UnseenBar(s, info)
+            RecordBar(s, info)
         }
-        UnseenBar(s, info)
-        RecordBar(s, info)
-        HorizontalDivider(color = pal.border)
-        Box(Modifier.navigationBarsPadding()) {
-            if (s.editing) EditBar(s, info) else PrintPanel(s, info)
+        // Lying down, the tools stand beside the label: under it they would leave a thin strip.
+        val screen = androidx.compose.ui.platform.LocalConfiguration.current
+        if (screen.screenWidthDp >= 560 && screen.screenHeightDp < 520) {
+            Row(Modifier.weight(1f).navigationBarsPadding()) {
+                Column(Modifier.weight(1f)) { label() }
+                androidx.compose.material3.VerticalDivider(color = pal.border)
+                Box(Modifier.width((screen.screenWidthDp * 0.46f).coerceIn(300f, 400f).dp).fillMaxHeight().background(pal.panel)) {
+                    if (s.editing) Column(Modifier.verticalScroll(rememberScrollState())) { EditBar(s, info) } else PrintPanel(s, info, beside = true)
+                }
+            }
+        } else {
+            label()
+            HorizontalDivider(color = pal.border)
+            Box(Modifier.navigationBarsPadding()) {
+                if (s.editing) EditBar(s, info) else PrintPanel(s, info)
+            }
         }
     }
     if (s.showInspector) s.selected?.let { i -> info.objects.getOrNull(i) }?.let { Inspector(s, info, it) } ?: run { s.showInspector = false }
     if (settings) LabelSettings(s, info) { settings = false }
+    // A label without a name of its own gets one when it is first saved.
+    var name by remember(info.nameIdea) { mutableStateOf(TextFieldValue(info.nameIdea.orEmpty(), TextRange(0, info.nameIdea.orEmpty().length))) }
+    @Composable
+    fun nameField() = OutlinedTextField(name, { name = it.copy(text = it.text.take(60)) }, label = { Text(T("Name")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    if (naming && !leaving) {
+        AlertDialog(
+            onDismissRequest = { naming = false },
+            title = { Text(T("Name this label")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("To find it again under Templates. It is not printed.", color = pal.muted)
+                    nameField()
+                }
+            },
+            confirmButton = { TextButton({ naming = false; s.saveAs(name.text, close = false) }) { Text(T("Save")) } },
+            dismissButton = { TextButton({ naming = false }) { Text(T("Cancel")) } },
+        )
+    }
     if (leaving) {
         AlertDialog(
             onDismissRequest = { leaving = false },
-            title = { Text("Save changes?") },
-            text = { Text("Save this label before leaving? Saved labels are under Templates › My labels.") },
-            confirmButton = { TextButton({ leaving = false; s.saveAndClose() }) { Text("Save") } },
+            title = { Text(T("Save changes?")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Save this label before leaving? Saved labels are under Templates › My labels.")
+                    if (info.nameIdea != null) nameField()
+                }
+            },
+            confirmButton = { TextButton({ leaving = false; s.saveAs(if (info.nameIdea != null) name.text else "", close = true) }) { Text(T("Save")) } },
             dismissButton = {
                 Row {
-                    TextButton({ leaving = false; s.closeLabel() }) { Text("Don't save", color = pal.danger) }
-                    TextButton({ leaving = false }) { Text("Cancel") }
+                    TextButton({ leaving = false; s.closeLabel() }) { Text(T("Don't save"), color = pal.danger) }
+                    TextButton({ leaving = false }) { Text(T("Cancel")) }
                 }
             },
         )

@@ -52,7 +52,7 @@ const SIZES: &[(&str, f32, f32, u8)] = &[
     ("Cable / jewellery", 15., 50., 1),
     ("Price label", 40., 30., 1),
     ("Product label", 50., 30., 1),
-    ("MRP label", 60., 40., 1),
+    ("Shelf label", 60., 40., 1),
     ("2 × 1 in", 50.8, 25.4, 1),
     ("Shipping 4 × 6 in", 101.6, 152.4, 1),
     ("Shipping 100 × 150", 100., 150., 1),
@@ -66,7 +66,7 @@ impl StartDialog {
             create: false,
             made: 0,
             query: String::new(),
-            custom: (50., 30.),
+            custom: if crate::units::inches() { (50.8, 25.4) } else { (50., 30.) },
             thumbs: HashMap::new(),
         }
     }
@@ -113,17 +113,11 @@ impl StartDialog {
                     section(ui, "Custom size");
                     let custom = ui.horizontal(|ui| {
                         ui.add(
-                            egui::DragValue::new(&mut self.custom.0)
-                                .range(1.0..=1000.)
-                                .suffix(" mm")
-                                .speed(0.5),
+                            theme::length_value(&mut self.custom.0, 1.0..=1000.).speed(0.5),
                         );
                         ui.label("×");
                         ui.add(
-                            egui::DragValue::new(&mut self.custom.1)
-                                .range(1.0..=1000.)
-                                .suffix(" mm")
-                                .speed(0.5),
+                            theme::length_value(&mut self.custom.1, 1.0..=1000.).speed(0.5),
                         );
                         if theme::primary_button(ui, Some("plus"), "Create").on_hover_text("Start a blank label of this size").clicked() || std::mem::take(&mut self.create) {
                             choice = Some(StartChoice::New {
@@ -132,17 +126,20 @@ impl StartDialog {
                                 columns: 1,
                             });
                         }
+                        ui.add_space(8.);
+                        theme::unit_switch(ui);
                     });
                     tour::mark(ui, "tour-size", custom.response.rect);
                     section(ui, "Quick start");
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(8., 8.);
+                        let shops = if crate::units::other_currency().is_none() { "From an Amazon, Flipkart or Meesho PDF" } else { "From the PDF of Amazon or another shop" };
                         for (kind, icon, title, hint) in [
                             (StartChoice::Excel, "table", "Labels from Excel", "One label per row of a sheet (Excel, CSV)"),
                             (StartChoice::Serial, "barcode", "Serial labels", "001, 002, 003 with a barcode"),
                             (StartChoice::Photo, "image", "Photo label", "A picture in black and white, with dither and level"),
                             (StartChoice::Pdf { shipping: false }, "file-down", "PDF page", "Any page, cropped to the label"),
-                            (StartChoice::Pdf { shipping: true }, "tag", "Shipping label", "From an Amazon, Flipkart or Meesho PDF"),
+                            (StartChoice::Pdf { shipping: true }, "tag", "Shipping label", shops),
                         ] {
                             let tile = egui::Button::image_and_text(theme::icon_image(ui, icon, 16., pal.accent), RichText::new(title).strong())
                                 .fill(pal.raised)
@@ -231,7 +228,7 @@ impl StartDialog {
                                                     _ => "LL Studio",
                                                 };
                                                 theme::chip(ui, kind, pal.accent);
-                                                ui.small(RichText::new(format!("{:.0} × {:.0} mm", m.width, m.height)).color(pal.muted));
+                                                ui.small(RichText::new(crate::units::size(m.width, m.height)).color(pal.muted));
                                                 if !m.tag.is_empty() {
                                                     theme::chip(ui, &m.tag, pal.muted);
                                                 }
@@ -277,7 +274,7 @@ fn size_card(
     pal: theme::Palette,
 ) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(134., 96.), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{name}, {w:.0} × {h:.0} mm")));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{name}, {}", crate::units::size(w, h))));
     let lit = response.hovered() || response.has_focus();
     let fill = if lit {
         pal.accent_soft
@@ -321,7 +318,7 @@ fn size_card(
     ui.painter().text(
         egui::pos2(rect.center().x, rect.bottom() - 12.),
         egui::Align2::CENTER_CENTER,
-        format!("{w:.0} × {h:.0} mm"),
+        crate::units::size(w, h),
         egui::FontId::proportional(11.),
         pal.muted,
     );

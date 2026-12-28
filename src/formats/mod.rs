@@ -5,7 +5,7 @@ pub mod wdfx;
 pub mod zpl;
 
 use crate::model::Project;
-use ab_glyph::FontArc;
+use crate::fonts::LabelFont;
 use std::path::Path;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -56,7 +56,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 /// Opens any supported document; returns the project and a status message.
-pub fn open(path: &Path, font: &FontArc) -> Result<(Project, String), String> {
+pub fn open(path: &Path, font: &LabelFont) -> Result<(Project, String), String> {
     let mut project = match Format::of(path) {
         Format::Btw => {
             let project = btw::load(path, font)?;
@@ -107,7 +107,7 @@ pub fn save(
     path: &Path,
     project: &Project,
     native_source: Option<&Path>,
-    font: &FontArc,
+    font: &LabelFont,
 ) -> Result<String, String> {
     match Format::of(path) {
         Format::Project => {

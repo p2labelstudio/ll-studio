@@ -187,12 +187,12 @@ private fun TableDialog(onDismiss: () -> Unit, onAdd: (Int, Int) -> Unit) {
         title = { Text(T("Table")) },
         text = {
             Column {
-                Row(verticalAlignment = Alignment.CenterVertically) { Text("Rows", Modifier.weight(1f)); Stepper(rows, 1..20, "rows") { rows = it } }
-                Row(verticalAlignment = Alignment.CenterVertically) { Text("Columns", Modifier.weight(1f)); Stepper(columns, 1..10, "columns") { columns = it } }
+                Row(verticalAlignment = Alignment.CenterVertically) { Text(T("Rows"), Modifier.weight(1f)); Stepper(rows, 1..20, "rows") { rows = it } }
+                Row(verticalAlignment = Alignment.CenterVertically) { Text(T("Columns"), Modifier.weight(1f)); Stepper(columns, 1..10, "columns") { columns = it } }
                 Text("Type the cells in the table’s properties.", color = pal.muted, style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { TextButton({ onDismiss(); onAdd(rows, columns) }) { Text("Add") } },
+        confirmButton = { TextButton({ onDismiss(); onAdd(rows, columns) }) { Text(T("Add")) } },
         dismissButton = { TextButton(onDismiss) { Text(T("Cancel")) } },
     )
 }
@@ -336,7 +336,6 @@ fun EditBar(s: AppState, info: LabelInfo) {
     ocr?.let { OcrDialog(s, it) { ocr = null } }
 }
 
-private fun mm(v: Float) = if (v % 1f == 0f) v.toInt().toString() else "%.2f".format(v).trimEnd('0').trimEnd('.')
 
 /**
  * The most used settings of the selected object as buttons (long-press for what each
@@ -350,10 +349,10 @@ private fun QuickSettings(s: AppState, o: com.lumevo.labelstudio.core.Obj) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(
-                Triple("x", "X", "Distance from the left edge (mm)") to o.x,
-                Triple("y", "Y", "Distance from the top edge (mm)") to o.y,
-                Triple("width", "W", "Width (mm)") to o.width,
-                Triple("height", "H", "Height (mm)") to o.height,
+                Triple("x", "X", "Distance from the left edge (${Units.suffix})") to o.x,
+                Triple("y", "Y", "Distance from the top edge (${Units.suffix})") to o.y,
+                Triple("width", "W", "Width (${Units.suffix})") to o.width,
+                Triple("height", "H", "Height (${Units.suffix})") to o.height,
             ).forEach { (what, value) ->
                 val (key, short, tip) = what
                 Box(Modifier.weight(1f)) { Tip(tip) {
@@ -366,7 +365,7 @@ private fun QuickSettings(s: AppState, o: com.lumevo.labelstudio.core.Obj) {
                     ) {
                         Text(short, color = pal.muted, style = MaterialTheme.typography.labelSmall)
                         Spacer(Modifier.width(4.dp))
-                        Text(mm(value), fontWeight = FontWeight.SemiBold, maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                        Text(Units.number(value), fontWeight = FontWeight.SemiBold, maxLines = 1, style = MaterialTheme.typography.labelLarge)
                     }
                 } }
             }
@@ -382,8 +381,8 @@ private fun QuickSettings(s: AppState, o: com.lumevo.labelstudio.core.Obj) {
     }
     editing?.let { (key, title) ->
         val start = when (key) { "x" -> o.x; "y" -> o.y; "width" -> o.width; else -> o.height }
-        var text by remember(key) { mutableStateOf(mm(start)) }
-        val value = text.replace(',', '.').toFloatOrNull()?.takeIf { it >= 0f && (it > 0f || key == "x" || key == "y") }
+        var text by remember(key) { mutableStateOf(Units.number(start)) }
+        val value = Units.parse(text)?.takeIf { it >= 0f && (it > 0f || key == "x" || key == "y") }
         AlertDialog(
             onDismissRequest = { editing = null },
             title = { Text(title) },
@@ -393,7 +392,7 @@ private fun QuickSettings(s: AppState, o: com.lumevo.labelstudio.core.Obj) {
                     keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
                 )
             },
-            confirmButton = { TextButton({ value?.let { patch(key, it) }; editing = null }, enabled = value != null) { Text("Set") } },
+            confirmButton = { TextButton({ value?.let { patch(key, it) }; editing = null }, enabled = value != null) { Text(T("Set")) } },
             dismissButton = { TextButton({ editing = null }) { Text(T("Cancel")) } },
         )
     }

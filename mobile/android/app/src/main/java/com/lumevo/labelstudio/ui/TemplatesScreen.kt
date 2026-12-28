@@ -229,7 +229,7 @@ private fun CatalogPane(s: AppState) {
                 TextButton({
                     asking = false
                     sendFeedback(context, "Template request", "$what\nSize: $size")
-                }, enabled = what.isNotBlank()) { Text("Send") }
+                }, enabled = what.isNotBlank()) { Text(T("Send")) }
             },
             dismissButton = { TextButton({ asking = false }) { Text(T("Cancel")) } },
         )
@@ -280,7 +280,7 @@ private fun Card(t: Template, s: AppState) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(start = 2.dp, top = 6.dp)) {
                 Text(t.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("%.0f × %.0f mm".format(t.width, t.height), color = pal.muted, style = MaterialTheme.typography.bodySmall)
+                Text(Units.size(t.width, t.height), color = pal.muted, style = MaterialTheme.typography.bodySmall)
             }
             Box {
                 IconAction(R.drawable.ic_more, "More actions") { menu = true }
@@ -298,7 +298,7 @@ private fun Card(t: Template, s: AppState) {
                     if (s.plan.canDesign) {
                     HorizontalDivider()
                     DropdownMenuItem({ Text("Rename or tag") }, { menu = false; renaming = true }, leadingIcon = { Ic(R.drawable.ic_tag, null) })
-                    DropdownMenuItem({ Text("Duplicate") }, { menu = false; s.duplicate(t) }, leadingIcon = { Ic(R.drawable.ic_copy, null) })
+                    DropdownMenuItem({ Text(T("Duplicate")) }, { menu = false; s.duplicate(t) }, leadingIcon = { Ic(R.drawable.ic_copy, null) })
                     DropdownMenuItem({ Text(T("Delete"), color = pal.danger) }, { menu = false; deleting = true }, leadingIcon = { Ic(R.drawable.ic_trash, null, tint = pal.danger) })
                     }
                 }
@@ -318,10 +318,10 @@ private fun Card(t: Template, s: AppState) {
         var tag by remember { mutableStateOf(t.tag) }
         AlertDialog(
             onDismissRequest = { renaming = false },
-            title = { Text("Rename") },
+            title = { Text(T("Rename")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
+                    OutlinedTextField(name, { name = it }, label = { Text(T("Name")) }, singleLine = true)
                     OutlinedTextField(tag, { tag = it }, label = { Text("Tag") }, singleLine = true)
                 }
             },
@@ -344,20 +344,24 @@ private fun Card(t: Template, s: AppState) {
 private fun LibraryPane(s: AppState) {
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { s.import(it) }
     var starredOnly by rememberSaveable { mutableStateOf(false) }
-    // Personal: only on this phone. Cloud: on every device signed in to the account.
-    // Opens where the labels are: on Cloud when none are kept only on this phone.
-    var inCloud by rememberSaveable { mutableStateOf(s.templates.isNotEmpty() && s.templates.all { it.cloud }) }
+    // Null: all labels. The choice shows when some are only on this phone and some are not.
+    var place by rememberSaveable { mutableStateOf<Boolean?>(null) }
     SearchBox(s.query, "Search your labels, their text and data", s::search)
     Row(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         val personal = s.templates.count { !it.cloud }
         val cloud = s.templates.size - personal
-        Tip("Labels kept only on this phone") { CategoryChip(R.drawable.ic_smartphone, "Personal ($personal)", !inCloud) { inCloud = false } }
-        Tip(if (s.plan.inTeam) "Labels your team shares" else "Labels in the cloud: on all your signed-in devices") { CategoryChip(R.drawable.ic_cloud, "${if (s.plan.inTeam) "Team" else "Cloud"} ($cloud)", inCloud) { inCloud = true } }
-        Grow()
+        if (personal > 0 && cloud > 0) Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CategoryChip(R.drawable.ic_templates, "All", place == null) { place = null }
+            Tip(if (s.plan.inTeam) "Labels your team shares" else "Labels on all your signed-in devices") { CategoryChip(R.drawable.ic_cloud, "${if (s.plan.inTeam) "Team" else "Synced"} ($cloud)", place == true) { place = true } }
+            Tip("Labels kept only on this phone") { CategoryChip(R.drawable.ic_smartphone, "This phone ($personal)", place == false) { place = false } }
+        } else {
+            Grow()
+        }
         IconAction(R.drawable.ic_star, if (starredOnly) "Showing starred labels (tap for all)" else "Show starred labels only", on = starredOnly) { starredOnly = !starredOnly }
         IconAction(R.drawable.ic_download, "Import a label file (.lsp, BarTender .btw, Weida .wdfx, ZPL .zpl or .prn)") { importer.launch(arrayOf("*/*")) }
     }
-    val shown = s.templates.filter { it.cloud == inCloud && (!starredOnly || it.favourite) }
+    val where = place.takeIf { s.templates.any { it.cloud } && s.templates.any { !it.cloud } }
+    val shown = s.templates.filter { (where == null || it.cloud == where) && (!starredOnly || it.favourite) }
     SyncRefresh(s, Modifier.fillMaxSize()) {
     if (!s.loading && shown.isEmpty()) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -368,9 +372,8 @@ private fun LibraryPane(s: AppState) {
                 when {
                     s.query.isNotBlank() -> "Every word must appear in the name, tag, label text or data."
                     starredOnly -> "Star a label from its ⋯ menu to keep it here."
-                    inCloud && !s.signedIn -> "Sign in to keep labels in the cloud, on all your devices."
-                    inCloud && s.plan.inTeam -> "Labels your team shares appear here. New labels are shared from the start."
-                    inCloud -> "Labels in the cloud are on all your devices. To move one here, open its ⋯ menu and choose Keep in the cloud."
+                    s.signedIn && s.plan.inTeam -> "Labels you or your team save appear here, on every device."
+                    s.signedIn && s.plan.sync && !s.keepNewHere -> "Labels you save appear here, on every device you sign in on. Start from New label or a ready-made template, or import a .lsp, BarTender (.btw) or Weida (.wdfx) file."
                     else -> "Labels you save stay on this phone. Start from New label or a ready-made template, or import a .lsp, BarTender (.btw) or Weida (.wdfx) file."
                 },
                 color = pal.muted,
@@ -403,7 +406,7 @@ fun TemplatesTab(s: AppState) {
         }
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             SegmentedButton(mine, { mine = true }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("My labels (${s.templates.size})") }
-            SegmentedButton(!mine, { mine = false }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Ready-made") }
+            SegmentedButton(!mine, { mine = false }, SegmentedButtonDefaults.itemShape(1, 2)) { Text(T("Ready-made")) }
         }
         if (mine) LibraryPane(s) else CatalogPane(s)
     }

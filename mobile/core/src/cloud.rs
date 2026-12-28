@@ -118,6 +118,7 @@ fn status(cloud: &Cloud) -> Value {
         "server": cloud.service(), "custom_server": cloud.custom_server(),
         "default_server": label_studio::sync::default_service(),
         "cloud_server": label_studio::sync::CLOUD_SERVICE,
+        "keep_new_here": cloud.keeps_new_here(),
     })
 }
 
@@ -307,6 +308,14 @@ pub(crate) fn dispatch(http: &dyn Http, method: &str, args: &Value) -> Result<Va
     match method {
         "status" => {
             // New labels are shared with a team from the start, also before the first sync.
+            if let Some(e) = ENGINE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                e.library.share_new = cloud.shares_new();
+            }
+            Ok(status(cloud))
+        }
+        // New labels stay on this phone (`on`), or sync like the others.
+        "keep_new_here" => {
+            cloud.keep_new_here(args["on"].as_bool().unwrap_or(false))?;
             if let Some(e) = ENGINE.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 e.library.share_new = cloud.shares_new();
             }

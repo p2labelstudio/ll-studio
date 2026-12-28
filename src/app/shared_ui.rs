@@ -242,7 +242,7 @@ impl SharedItems {
                     for p in others {
                         let id = p["id"].as_str().unwrap_or("");
                         let mut on = e.people.iter().any(|x| x == id);
-                        if ui.checkbox(&mut on, p["email"].as_str().unwrap_or("")).changed() {
+                        if theme::checkbox(ui, &mut on, p["email"].as_str().unwrap_or("")).changed() {
                             e.people.retain(|x| x != id);
                             if on {
                                 e.people.push(id.to_string());

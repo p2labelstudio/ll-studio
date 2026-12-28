@@ -321,7 +321,7 @@ impl PdfWindow {
                         });
                         ui.label(RichText::new("Drag the corners to adjust, or inside the box to move it.").color(pal.muted).small());
                         if self.shipping {
-                            ui.label(RichText::new("Use the PDF exactly as downloaded from the seller panel (Amazon, Flipkart, Meesho); a screenshot or re-printed PDF may not crop cleanly.").color(pal.muted).small());
+                            ui.label(RichText::new(format!("Use the PDF exactly as you downloaded it from {}; a screenshot or re-printed PDF may not crop cleanly.", crate::units::shops())).color(pal.muted).small());
                         }
                         theme::section(ui, "Label");
                         ui.horizontal(|ui| {
@@ -332,9 +332,9 @@ impl PdfWindow {
                             ui.label(RichText::new(format!("{}°", self.turn as u32 * 90)).color(pal.muted));
                         });
                         ui.horizontal(|ui| {
-                            ui.add(egui::DragValue::new(&mut self.size.0).range(10.0..=300.).suffix(" mm").speed(0.5));
+                            ui.add(theme::length_value(&mut self.size.0, 10.0..=300.).speed(0.5));
                             ui.label("×");
-                            ui.add(egui::DragValue::new(&mut self.size.1).range(10.0..=1000.).suffix(" mm").speed(0.5));
+                            ui.add(theme::length_value(&mut self.size.1, 10.0..=1000.).speed(0.5));
                         });
                         ui.horizontal_wrapped(|ui| {
                             for (name, w, h) in [("4 × 6 in", 101.6, 152.4), ("100 × 150", 100., 150.), ("100 × 100", 100., 100.), ("75 × 50", 75., 50.)] {

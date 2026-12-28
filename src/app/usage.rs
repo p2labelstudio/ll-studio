@@ -172,8 +172,10 @@ impl Usage {
     }
 
     /// Whether the person still has to answer the usage question: nothing else opens before.
-    pub fn asking(&self) -> bool {
-        !cfg!(test) && !self.official && self.t.community_analytics.is_none()
+    /// Nothing is shared before the person says so: asked once, in the official edition after
+    /// signing in.
+    pub fn asking(&self, signed_in: bool) -> bool {
+        !cfg!(test) && if self.official { signed_in && self.t.consent.is_none() } else { self.t.community_analytics.is_none() }
     }
 
     /// Where the first-run guide is (0: not under way), and whether it is over for good.
@@ -188,8 +190,7 @@ impl Usage {
         let pal = theme::palette(ui.ctx());
         ui.label(RichText::new("Privacy").strong());
         let mut on = self.t.sharing(self.official);
-        if ui
-            .checkbox(&mut on, "Share app usage with the LL Studio developers")
+        if theme::checkbox(ui, &mut on, "Share app usage with the LL Studio developers")
             .changed()
         {
             self.sharing(on);
@@ -201,10 +202,10 @@ impl Usage {
         );
     }
 
-    /// The community edition's one-time question, and the feedback card when it is due.
+    /// The one-time question about sharing usage, and the feedback card when it is due.
     /// Not while the guide runs (`quiet`).
-    pub fn windows(&mut self, ctx: &egui::Context, cloud: &Arc<Mutex<Cloud>>, quiet: bool) {
-        if self.asking() {
+    pub fn windows(&mut self, ctx: &egui::Context, cloud: &Arc<Mutex<Cloud>>, quiet: bool, signed_in: bool) {
+        if self.asking(signed_in) {
             self.ask_consent(ctx);
             return;
         }

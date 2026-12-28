@@ -1,5 +1,6 @@
 package com.lumevo.labelstudio.ui
 
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,7 +63,7 @@ private fun darknessWord(v: Int) = when {
     else -> "Darkest"
 }
 
-private fun mm(v: Float) = (if (v % 1f == 0f) v.toInt().toString() else "%.2f".format(v).trimEnd('0').trimEnd('.')) + " mm"
+private fun mm(v: Float) = Units.length(v)
 
 /** A titled group of print settings; `summary` shows while it is folded. */
 @Composable
@@ -147,8 +148,8 @@ private fun ValueStepper(
             onDismissRequest = { typing = false },
             title = { Text(label.replaceFirstChar { it.uppercase() }) },
             text = { OutlinedTextField(value, { value = it }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)) },
-            confirmButton = { TextButton({ if (typed.second(value)) typing = false }) { Text("Set") } },
-            dismissButton = { TextButton({ typing = false }) { Text("Cancel") } },
+            confirmButton = { TextButton({ if (typed.second(value)) typing = false }) { Text(T("Set")) } },
+            dismissButton = { TextButton({ typing = false }) { Text(T("Cancel")) } },
         )
     }
 }
@@ -159,7 +160,7 @@ private fun ValueStepper(
  * view below them and says the total.
  */
 @Composable
-fun PrintPanel(s: AppState, info: LabelInfo) {
+fun PrintPanel(s: AppState, info: LabelInfo, beside: Boolean = false) {
     // On a roll with labels side by side a page is a row of them.
     val unit = if (info.columns * info.rows > 1) "row" else if (info.dataName != null) "record" else "label"
     val p = s.printer
@@ -167,9 +168,10 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
     val tall = LocalConfiguration.current.screenHeightDp
     var paperOpen by rememberSaveable { mutableStateOf(false) }
     var exportOpen by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().background(pal.raised)) {
+    // `beside` the label (a phone lying down) it has the whole height.
+    Column(Modifier.fillMaxWidth().then(if (beside) Modifier.fillMaxHeight() else Modifier).background(pal.raised)) {
         Column(
-            Modifier.fillMaxWidth().heightIn(max = (tall * 0.42f).dp).verticalScroll(rememberScrollState())
+            Modifier.fillMaxWidth().then(if (beside) Modifier.weight(1f) else Modifier.heightIn(max = (tall * 0.42f).dp)).verticalScroll(rememberScrollState())
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -201,10 +203,10 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                     }
                     when (s.range) {
                         Range.From -> Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("From", color = pal.muted)
+                            Text(T("From"), color = pal.muted)
                             Stepper(s.from.coerceIn(1, info.pages), 1..info.pages, "first $unit") { s.from = it; if (s.to < it) s.to = it }
                             Grow()
-                            Text("to", color = pal.muted)
+                            Text(T("to"), color = pal.muted)
                             Stepper(s.to.coerceIn(s.from, info.pages), s.from..info.pages, "last $unit") { s.to = it }
                         }
                         Range.Current -> SettingRow("Then move to the next $unit", "Print them one by one", Modifier.toggleable(s.advance, role = Role.Switch) { s.advance = it }) {
@@ -271,7 +273,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                         mm(g), "gap", g > 0f, g < 20f,
                         { s.updateLabel(JSONObject().put("gap", (g - 0.5f).coerceAtLeast(0f).toDouble())) },
                         { s.updateLabel(JSONObject().put("gap", (g + 0.5f).coerceAtMost(20f).toDouble())) },
-                        mm(g).removeSuffix(" mm") to { t -> t.replace(',', '.').trim().toFloatOrNull()?.takeIf { it in 0f..20f }?.let { s.updateLabel(JSONObject().put("gap", it.toDouble())); true } ?: false },
+                        Units.number(g) to { t -> Units.parse(t)?.takeIf { it in 0f..20f }?.let { s.updateLabel(JSONObject().put("gap", it.toDouble())); true } ?: false },
                     )
                 }
                 // Where this label sits on its stock: saved with the label, so it prints the
@@ -282,7 +284,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                     ValueStepper(
                         mm(v), title.lowercase(), v > -10f, v < 10f,
                         { set(((v - 0.5f) * 2).roundToInt() / 2f) }, { set(((v + 0.5f) * 2).roundToInt() / 2f) },
-                        mm(v).removeSuffix(" mm") to { t -> t.replace(',', '.').trim().toFloatOrNull()?.takeIf { it in -10f..10f }?.let { set(it); true } ?: false },
+                        Units.number(v) to { t -> Units.parse(t)?.takeIf { it in -10f..10f }?.let { set(it); true } ?: false },
                     )
                 }
                 offset("Move right", "Shifts the print across (− is left)", "offset_x", info.offsetX)
@@ -291,7 +293,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
                     Switch(info.flip, null, Modifier.height(36.dp))
                 }
                 Text("These belong to this label and are saved with it. A printer that always prints a little off has its own correction under Settings > Printers.", color = pal.muted, style = MaterialTheme.typography.bodySmall)
-                Tip("Prints a numbered mm ruler to check position and width") {
+                Tip("Prints a numbered ruler to check position and width") {
                     TextButton({ s.print(alignment = true) }, enabled = p != null && !s.printing, contentPadding = PaddingValues(horizontal = 0.dp)) {
                         Ic(R.drawable.ic_ruler, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
@@ -352,6 +354,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
             if (many) TextButton({ all = true }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("Show ${warnings.size - 2} more", color = pal.warning, style = MaterialTheme.typography.bodySmall) }
             val what = when {
                 info.pages <= 1 -> T("Print")
+                LocalLang.current != "en" -> T("Print") + " · " + when (s.range) { Range.Current -> "${s.page + 1}"; Range.All -> "${info.pages}"; else -> "${s.from}–${s.to}" }
                 s.range == Range.Current -> "Print $unit ${s.page + 1}"
                 s.range == Range.All -> "Print all ${info.pages} ${unit}s"
                 else -> "Print ${unit}s ${s.from}–${s.to}"

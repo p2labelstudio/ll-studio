@@ -231,6 +231,50 @@ pub fn counter(spec: &str, n: i128) -> Result<String, String> {
     )))
 }
 
+/// A `{{count:…}}` or `{{serial:…}}` field in its parts, for editing without the code.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Counter {
+    /// What stands before and after the number.
+    pub before: String,
+    pub after: String,
+    /// "n" numbers, "d" decimals, "a" letters, "x" hex, "m" letters and digits, "c" own characters.
+    pub kind: String,
+    pub first: String,
+    pub step: String,
+    pub width: usize,
+    pub pad: char,
+    pub chars: String,
+}
+
+impl Counter {
+    /// The first counter in `content`.
+    pub fn find(content: &str) -> Option<Self> {
+        let (at, name) = ["{{count:", "{{serial:"].iter().filter_map(|name| content.find(name).map(|at| (at, *name))).min()?;
+        let (spec, after) = content[at + name.len()..].split_once("}}")?;
+        let mut c = Self { before: content[..at].into(), after: after.into(), kind: "n".into(), first: String::new(), step: "1".into(), width: 0, pad: '0', chars: String::new() };
+        if name == "{{serial:" {
+            let (first, step) = spec.split_once('/').unwrap_or((spec, "1"));
+            (c.first, c.step) = (first.trim().into(), step.trim().into());
+            return Some(c);
+        }
+        let mut parts = spec.splitn(6, ',');
+        c.kind = parts.next()?.trim().into();
+        c.first = parts.next()?.trim().into();
+        c.step = parts.next().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("1").into();
+        c.width = parts.next().and_then(|w| w.trim().parse().ok()).unwrap_or(0);
+        c.pad = parts.next().and_then(|p| p.chars().next()).unwrap_or('0');
+        c.chars = parts.next().unwrap_or("").into();
+        Some(c)
+    }
+
+    /// The text with its field, as the label keeps it.
+    pub fn content(&self) -> String {
+        let spec = [self.kind.clone(), self.first.clone(), self.step.clone(), self.width.to_string(), self.pad.to_string(), self.chars.clone()].join(",");
+        let plain = [",1,0,0,", ",0,0,"].iter().find_map(|end| spec.strip_suffix(end)).unwrap_or(spec.trim_end_matches(','));
+        format!("{}{{{{count:{plain}}}}}{}", self.before, self.after)
+    }
+}
+
 /// Whether a field is worked out by itself (counters, dates, questions) and so is not a
 /// data column.
 pub fn is_macro(field: &str) -> bool {
@@ -326,6 +370,18 @@ pub fn resolve_template(
 #[cfg(test)]
 mod counter_tests {
     use super::{counter, resolve_template};
+    #[test]
+    fn a_counter_can_be_taken_apart_and_put_together() {
+        for (content, again) in [("SN {{count:n,001}}-A", "SN {{count:n,001}}-A"), ("{{count:n,5,2,3,*}}", "{{count:n,5,2,3,*}}"), ("{{count:c,a,1,0,0,abc}}", "{{count:c,a,1,0,0,abc}}"), ("X{{serial:0007/3}}", "X{{count:n,0007,3}}"), ("{{count:d,0.5,0.5}}", "{{count:d,0.5,0.5}}")] {
+            let c = super::Counter::find(content).unwrap();
+            assert_eq!(c.content(), again);
+            for n in [0, 1, 7] {
+                assert_eq!(resolve_template(content, None, n).unwrap(), resolve_template(&c.content(), None, n).unwrap(), "{content}");
+            }
+        }
+        assert!(super::Counter::find("{{#}} {{date}}").is_none() && super::Counter::find("{{count:n").is_none());
+    }
+
     #[test]
     fn every_counter_type_counts() {
         let run = |spec: &str, n: i128| counter(spec, n).unwrap();

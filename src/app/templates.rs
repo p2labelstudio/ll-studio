@@ -71,7 +71,7 @@ impl TemplatesPanel {
     fn ready(
         &mut self,
         ui: &mut egui::Ui,
-        font: &ab_glyph::FontArc,
+        font: &crate::fonts::LabelFont,
         events: &mut Vec<TemplateEvent>,
     ) {
         let pal = theme::palette(ui.ctx());
@@ -242,7 +242,7 @@ impl TemplatesPanel {
         ctx: &egui::Context,
         library: &Library,
         meta: &Meta,
-        font: &ab_glyph::FontArc,
+        font: &crate::fonts::LabelFont,
     ) -> Option<egui::TextureHandle> {
         if let Some((revision, texture)) = self.thumbs.get(&meta.id) {
             if *revision == meta.revision {
@@ -279,7 +279,7 @@ impl TemplatesPanel {
         ui: &mut egui::Ui,
         library: &mut Library,
         current: Option<&str>,
-        font: &ab_glyph::FontArc,
+        font: &crate::fonts::LabelFont,
         cloud: &mut CloudPanel,
         events: &mut Vec<TemplateEvent>,
     ) {
@@ -384,7 +384,7 @@ impl TemplatesPanel {
                 }
             });
         }
-        ui.checkbox(&mut self.starred_only, "Starred only")
+        theme::checkbox(ui, &mut self.starred_only, "Starred only")
             .on_hover_text("Show the labels you starred");
         let q = self.query.trim().to_string();
         let starred = self.starred_only;
@@ -465,7 +465,7 @@ impl TemplatesPanel {
         library: &mut Library,
         meta: &Meta,
         is_current: bool,
-        font: &ab_glyph::FontArc,
+        font: &crate::fonts::LabelFont,
         signed_in: bool,
         plan: &crate::sync::account::Plan,
         locked: bool,
@@ -744,7 +744,7 @@ impl TemplatesPanel {
         &self,
         library: &Library,
         meta: &Meta,
-        font: &ab_glyph::FontArc,
+        font: &crate::fonts::LabelFont,
         events: &mut Vec<TemplateEvent>,
     ) {
         let Ok(project) = library.load(&meta.id) else {
@@ -793,7 +793,7 @@ enum Picture {
 fn export_picture(
     library: &Library,
     meta: &Meta,
-    font: &ab_glyph::FontArc,
+    font: &crate::fonts::LabelFont,
     kind: Picture,
     events: &mut Vec<TemplateEvent>,
 ) {
@@ -825,7 +825,7 @@ fn export_picture(
 fn save_picture(
     path: &std::path::Path,
     project: &crate::model::Project,
-    font: &ab_glyph::FontArc,
+    font: &crate::fonts::LabelFont,
     kind: Picture,
 ) -> Result<(), String> {
     use crate::{model::Calibration, render};

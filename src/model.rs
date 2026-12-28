@@ -522,6 +522,50 @@ fn default_arc_degrees() -> f32 {
 fn default_stroke() -> f32 {
     0.2
 }
+/// Where a new object lands: in the middle when that is free, else in the free place nearest
+/// to it, below what is there rather than above, made smaller if it only fits so. On a full
+/// label it goes where it covers least.
+pub fn free_place(e: Element, others: &[Element], cell: &GridCell) -> Element {
+    // A border or a background fills the label and leaves its inside free.
+    let taken: Vec<&Element> = others.iter().filter(|o| o.width * o.height < cell.width * cell.height * 0.7).collect();
+    // With a little air between objects.
+    const GAP: f32 = 0.8;
+    let covered = |x: f32, y: f32, w: f32, h: f32| -> f32 {
+        taken.iter().map(|o| ((x + w).min(o.x + o.width + GAP) - x.max(o.x - GAP)).max(0.) * ((y + h).min(o.y + o.height + GAP) - y.max(o.y - GAP)).max(0.)).sum()
+    };
+    let mut best = (covered(e.x, e.y, e.width, e.height), e.clone());
+    let mut full_size = None;
+    if best.0 <= 0. {
+        return e;
+    }
+    for scale in [1f32, 0.8, 0.6] {
+        let (w, h) = (e.width * scale, e.height * scale);
+        let (free_x, free_y) = (cell.width - w - 2., cell.height - h - 2.);
+        if free_x < 0. || free_y < 0. {
+            continue;
+        }
+        let steps = |free: f32| (free * 2.).ceil().clamp(1., 60.) as usize;
+        let mut nearest = f32::MAX;
+        for i in 0..=steps(free_x) {
+            for j in 0..=steps(free_y) {
+                let x = cell.x + 1. + free_x * i as f32 / steps(free_x) as f32;
+                let y = cell.y + 1. + free_y * j as f32 / steps(free_y) as f32;
+                let over = covered(x, y, w, h);
+                let down = y + h / 2. - cell.y - cell.height / 2.;
+                let away = (x + w / 2. - cell.x - cell.width / 2.).hypot(if down < 0. { down * 1.5 } else { down });
+                if over < best.0 - 0.01 || (over <= best.0 && away < nearest) {
+                    nearest = away;
+                    best = (over, Element { x, y, width: w, height: h, font_mm: e.font_mm * scale, ..e.clone() });
+                }
+            }
+        }
+        if best.0 <= 0. {
+            return best.1;
+        }
+        full_size.get_or_insert_with(|| best.1.clone());
+    }
+    full_size.unwrap_or(best.1)
+}
 /// The object a click at `x`, `y` means: the topmost one there. Inside a border or an empty
 /// frame that is the object seen through it, or the innermost frame when there is none.
 /// (The phone does the same: `hit` in LabelScreen.kt.)
@@ -855,6 +899,24 @@ pub fn quantity(cell: &str) -> Option<u32> {
 impl Project {
     /// How many different labels this prints: one per data record, else the length of
     /// its numbered series.
+    /// A name to offer when the label is saved for the first time, while it still has the one
+    /// every new label gets: its first words, or its size. None when it was named.
+    pub fn name_idea(&self) -> Option<String> {
+        if !matches!(self.name.trim(), "" | "Untitled label" | "New label" | "Serial labels") {
+            return None;
+        }
+        let words = self
+            .elements
+            .iter()
+            .filter(|e| e.visible && matches!(e.kind, Kind::Text | Kind::ArcText) && !e.content.contains("{{"))
+            .filter_map(|e| e.content.lines().map(str::trim).find(|l| l.chars().any(char::is_alphabetic)))
+            .find(|l| !matches!(*l, "Text" | "CURVED TEXT"))
+            .map(|l| l.chars().take(40).collect::<String>().trim().to_string());
+        Some(words.unwrap_or_else(|| {
+            format!("{} {}", if self.has_counters() { "Serial labels" } else { "Label" }, crate::units::size(self.width, self.height))
+        }))
+    }
+
     pub fn records(&self) -> usize {
         match &self.data {
             Some(d) => d.count().max(1),

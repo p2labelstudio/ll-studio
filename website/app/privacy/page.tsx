@@ -72,8 +72,9 @@ export default function Privacy() {
           </p>
           <ul>
             <li>
-              <b>Official apps</b> share usage by default. Turn it off in Settings › Privacy on Android or Templates › Account ›
-              Privacy and usage data on Windows and Linux.
+              <b>Official apps</b> ask once after you sign in, and share nothing unless you agree (from version 0.14; older versions share
+              usage until you turn it off). Change your choice in Settings › Privacy on Android or Templates › Account › Privacy and usage
+              data on Windows and Linux.
             </li>
             <li>
               <b>Community edition</b> sends no usage data unless you agree, including after upgrading from an older version.

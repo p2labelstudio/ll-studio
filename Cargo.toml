@@ -1,6 +1,6 @@
 [package]
 name = "label-studio"
-version = "0.13.1"
+version = "0.15.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Windows label designer and printing tool with native BarTender, Weida and printer-language support"
@@ -38,6 +38,9 @@ base64 = "0.22"
 roxmltree = "0.20"
 flate2 = "1.1"
 ttf-parser = "0.25"
+# Letters that join, stack or change places (Hindi, Arabic, Thai) and right-to-left lines.
+rustybuzz = "0.20.1"
+unicode-bidi = "0.3.18"
 sha2 = "0.10"
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 btleplug = { version = "0.11", optional = true }

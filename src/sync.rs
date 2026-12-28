@@ -17,7 +17,7 @@ pub mod lan;
 pub mod relay;
 
 use crate::library::Library;
-use ab_glyph::FontArc;
+use crate::fonts::LabelFont;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -232,6 +232,9 @@ struct State {
     scope_server: String,
     #[serde(default)]
     team: bool,
+    /// The person wants new labels to stay on this device until they say otherwise.
+    #[serde(default)]
+    keep_new_here: bool,
 }
 
 /// Labels, printers and data files belong to the organization (`workspace:*` on the
@@ -1140,7 +1143,7 @@ impl Cloud {
     }
 
     /// Step 3: stores what arrived and records what the cloud accepted.
-    pub fn apply(&mut self, library: &mut Library, font: &FontArc, exchange: Exchange) -> Report {
+    pub fn apply(&mut self, library: &mut Library, font: &LabelFont, exchange: Exchange) -> Report {
         if !self.signed_in() || exchange.session != self.session {
             return Report { problems: vec!["The signed-in account changed. Sync again.".into()], ..Default::default() };
         }
@@ -1310,8 +1313,7 @@ impl Cloud {
             self.state.team = w.team;
             self.state.scope_server = self.url.clone();
         }
-        // New labels in a team are the team's from the start.
-        library.share_new = self.state.team && self.plan().shared_library;
+        library.share_new = self.shares_new();
         if !retry_download {
             self.state.cursor = exchange.cursor;
             self.state.last_sync = now_ms();
@@ -1366,10 +1368,22 @@ impl Cloud {
         changed
     }
 
-    /// Whether new labels are shared with a team by default, as known now (for an app's
-    /// start; `apply` keeps it up to date).
+    /// Whether new labels are kept in the cloud from the start: on every device of a person
+    /// whose plan syncs, and with everyone in a team. As known now (for an app's start;
+    /// `apply` keeps it up to date).
     pub fn shares_new(&self) -> bool {
-        self.signed_in() && self.state.team && self.plan().shared_library
+        let plan = self.plan();
+        self.signed_in() && !self.state.keep_new_here && if self.state.team { plan.shared_library } else { plan.sync }
+    }
+
+    /// Whether new labels stay on this device, by the person's choice.
+    pub fn keeps_new_here(&self) -> bool {
+        self.state.keep_new_here
+    }
+
+    pub fn keep_new_here(&mut self, on: bool) -> Result<(), String> {
+        self.state.keep_new_here = on;
+        self.save()
     }
 
     /// The three steps in one call, for callers that own the library outright.
@@ -1377,7 +1391,7 @@ impl Cloud {
         &mut self,
         http: &dyn Http,
         library: &mut Library,
-        font: &FontArc,
+        font: &LabelFont,
     ) -> Result<Report, String> {
         library.check_current()?;
         let outgoing = self.outgoing(library);
@@ -1428,6 +1442,17 @@ impl UreqHttp {
     }
 }
 
+/// Why a request did not get through, in words that say what to do.
+#[cfg(feature = "desktop")]
+fn unreachable_server(e: ureq::Error) -> String {
+    match e {
+        ureq::Error::Timeout(_) => "The server did not answer in time. Try again in a moment".into(),
+        ureq::Error::HostNotFound => "The server was not found. Check the internet connection".into(),
+        ureq::Error::Io(_) | ureq::Error::ConnectionFailed => "The connection was interrupted. Check the internet connection".into(),
+        other => other.to_string(),
+    }
+}
+
 #[cfg(feature = "desktop")]
 impl Http for UreqHttp {
     /// Four at a time, each on a kept connection: as many requests, in a fraction of the time.
@@ -1451,20 +1476,20 @@ impl Http for UreqHttp {
             .post(url)
             .header("Content-Type", content_type)
             .send(body)
-            .map_err(|e| e.to_string())?;
+            .map_err(unreachable_server)?;
         reply
             .body_mut()
             .with_config()
             .limit(64 * 1024 * 1024)
             .read_to_vec()
-            .map_err(|e| e.to_string())
+            .map_err(unreachable_server)
     }
 
     fn get(&self, url: &str) -> Result<Vec<u8>, String> {
         let mut reply = Self::agent(120)
             .get(url)
             .call()
-            .map_err(|e| e.to_string())?;
+            .map_err(unreachable_server)?;
         if !reply.status().is_success() {
             return Err(format!("Download failed ({})", reply.status()));
         }
@@ -1473,7 +1498,7 @@ impl Http for UreqHttp {
             .with_config()
             .limit(64 * 1024 * 1024)
             .read_to_vec()
-            .map_err(|e| e.to_string())
+            .map_err(unreachable_server)
     }
 }
 
@@ -1518,6 +1543,30 @@ mod tests {
         assert!(!friendly(" already has 5 prints waiting.").contains("5"));
         assert!(!friendly("Your password hunter2 is wrong").contains("hunter2"));
         assert!(!friendly("Bad input: {password: \"x1\"}").contains("x1"));
+    }
+
+    /// New labels go to the person's other devices by themselves, unless the plan does not
+    /// sync or the person keeps them here.
+    #[test]
+    fn new_labels_sync_from_the_start_when_the_plan_does() {
+        let dir = std::env::temp_dir().join(format!("ll-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut cloud = Cloud::open(dir.clone());
+        assert!(!cloud.shares_new(), "nobody is signed in");
+        cloud.state.token = "t".repeat(64);
+        cloud.state.email = "one@example.test".into();
+        let plan = |cloud: &Cloud, sync: bool, shared: bool| {
+            let status = json!({ "email": "one@example.test", "plan": { "id": "solo", "name": "Solo" }, "features": { "sync": sync, "sharedLibrary": shared }, "checked": now_ms() });
+            std::fs::write(dir.join("plan.json"), status.to_string()).unwrap();
+            cloud.shares_new()
+        };
+        assert!(plan(&cloud, true, false) && !plan(&cloud, false, false));
+        cloud.state.team = true;
+        assert!(plan(&cloud, true, true) && !plan(&cloud, true, false));
+        cloud.keep_new_here(true).unwrap();
+        assert!(!plan(&cloud, true, true));
+        assert!(Cloud::open(dir.clone()).keeps_new_here(), "remembered");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

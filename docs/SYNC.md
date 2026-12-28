@@ -14,7 +14,7 @@ when licensing arrives, so everything that knows about Convex is in two places:
 
 | Kind | What | When |
 |---|---|---|
-| `template` | A saved label, as its `.lsp` file | Only labels marked **Keep in the cloud** (up to 200 per account) |
+| `template` | A saved label, as its `.lsp` file | Every new label, unless the device is set to keep new labels to itself; a label can be taken out again |
 | `printer` | A printer the user added | Always. The PC shares network, Bluetooth LE and AirPrint printers; serial and USB printers stay on their machine |
 | `data` | A spreadsheet that labels were printed from | Always; the desktop lists them on the Data tab |
 | `history` | One line per print job, with the device it came from | Always; the newest 2000 are kept |

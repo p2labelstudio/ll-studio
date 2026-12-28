@@ -5,7 +5,24 @@ apps show on their update bar; the rest is shown on GitHub and at p2label.com/ch
 Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` turns that
 section into the release.
 
-## Unreleased
+## 0.15.0 (2026-12-28)
+Labels in every language, automatic sync, inches, and a guide from spreadsheet to labels on the PC.
+
+- **Hindi, Tamil, Bengali, Arabic, Thai, Chinese and every other writing system** print as they are written: letters join, vowels stand in their place, and Arabic and Hebrew run from right to left, also next to numbers and English. On the PC, the phone, in PDFs and on arcs.
+- **No more empty boxes.** A letter your font lacks comes from an installed font that has it. If no font has it, the app says so.
+- **Text without spaces wraps.** Chinese, Japanese and Thai text goes on in the next line.
+- **New labels sync by themselves** on plans with sync, to every device you sign in on. One switch keeps new labels on this device instead. Labels you already had stay where they are until you choose “Sync all of them”.
+- **New objects find a free place** on the PC, instead of landing on top of the others.
+- **A name for a new label.** The first save asks for one and suggests the first words on the label.
+- **Usage sharing asks first.** The official apps share nothing until you agree, also after an update. Creating an account shows the terms and the privacy policy, and says what is still missing.
+- **From a spreadsheet to labels on the PC.** Choose the columns and the size of your roll. The label opens with the name, the details and the barcode in place.
+- **Serial numbers without codes.** Click Serial under a text or a barcode and set the start, the step and the digits. Dates have a list of formats, and a field that is asked when you print shows its name instead of its code.
+- **Inches.** Lengths follow the units your computer or phone is set to, and one click changes them. “4 in” or “10 cm” can be typed anywhere. Label sizes in inches, such as 4 × 6, are in the lists.
+- **The phone held sideways** shows the label and its tools side by side, also when printing.
+- **Squeezed text is noticed.** When words are pressed so narrow that they are hard to read, the app says so before you print.
+- **Ready-made labels fit your country.** Outside India they show your own currency, and leave out MRP and FSSAI lines.
+- **More of the phone app in 11 Indian languages:** the properties, spreadsheets, printers and the account.
+- **Easier to read and find on the PC.** Help opens with F1, long messages can be read in full, Cut and Paste have their own icons, and the side panel no longer covers the label in a small window.
 
 ## 0.13.1 (2026-12-28)
 What you see is what prints: every record is checked first, and four faults on labels are fixed.

@@ -41,7 +41,8 @@ class Usage(private val s: AppState) {
     private val delivery = Mutex()
     private var generation = 0
     var ready by mutableStateOf(false)
-    val asking get() = ready && !official && consent == null
+    /** Nothing is shared before the person says so: asked once, in the official app after signing in. */
+    val asking get() = ready && (!official || s.signedIn) && consent == null
 
     var consent by mutableStateOf<Boolean?>(null)
     var sharing by mutableStateOf(false)
@@ -141,7 +142,7 @@ class Usage(private val s: AppState) {
     }
 }
 
-/** The community edition's one-time question, then the feedback card when it is due. */
+/** The one-time question about sharing usage, then the feedback card when it is due. */
 @Composable
 fun UsagePrompts(s: AppState) {
     val u = s.usage

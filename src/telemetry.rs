@@ -16,7 +16,7 @@ const DAY_MS: u64 = 86_400_000;
 pub struct Telemetry {
     /// Local seed for account-scoped visitor IDs.
     pub install_id: String,
-    /// None: not asked yet (the community edition asks); Some(true/false): the person's choice.
+    /// None: not asked yet; Some(true/false): the person's choice.
     pub consent: Option<bool>,
     #[serde(default)]
     pub community_analytics: Option<bool>,
@@ -103,9 +103,10 @@ impl Telemetry {
         }
     }
 
+    /// Whether usage may be shared. Never before the person was asked, in either edition.
     pub fn sharing(&self, official: bool) -> bool {
         if official {
-            self.consent.unwrap_or(true)
+            self.consent == Some(true)
         } else {
             self.community_analytics == Some(true)
         }
@@ -163,10 +164,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn community_shares_nothing_until_asked() {
+    fn nothing_is_shared_until_asked() {
         let t = Telemetry::default();
-        assert!(!t.sharing(false));
-        assert!(t.sharing(true));
+        assert!(!t.sharing(false) && !t.sharing(true));
         let mut old = Telemetry {
             consent: Some(false),
             ..Default::default()
@@ -175,6 +175,8 @@ mod tests {
         old.set_sharing(false, true);
         assert!(old.sharing(false));
         assert!(!old.sharing(true));
+        old.set_sharing(true, true);
+        assert!(old.sharing(true));
     }
 
     #[test]
