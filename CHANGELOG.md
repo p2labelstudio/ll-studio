@@ -5,8 +5,8 @@ apps show on their update bar; the rest is shown on GitHub and at p2label.com/ch
 Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` turns that
 section into the release.
 
-## Unreleased
-Labels in every language, sync by itself, inches, and a guide from spreadsheet to labels on the PC.
+## 0.15.0 (2026-12-28)
+Labels in every language, automatic sync, inches, and a guide from spreadsheet to labels on the PC.
 
 - **Hindi, Tamil, Bengali, Arabic, Thai, Chinese and every other writing system** print as they are written: letters join, vowels stand in their place, and Arabic and Hebrew run from right to left, also next to numbers and English. On the PC, the phone, in PDFs and on arcs.
 - **No more empty boxes.** A letter your font lacks comes from an installed font that has it. If no font has it, the app says so.
@@ -15,7 +15,7 @@ Labels in every language, sync by itself, inches, and a guide from spreadsheet t
 - **New objects find a free place** on the PC, instead of landing on top of the others.
 - **A name for a new label.** The first save asks for one and suggests the first words on the label.
 - **Usage sharing asks first.** The official apps share nothing until you agree, also after an update. Creating an account shows the terms and the privacy policy, and says what is still missing.
-- **From a spreadsheet to labels on the PC.** Choose the columns and the size of your roll, see the label, and open it: name, details and barcode are in place.
+- **From a spreadsheet to labels on the PC.** Choose the columns and the size of your roll. The label opens with the name, the details and the barcode in place.
 - **Serial numbers without codes.** Click Serial under a text or a barcode and set the start, the step and the digits. Dates have a list of formats, and a field that is asked when you print shows its name instead of its code.
 - **Inches.** Lengths follow the units your computer or phone is set to, and one click changes them. “4 in” or “10 cm” can be typed anywhere. Label sizes in inches, such as 4 × 6, are in the lists.
 - **The phone held sideways** shows the label and its tools side by side, also when printing.
