@@ -88,7 +88,7 @@ pub fn parse(text: &str) -> Option<f32> {
 }
 
 /// One value of the person's own region settings in Windows.
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 fn windows_region(kind: u32) -> Option<String> {
     #[link(name = "kernel32")]
     extern "system" {
@@ -101,7 +101,7 @@ fn windows_region(kind: u32) -> Option<String> {
 }
 
 /// Uses the units and the currency this computer is set to (the phone apps send theirs).
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 pub fn follow_system() {
     const LOCALE_IMEASURE: u32 = 0x0d;
     const LOCALE_SCURRENCY: u32 = 0x14;
@@ -110,7 +110,11 @@ pub fn follow_system() {
     set_market(&windows_region(LOCALE_SISO3166CTRYNAME).unwrap_or_default(), &windows_region(LOCALE_SCURRENCY).unwrap_or_default());
 }
 
-#[cfg(not(windows))]
+/// Tests see millimetres on every computer; the ones about inches switch to them.
+#[cfg(test)]
+pub fn follow_system() {}
+
+#[cfg(all(not(windows), not(test)))]
 pub fn follow_system() {
     let set = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let region = |k: &str| set("LC_ALL").or_else(|| set(k)).or_else(|| set("LANG")).and_then(|l| l.split(['.', '@']).next().and_then(|l| l.split_once('_')).map(|(_, country)| country.to_string())).unwrap_or_default();

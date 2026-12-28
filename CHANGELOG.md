@@ -5,6 +5,11 @@ apps show on their update bar; the rest is shown on GitHub and at p2label.com/ch
 Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` turns that
 section into the release.
 
+## 0.15.1 (2026-12-28)
+Labels in every language, automatic sync, inches, and a guide from spreadsheet to labels on the PC: 0.15.0 for every edition.
+
+- **The community edition** gets the changes of 0.15.0 with this version. The official edition is the same as 0.15.0.
+
 ## 0.15.0 (2026-12-28)
 Labels in every language, automatic sync, inches, and a guide from spreadsheet to labels on the PC.
 
