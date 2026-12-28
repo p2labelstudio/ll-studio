@@ -41,6 +41,12 @@ impl DataPanel {
         }
     }
 
+    /// Data that was loaded from `path` outside this panel: another sheet can be chosen here.
+    pub fn adopt(&mut self, path: PathBuf, sheets: Vec<String>, sheet: usize) {
+        self.reset();
+        (self.path, self.sheets, self.sheet) = (Some(path), sheets, sheet);
+    }
+
     pub fn reset(&mut self) {
         self.picked.clear();
         self.path = None;
@@ -362,13 +368,8 @@ impl DataPanel {
                                     .max_rect(rect.shrink2(Vec2::new(4., 2.)))
                                     .layout(egui::Layout::left_to_right(egui::Align::Center)),
                             );
-                            // A tick box is square; round ones mean "one of these".
-                            child.visuals_mut().widgets.inactive.corner_radius = egui::CornerRadius::same(3);
-                            child.visuals_mut().widgets.hovered.corner_radius = egui::CornerRadius::same(3);
-                            child.visuals_mut().widgets.active.corner_radius = egui::CornerRadius::same(3);
                             let mut ticked = self.picked.contains(&r);
-                            if child
-                                .checkbox(&mut ticked, "")
+                            if super::theme::checkbox(&mut child, &mut ticked, "")
                                 .on_hover_text("Tick to print only chosen records")
                                 .changed()
                             {

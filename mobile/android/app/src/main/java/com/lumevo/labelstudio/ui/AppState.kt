@@ -23,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -451,6 +452,9 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         watchLink()
         Engine.start(context).orSay()
         Engine.call("short_date", JSONObject().put("pattern", shortDate()))
+        Units.start(prefs)
+        Units.tellEngine()
+        scope.launch { androidx.compose.runtime.snapshotFlow { Units.inches }.drop(1).collect { Units.tellEngine() } }
         resume()
         refreshTemplates()
         Engine.call("library_status").getOrNull()?.let { status ->

@@ -147,6 +147,12 @@ impl Engine {
                 let entry = |w: &label_studio::print_check::Warning, stop: bool| json!({ "element": w.element, "text": w.text, "record": w.record, "stop": stop });
                 Ok(json!(found.stop.iter().map(|w| entry(w, true)).chain(found.warnings.iter().map(|w| entry(w, false))).collect::<Vec<_>>()))
             }
+            // The country, currency sign and units this phone is set to.
+            "region" => {
+                label_studio::units::set_market(text(args, "country"), text(args, "currency"));
+                label_studio::units::use_inches(flag(args, "inches"));
+                Ok(Value::Null)
+            }
             // This phone's short date, for spreadsheets that use "the system's date".
             "short_date" => {
                 label_studio::numfmt::set_short_date(text(args, "pattern"));
@@ -289,13 +295,7 @@ impl Engine {
                 let copies = text(args, "copies_column").to_string();
                 let keep: Vec<String> = args.get("columns").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
                 if !keep.is_empty() {
-                    let at: Vec<usize> = source.headers.iter().enumerate().filter(|(_, h)| keep.contains(h) || **h == copies).map(|(i, _)| i).collect();
-                    if at.is_empty() {
-                        return Err("Choose at least one column".into());
-                    }
-                    source.headers = at.iter().map(|i| source.headers[*i].clone()).collect();
-                    source.exact.retain(|e| source.headers.contains(&e.column));
-                    source.rows = source.rows.iter().map(|r| at.iter().map(|i| r.get(*i).cloned().unwrap_or_default()).collect()).collect();
+                    label_studio::starter::keep_columns(&mut source, &keep, Some(copies.as_str()).filter(|c| !c.is_empty()))?;
                 }
                 source.validate()?;
                 let count = source.count();
@@ -335,42 +335,8 @@ impl Engine {
             // A text object per column, stacked, to start a data label quickly; `barcode`
             // names a column printed as a barcode (Code 128, with its text) along the bottom.
             "data_fields" => {
-                let p = &self.doc()?.project;
-                let Some(source) = &p.data else { return Err("Attach data first".into()) };
                 let code = text(args, "barcode").to_string();
-                let code = (!code.is_empty() && source.headers.contains(&code)).then_some(code);
-                // Every code gets the same width, so the shortest has the widest bars: it sets
-                // the margins, ten bars on each side.
-                let column = code.as_ref().and_then(|c| source.headers.iter().position(|h| h == c));
-                let codes: Vec<&str> = column.map(|i| source.rows.iter().filter_map(|r| r.get(i)).map(|v| v.as_str()).filter(|v| !v.trim().is_empty()).collect()).unwrap_or_default();
-                let clear = |w: f32| codes.iter().map(|v| clear_space(v, w)).fold(if codes.is_empty() { clear_space("", w) } else { 0. }, f32::max);
-                let headers: Vec<String> = source
-                    .headers
-                    .iter()
-                    .filter(|h| Some(*h) != p.copies_column.as_ref() && Some(*h) != code.as_ref())
-                    .take(8)
-                    .cloned()
-                    .collect();
-                let (w, h) = (p.grid.cell(p.width, p.height, 0).width, p.height);
-                // With a barcode, the text gets the top 58% and the barcode the rest.
-                let text_h = if code.is_some() { h * 0.58 } else { h };
-                let row = ((text_h - 2.) / headers.len().max(1) as f32).clamp(2., 8.);
-                let side = clear(w);
-                let p = self.edit()?;
-                for (i, header) in headers.iter().enumerate() {
-                    let mut e = Element::new(Kind::Text, format!("{{{{{header}}}}}"), 1.5, 1. + i as f32 * row, (w - 3.).max(2.), row * 0.9);
-                    e.font_mm = (row * 0.68).clamp(1.4, 6.);
-                    e.style.valign = VAlign::Middle;
-                    e.style.bold = i == 0;
-                    p.elements.push(e);
-                }
-                if let Some(code) = code {
-                    let top = 1. + headers.len() as f32 * row + 0.5;
-                    let mut e = Element::new(Kind::Barcode, format!("{{{{{code}}}}}"), side, top, (w - 2. * side).max(4.), (h - top - 1.).max(4.));
-                    e.human_readable = true;
-                    e.font_mm = ((h - top) * 0.16).clamp(1.6, 3.);
-                    p.elements.push(e);
-                }
+                label_studio::starter::data_fields(self.edit()?, Some(code.as_str()).filter(|c| !c.is_empty()))?;
                 Ok(Value::Null)
             }
             // The content of one object on one label, for the series preview.
@@ -447,7 +413,7 @@ impl Engine {
     }
 
     fn catalog_thumb(&self, id: &str) -> Result<PathBuf, String> {
-        let dir = self.cache.join("catalog-v1");
+        let dir = self.cache.join(format!("catalog-v2-{}", label_studio::units::country()));
         let path = dir.join(format!("{id}.png"));
         if path.exists() {
             return Ok(path);
@@ -710,13 +676,6 @@ fn find_records(p: &Project, query: &str) -> Value {
     json!({ "results": results, "total": found.total, "pages": found.pages })
 }
 
-/// Clear space left and right of a barcode `w` mm wide with its margins: scanners need ten
-/// bars' width on each side.
-fn clear_space(content: &str, w: f32) -> f32 {
-    let bars = label_studio::render::barcode_modules(&BarcodeFormat::Code128, content).map_or(100., |n| n as f32);
-    (w * 10. / (bars + 20.)).clamp(1.5, w / 4.)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -827,11 +786,7 @@ mod tests {
         e.call("add", &json!({ "kind": "barcode" })).unwrap();
         let b = e.doc().unwrap().project.elements.last().unwrap();
         assert!(b.width == 48. && b.x >= 0. && b.x + b.width <= 60. && b.y >= 0. && b.y + b.height <= 40.);
-        // A barcode made from a sheet keeps ten bars clear on both sides.
-        let side = clear_space("8901234567890", 50.);
-        let bars = label_studio::render::barcode_modules(&BarcodeFormat::Code128, "8901234567890").unwrap() as f32;
-        assert!(side >= (50. - 2. * side) / bars * 10. - 0.01, "{side}");
-        // The shortest code of a sheet has the widest bars, and still gets them.
+        // A barcode made from a sheet keeps ten bars clear on both sides. The shortest code of a sheet has the widest bars, and still gets them.
         e.call("create", &json!({ "width": 50, "height": 30, "name": "Codes" })).unwrap();
         e.call("data_attach_value", &json!({ "data": { "name": "S", "headers": ["Code"], "rows": [["12"], ["8901234567890123"]] } })).unwrap();
         e.call("data_fields", &json!({ "barcode": "Code" })).unwrap();

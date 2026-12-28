@@ -26,6 +26,8 @@ enum Cached {
         size: Vec2,
     },
     Failed(String),
+    /// A code whose value is typed when printing: nothing is wrong with it.
+    Asked,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -351,6 +353,7 @@ impl Canvas {
                         size: vec2(bitmap.image.width() as f32, bitmap.image.height() as f32) * mm,
                     }
                 }
+                Err(_) if e.content.contains("{{ask:") && crate::data::asks(&doc.project).iter().any(|(_, default)| default.is_empty()) => Cached::Asked,
                 Err(err) => Cached::Failed(err),
             };
             self.cache.insert(key, entry);
@@ -529,6 +532,13 @@ impl Canvas {
                     );
                     if !e.printable {
                         dashed_rect(&painter, r, Stroke::new(1.0_f32, pal.muted));
+                    }
+                }
+                Some(Cached::Asked) => {
+                    painter.rect_filled(r, 2., pal.raised);
+                    painter.rect_stroke(r, 2., Stroke::new(1.0_f32, pal.muted), StrokeKind::Inside);
+                    if r.width() > 90. && r.height() > 14. {
+                        painter.with_clip_rect(r.intersect(painter.clip_rect())).text(r.center(), Align2::CENTER_CENTER, "Typed when you print", FontId::proportional(12.), pal.muted);
                     }
                 }
                 Some(Cached::Failed(err)) => {
@@ -975,6 +985,7 @@ impl Canvas {
 
         let actions = &mut out.actions;
         let has_sel = !selection.is_empty();
+        let grouped = selection.iter().any(|i| doc.project.elements.get(*i).is_some_and(|e| e.group.is_some()));
         response.context_menu(|ui| {
             ui.set_min_width(240.);
             ui.spacing_mut().item_spacing.y = 2.;
@@ -991,8 +1002,8 @@ impl Canvas {
                 }
             };
             item(ui, "copy", "Copy", "Ctrl+C", has_sel, Action::Copy);
-            item(ui, "x", "Cut", "Ctrl+X", has_sel, Action::Cut);
-            item(ui, "plus", "Paste", "Ctrl+V", true, Action::Paste);
+            item(ui, "scissors", "Cut", "Ctrl+X", has_sel, Action::Cut);
+            item(ui, "clipboard", "Paste", "Ctrl+V", true, Action::Paste);
             item(
                 ui,
                 "copy",
@@ -1048,7 +1059,7 @@ impl Canvas {
                 "ungroup",
                 "Ungroup",
                 "Ctrl+Shift+G",
-                has_sel,
+                grouped,
                 Action::Ungroup,
             );
             item(
@@ -1225,12 +1236,13 @@ impl Canvas {
                 pal.accent_soft,
             );
         }
-        // Label numbers every `major` mm, ticks every `minor`.
-        let major = [1., 2., 5., 10., 20., 50., 100., 200.]
-            .into_iter()
-            .find(|m| m * self.zoom >= 48.)
-            .unwrap_or(500.);
-        let minor = if major >= 10. {
+        // Numbers every `major` mm, ticks every `minor`; in inches at halves and eighths.
+        let inch = crate::units::inches();
+        let steps: &[f32] = if inch { &[3.175, 6.35, 12.7, 25.4, 50.8, 127., 254.] } else { &[1., 2., 5., 10., 20., 50., 100., 200.] };
+        let major = steps.iter().copied().find(|m| m * self.zoom >= 48.).unwrap_or(if inch { 635. } else { 500. });
+        let minor = if inch {
+            major / if major > 25.4 { 10. } else { 4. }
+        } else if major >= 10. {
             major / 10.
         } else {
             major / 5.
@@ -1252,7 +1264,7 @@ impl Canvas {
                 painter.text(
                     pos2(x + 3., top.top() + 2.),
                     Align2::LEFT_TOP,
-                    format!("{}", mm as i64),
+                    crate::units::number(mm),
                     font.clone(),
                     pal.muted,
                 );
@@ -1272,7 +1284,7 @@ impl Canvas {
             );
             if is_major {
                 let galley =
-                    painter.layout_no_wrap(format!("{}", mm as i64), font.clone(), pal.muted);
+                    painter.layout_no_wrap(crate::units::number(mm), font.clone(), pal.muted);
                 painter.add(
                     egui::epaint::TextShape::new(
                         pos2(left.left() + 2., y + 3. + galley.size().x),

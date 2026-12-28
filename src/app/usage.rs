@@ -190,8 +190,7 @@ impl Usage {
         let pal = theme::palette(ui.ctx());
         ui.label(RichText::new("Privacy").strong());
         let mut on = self.t.sharing(self.official);
-        if ui
-            .checkbox(&mut on, "Share app usage with the LL Studio developers")
+        if theme::checkbox(ui, &mut on, "Share app usage with the LL Studio developers")
             .changed()
         {
             self.sharing(on);

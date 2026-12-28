@@ -384,7 +384,7 @@ impl TemplatesPanel {
                 }
             });
         }
-        ui.checkbox(&mut self.starred_only, "Starred only")
+        theme::checkbox(ui, &mut self.starred_only, "Starred only")
             .on_hover_text("Show the labels you starred");
         let q = self.query.trim().to_string();
         let starred = self.starred_only;

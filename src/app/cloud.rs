@@ -1080,7 +1080,7 @@ impl CloudPanel {
             ui.add_space(8.);
             theme::section(ui, "Printers");
             let mut on = share.load(std::sync::atomic::Ordering::Relaxed);
-            if ui.checkbox(&mut on, if self.plan.in_team() { "Let my team print on this PC's printers" } else { "Let my other devices print on this PC's printers" })
+            if theme::checkbox(ui, &mut on, if self.plan.in_team() { "Let my team print on this PC's printers" } else { "Let my other devices print on this PC's printers" })
                 .on_hover_text(if self.plan.in_team() { "While LL Studio is open here, everyone in your team can print on the printers of this PC, from their phones and PCs. An owner or admin can restrict a printer under Shared items." } else { "While LL Studio is open here, your phone and other PCs signed in to this account can print on the printers of this PC" })
                 .changed()
             {
@@ -1124,7 +1124,7 @@ impl CloudPanel {
         }).color(pal.muted).small());
         if self.plan.can_design && (self.plan.sync || team) {
             let mut here = self.cloud().keeps_new_here();
-            if ui.checkbox(&mut here, "Keep new labels on this PC only").on_hover_text("New labels stay here until you turn on their cloud button").changed() {
+            if theme::checkbox(ui, &mut here, "Keep new labels on this PC only").on_hover_text("New labels stay here until you turn on their cloud button").changed() {
                 let saved = self.cloud().keep_new_here(here);
                 match saved {
                     Ok(()) => {

@@ -120,6 +120,11 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     ) { content() }
 }
 
+/** A text size in points, as on the PC; labels keep it in millimetres. */
+@Composable
+fun PointStepper(mm: Float, most: Int, onChange: (Float) -> Unit) =
+    Stepper((mm * 72f / 25.4f * 2).roundToInt().coerceAtLeast(3), 3..most * 2, "text size", halves = true) { onChange(it / 2f * 25.4f / 72f) }
+
 /** A − value + stepper. */
 @Composable
 fun Stepper(
@@ -127,10 +132,15 @@ fun Stepper(
     range: IntRange,
     label: String,
     suffix: String = "",
-    /** The value counts tenths of a millimetre: 22 reads and is typed as 2.2 mm. */
+    /** The value counts half points: 17 reads and is typed as 8.5 pt. */
+    halves: Boolean = false,
+    /** The value counts tenths of a millimetre: 5 reads and is typed as 0.5 mm. */
     tenths: Boolean = false,
     onChange: (Int) -> Unit,
 ) {
+    val parts = if (halves) 2 else if (tenths) 10 else 1
+    val unit = if (halves) " pt" else if (tenths) " mm" else suffix
+    fun shown(v: Int) = if (parts == 1) "$v" else num(v / parts.toFloat())
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         IconAction(com.lumevo.labelstudio.R.drawable.ic_minus, "Less $label", enabled = value > range.first) {
             onChange((value - 1).coerceIn(range))
@@ -138,27 +148,27 @@ fun Stepper(
         // Tap the number to type one (500 is a long way by plus).
         var typing by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
         Text(
-            if (tenths) "${value / 10f} mm" else "$value$suffix",
+            shown(value) + unit,
             fontWeight = FontWeight.SemiBold,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.minimumInteractiveComponentSize().widthIn(min = if (tenths) 72.dp else 52.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, pal.border, RoundedCornerShape(8.dp))
+            modifier = Modifier.minimumInteractiveComponentSize().widthIn(min = if (parts > 1) 72.dp else 52.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, pal.border, RoundedCornerShape(8.dp))
                 .clickable(onClickLabel = "Type the $label") { typing = true }.padding(vertical = 6.dp),
         )
         if (typing) {
-            var text by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(if (tenths) "${value / 10f}" else "$value") }
-            val typed = (if (tenths) text.trim().replace(',', '.').toFloatOrNull()?.let { (it * 10).roundToInt() } else text.trim().toIntOrNull())?.takeIf { it in range }
+            var text by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(shown(value)) }
+            val typed = (if (parts > 1) text.trim().replace(',', '.').toFloatOrNull()?.let { (it * parts).roundToInt() } else text.trim().toIntOrNull())?.takeIf { it in range }
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { typing = false },
                 title = { Text(label.replaceFirstChar { it.uppercase() }) },
                 text = {
                     androidx.compose.material3.OutlinedTextField(
                         text, { text = it }, singleLine = true, isError = typed == null,
-                        supportingText = { Text(if (tenths) "${range.first / 10f} – ${range.last / 10f} mm" else "${range.first} – ${range.last}") },
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = if (tenths) androidx.compose.ui.text.input.KeyboardType.Decimal else androidx.compose.ui.text.input.KeyboardType.Number),
+                        supportingText = { Text("${shown(range.first)} – ${shown(range.last)}" + if (parts > 1) unit else "") },
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = if (parts > 1) androidx.compose.ui.text.input.KeyboardType.Decimal else androidx.compose.ui.text.input.KeyboardType.Number),
                     )
                 },
-                confirmButton = { androidx.compose.material3.TextButton({ typed?.let(onChange); typing = false }, enabled = typed != null) { Text("Set") } },
-                dismissButton = { androidx.compose.material3.TextButton({ typing = false }) { Text("Cancel") } },
+                confirmButton = { androidx.compose.material3.TextButton({ typed?.let(onChange); typing = false }, enabled = typed != null) { Text(T("Set")) } },
+                dismissButton = { androidx.compose.material3.TextButton({ typing = false }) { Text(T("Cancel")) } },
             )
         }
         IconAction(com.lumevo.labelstudio.R.drawable.ic_plus, "More $label", enabled = value < range.last) {

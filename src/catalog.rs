@@ -2018,7 +2018,7 @@ pub fn entries() -> Vec<Entry> {
             let round = design.category == "round";
             out.push(Entry {
                 id: format!("{}-{}-{}", design.category, design.slug, size_text(w, h)),
-                name: design.name.to_string(),
+                name: if crate::units::other_currency().is_some() { design.name.replace("MRP declaration", "Product declaration").replace("MRP", "price") } else { design.name.to_string() },
                 category: design.category,
                 width: w,
                 height: h,
@@ -2073,6 +2073,9 @@ impl Entry {
         let mut sheet = Sheet::new(&self.name, self.width, self.height);
         (self.layout)(&mut sheet);
         let mut p = sheet.p;
+        if let Some(currency) = crate::units::other_currency() {
+            p.elements.iter_mut().for_each(|e| e.content = elsewhere(&e.content, &currency));
+        }
         p.tag = CATEGORIES
             .iter()
             .find(|c| c.id == self.category)
@@ -2083,6 +2086,27 @@ impl Entry {
         }
         p
     }
+}
+
+/// Words of a ready-made label outside India: prices in the person's own currency, and none
+/// of the declarations only Indian law asks for.
+fn elsewhere(content: &str, currency: &str) -> String {
+    let sign = if matches!(currency, "$" | "£" | "¥") { currency.to_string() } else { format!("{currency} ") };
+    content
+        .lines()
+        .filter(|l| !l.starts_with("FSSAI"))
+        .map(|l| {
+            l.replace("MRP (incl. of all taxes)", "Price")
+                .replace("MRP incl. taxes", "Tax included")
+                .replace("MRP ₹", "₹")
+                .replace("MRP", "Price")
+                .replace("Country of origin\tIndia", "Country of origin\t")
+                .replace("PIN code", "postcode")
+                .replace("₹ ", &sign)
+                .replace('₹', &sign)
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The template with this id.

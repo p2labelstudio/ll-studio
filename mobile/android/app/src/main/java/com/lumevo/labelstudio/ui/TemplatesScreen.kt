@@ -229,7 +229,7 @@ private fun CatalogPane(s: AppState) {
                 TextButton({
                     asking = false
                     sendFeedback(context, "Template request", "$what\nSize: $size")
-                }, enabled = what.isNotBlank()) { Text("Send") }
+                }, enabled = what.isNotBlank()) { Text(T("Send")) }
             },
             dismissButton = { TextButton({ asking = false }) { Text(T("Cancel")) } },
         )
@@ -280,7 +280,7 @@ private fun Card(t: Template, s: AppState) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(start = 2.dp, top = 6.dp)) {
                 Text(t.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("%.0f × %.0f mm".format(t.width, t.height), color = pal.muted, style = MaterialTheme.typography.bodySmall)
+                Text(Units.size(t.width, t.height), color = pal.muted, style = MaterialTheme.typography.bodySmall)
             }
             Box {
                 IconAction(R.drawable.ic_more, "More actions") { menu = true }
@@ -298,7 +298,7 @@ private fun Card(t: Template, s: AppState) {
                     if (s.plan.canDesign) {
                     HorizontalDivider()
                     DropdownMenuItem({ Text("Rename or tag") }, { menu = false; renaming = true }, leadingIcon = { Ic(R.drawable.ic_tag, null) })
-                    DropdownMenuItem({ Text("Duplicate") }, { menu = false; s.duplicate(t) }, leadingIcon = { Ic(R.drawable.ic_copy, null) })
+                    DropdownMenuItem({ Text(T("Duplicate")) }, { menu = false; s.duplicate(t) }, leadingIcon = { Ic(R.drawable.ic_copy, null) })
                     DropdownMenuItem({ Text(T("Delete"), color = pal.danger) }, { menu = false; deleting = true }, leadingIcon = { Ic(R.drawable.ic_trash, null, tint = pal.danger) })
                     }
                 }
@@ -318,10 +318,10 @@ private fun Card(t: Template, s: AppState) {
         var tag by remember { mutableStateOf(t.tag) }
         AlertDialog(
             onDismissRequest = { renaming = false },
-            title = { Text("Rename") },
+            title = { Text(T("Rename")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
+                    OutlinedTextField(name, { name = it }, label = { Text(T("Name")) }, singleLine = true)
                     OutlinedTextField(tag, { tag = it }, label = { Text("Tag") }, singleLine = true)
                 }
             },
@@ -406,7 +406,7 @@ fun TemplatesTab(s: AppState) {
         }
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             SegmentedButton(mine, { mine = true }, SegmentedButtonDefaults.itemShape(0, 2)) { Text("My labels (${s.templates.size})") }
-            SegmentedButton(!mine, { mine = false }, SegmentedButtonDefaults.itemShape(1, 2)) { Text("Ready-made") }
+            SegmentedButton(!mine, { mine = false }, SegmentedButtonDefaults.itemShape(1, 2)) { Text(T("Ready-made")) }
         }
         if (mine) LibraryPane(s) else CatalogPane(s)
     }

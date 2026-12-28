@@ -1442,6 +1442,17 @@ impl UreqHttp {
     }
 }
 
+/// Why a request did not get through, in words that say what to do.
+#[cfg(feature = "desktop")]
+fn unreachable_server(e: ureq::Error) -> String {
+    match e {
+        ureq::Error::Timeout(_) => "The server did not answer in time. Try again in a moment".into(),
+        ureq::Error::HostNotFound => "The server was not found. Check the internet connection".into(),
+        ureq::Error::Io(_) | ureq::Error::ConnectionFailed => "The connection was interrupted. Check the internet connection".into(),
+        other => other.to_string(),
+    }
+}
+
 #[cfg(feature = "desktop")]
 impl Http for UreqHttp {
     /// Four at a time, each on a kept connection: as many requests, in a fraction of the time.
@@ -1465,20 +1476,20 @@ impl Http for UreqHttp {
             .post(url)
             .header("Content-Type", content_type)
             .send(body)
-            .map_err(|e| e.to_string())?;
+            .map_err(unreachable_server)?;
         reply
             .body_mut()
             .with_config()
             .limit(64 * 1024 * 1024)
             .read_to_vec()
-            .map_err(|e| e.to_string())
+            .map_err(unreachable_server)
     }
 
     fn get(&self, url: &str) -> Result<Vec<u8>, String> {
         let mut reply = Self::agent(120)
             .get(url)
             .call()
-            .map_err(|e| e.to_string())?;
+            .map_err(unreachable_server)?;
         if !reply.status().is_success() {
             return Err(format!("Download failed ({})", reply.status()));
         }
@@ -1487,7 +1498,7 @@ impl Http for UreqHttp {
             .with_config()
             .limit(64 * 1024 * 1024)
             .read_to_vec()
-            .map_err(|e| e.to_string())
+            .map_err(unreachable_server)
     }
 }
 

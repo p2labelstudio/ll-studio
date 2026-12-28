@@ -89,7 +89,9 @@ import org.json.JSONObject
 import java.io.File
 import kotlin.math.roundToInt
 
-val SizePresets = listOf(50f to 25f, 50f to 30f, 50f to 50f, 50f to 75f, 50f to 15f, 40f to 30f, 60f to 40f, 100f to 100f, 100f to 150f)
+private val MmSizes = listOf(50f to 25f, 50f to 30f, 50f to 50f, 50f to 75f, 50f to 15f, 40f to 30f, 60f to 40f, 100f to 100f, 100f to 150f)
+/** Stock sold in inches: 4 × 6, 2 × 1, 3 × 2, 4 × 2 and 2.25 × 1.25. */
+private val InchSizes = listOf(101.6f to 152.4f, 50.8f to 25.4f, 76.2f to 50.8f, 101.6f to 50.8f, 57.15f to 31.75f)
 
 internal fun num(v: Float) = if (v % 1f == 0f) v.toInt().toString() else "%.1f".format(v)
 
@@ -106,7 +108,7 @@ private fun <T> Choice(options: List<Pair<T, String>>, selected: T, onSelect: (T
 private fun NumberBox(label: String, value: String, modifier: Modifier = Modifier, error: Boolean = false, onChange: (String) -> Unit) {
     OutlinedTextField(
         value,
-        { onChange(it.replace(',', '.').filter { c -> c.isDigit() || c == '.' }.take(6)) },
+        { onChange(it.replace(',', '.').filter { c -> c.isDigit() || c == '.' }.take(7)) },
         label = { Text(label) },
         singleLine = true,
         isError = error,
@@ -116,25 +118,48 @@ private fun NumberBox(label: String, value: String, modifier: Modifier = Modifie
 }
 
 /** The size part every wizard shares: width, height, presets. */
-class SizeState(w: Float = 50f, h: Float = 30f) {
-    var w by mutableStateOf(num(w))
-    var h by mutableStateOf(num(h))
-    val width get() = w.toFloatOrNull()
-    val height get() = h.toFloatOrNull()
+class SizeState(w: Float = if (Units.inches) 50.8f else 50f, h: Float = if (Units.inches) 25.4f else 30f) {
+    /** As typed, in the unit shown; [width] and [height] are millimetres. */
+    var w by mutableStateOf(Units.number(w))
+    var h by mutableStateOf(Units.number(h))
+    val width get() = Units.parse(w)
+    val height get() = Units.parse(h)
+    fun set(mmW: Float, mmH: Float) { w = Units.number(mmW); h = Units.number(mmH) }
+    private var shownIn = Units.inches
+    /** The same size again after the unit was changed. */
+    fun follow() {
+        if (shownIn == Units.inches) return
+        val k = if (Units.inches) 1f else 25.4f
+        val (a, b) = listOf(w, h).map { t -> (t.toFloatOrNull() ?: 0f) * k }
+        shownIn = Units.inches
+        set(a, b)
+    }
     val valid get() = (width ?: 0f) in 8f..310f && (height ?: 0f) in 8f..1000f
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SizeFields(size: SizeState, round: Boolean = false) {
+    LaunchedEffect(Units.inches) { size.follow() }
+    // The unit is the last word in every language.
+    fun label(mm: String) = if (Units.inches) mm.substringBeforeLast(' ') + " in" else mm
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        NumberBox(T(if (round) "Diameter mm" else "Width mm"), size.w, Modifier.weight(1f), error = (size.width ?: 0f) !in 8f..310f) { size.w = it; if (round) size.h = it }
-        if (!round) NumberBox(T("Height mm"), size.h, Modifier.weight(1f), error = (size.height ?: 0f) !in 8f..1000f) { size.h = it }
+        NumberBox(label(T(if (round) "Diameter mm" else "Width mm")), size.w, Modifier.weight(1f), error = (size.width ?: 0f) !in 8f..310f) { size.w = it; if (round) size.h = it }
+        if (!round) NumberBox(label(T("Height mm")), size.h, Modifier.weight(1f), error = (size.height ?: 0f) !in 8f..1000f) { size.h = it }
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        (if (round) listOf(20f, 25f, 30f, 40f, 50f, 60f).map { it to it } else SizePresets).forEach { (w, h) ->
-            FilterChip(size.width == w && size.height == h, { size.w = num(w); size.h = num(h) }, { Text(if (round) "⌀ ${num(w)}" else "${num(w)} × ${num(h)}") })
+        if (round) (if (Units.inches) listOf(25.4f, 38.1f, 50.8f, 76.2f) else listOf(20f, 25f, 30f, 40f, 50f, 60f)).forEach { d ->
+            FilterChip(size.width?.let { kotlin.math.abs(it - d) < 0.05f } == true, { size.set(d, d) }, { Text("⌀ ${Units.number(d)}") })
+        } else (if (Units.inches) InchSizes else MmSizes + InchSizes.take(2)).forEach { (w, h) ->
+            val on = size.width?.let { kotlin.math.abs(it - w) < 0.05f } == true && size.height?.let { kotlin.math.abs(it - h) < 0.05f } == true
+            // Stock made in inches is called by its inches, also where people use millimetres.
+            val inch = (w to h) in InchSizes
+            FilterChip(on, { size.set(w, h) }, { Text(if (inch && !Units.inches) "${num(w / 25.4f)} × ${num(h / 25.4f)} in" else Units.size(w, h).substringBeforeLast(' ')) })
         }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(T("Lengths in"), Modifier.weight(1f), color = pal.muted, style = MaterialTheme.typography.bodySmall)
+        UnitChips()
     }
 }
 
@@ -154,7 +179,7 @@ private fun StockPreview(w: Float, h: Float, round: Boolean, columns: Int, gap: 
             }
         }
         Text(
-            if (columns > 1) "$columns × ${num(w)} + ${columns - 1} × ${num(gap)} = ${num(w * columns + gap * (columns - 1))} mm wide" else if (round) "⌀ ${num(w)} mm" else "${num(w)} × ${num(h)} mm",
+            if (columns > 1) "$columns × ${Units.number(w)} + ${columns - 1} × ${Units.number(gap)} = ${Units.length(w * columns + gap * (columns - 1))} wide" else if (round) "⌀ ${Units.length(w)}" else Units.size(w, h),
             color = pal.muted,
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier.padding(top = 8.dp),
@@ -170,18 +195,19 @@ fun NewLabelScreen(s: AppState) {
     var round by remember { mutableStateOf(false) }
     var across by remember { mutableStateOf(false) }
     var columns by remember { mutableIntStateOf(2) }
-    var gap by remember { mutableStateOf("3") }
+    var gap by remember(Units.inches) { mutableStateOf(Units.number(3f)) }
+    val gapMm = Units.parse(gap) ?: 0f
     var name by remember { mutableStateOf("") }
     var count by remember { mutableStateOf("10") }
     var withBarcode by remember { mutableStateOf(true) }
     var each by remember { mutableStateOf(true) }
     val cols = if (across && !round) columns else 1
     val limit = s.printer?.headWidthMm?.takeIf { it > 0 }
-    val total = (size.width ?: 0f) * cols + (gap.toFloatOrNull() ?: 0f) * (cols - 1)
+    val total = (size.width ?: 0f) * cols + gapMm * (cols - 1)
     Column(Modifier.fillMaxSize().background(pal.raised)) {
         TopBar(if (serial) T("Serial labels") else T("New label"), s::back)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            StockPreview(size.width ?: 50f, (if (round) size.width else size.height) ?: 30f, round, cols, gap.toFloatOrNull() ?: 0f)
+            StockPreview(size.width ?: 50f, (if (round) size.width else size.height) ?: 30f, round, cols, gapMm)
             SectionTitle("Shape")
             Choice(listOf(false to T("Rectangle"), true to T("Circle")), round) { round = it; if (it) size.h = size.w }
             SectionTitle("Size of one label")
@@ -196,10 +222,10 @@ fun NewLabelScreen(s: AppState) {
                 }
                 if (across) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Columns", Modifier.weight(1f))
+                        Text(T("Columns"), Modifier.weight(1f))
                         Stepper(columns, 2..6, "columns") { columns = it }
                     }
-                    NumberBox("Gap between them (mm)", gap, Modifier.fillMaxWidth()) { gap = it }
+                    NumberBox("Gap between them (${Units.suffix})", gap, Modifier.fillMaxWidth()) { gap = it }
                     SectionTitle("How do you want to edit them?")
                     listOf(
                         Triple(true, "Edit each label separately", "Design one label at a time, swapping between them. Each can be different."),
@@ -230,13 +256,13 @@ fun NewLabelScreen(s: AppState) {
             SectionTitle("Name")
             OutlinedTextField(name, { name = it.take(60) }, placeholder = { Text(if (serial) "Serial labels" else "New label") }, singleLine = true, modifier = Modifier.fillMaxWidth(), supportingText = { Text("Only to find it again. It is never printed.") })
             if (limit != null && total > limit + 0.5f) {
-                Text("Wider than ${s.printer?.name} prints (${num(limit)} mm): the edges will be cut off.", color = pal.warning, style = MaterialTheme.typography.bodySmall)
+                Text("Wider than ${s.printer?.name} prints (${Units.length(limit)}): the edges will be cut off.", color = pal.warning, style = MaterialTheme.typography.bodySmall)
             }
         }
         val ready = size.valid && (!serial || (count.toIntOrNull() ?: 0) in 1..5000)
         val create = {
                 val args = JSONObject().put("width", size.width!!.toDouble()).put("height", (if (round) size.width!! else size.height!!).toDouble())
-                    .put("round", round).put("columns", cols).put("gap_x", (gap.toFloatOrNull() ?: 0f).toDouble())
+                    .put("round", round).put("columns", cols).put("gap_x", gapMm.toDouble())
                     .put("edit_each", cols > 1 && each)
                     .put("name", name.trim().ifEmpty { if (serial) "Serial labels" else "New label" })
                 if (serial) args.put("series", count.toIntOrNull()?.coerceIn(1, 5000) ?: 10)
@@ -356,7 +382,7 @@ fun ExcelScreen(s: AppState) {
                 }
                 SectionTitle("Print as a barcode")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(barcode.isEmpty(), { barcode = "" }, { Text("None") })
+                    FilterChip(barcode.isEmpty(), { barcode = "" }, { Text(T("None")) })
                     headers.filter { it in chosen && it != copies }.forEach { h -> FilterChip(barcode == h, { barcode = if (barcode == h) "" else h }, { Text(h) }) }
                 }
                 SectionTitle("Label size")
@@ -412,7 +438,7 @@ fun ImagePrintScreen(s: AppState) {
                 BitmapFactory.decodeFile(f.path, o)
             }
             // A label shaped like the picture wastes the least.
-            bitmap?.let { b -> size.h = num((size.width!! * b.height / b.width).roundToInt().toFloat().coerceIn(10f, 300f)) }
+            bitmap?.let { b -> size.width?.let { w -> size.set(w, (w * b.height / b.width).roundToInt().toFloat().coerceIn(10f, 300f)) } }
         }.onFailure { s.say(it.message ?: "Could not open the picture", true) }
     }
     Column(Modifier.fillMaxSize().background(pal.raised)) {
@@ -442,7 +468,7 @@ fun ImagePrintScreen(s: AppState) {
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp).height(52.dp),
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill),
-        ) { Text("Preview and print", fontWeight = FontWeight.SemiBold) }
+        ) { Text(T("Preview and print"), fontWeight = FontWeight.SemiBold) }
     }
 }
 
@@ -501,7 +527,7 @@ private class Ink(bitmap: Bitmap) {
     }
 }
 
-private val Platforms = listOf("amazon" to "Amazon", "flipkart" to "Flipkart", "meesho" to "Meesho", "other" to "Other")
+private val Platforms get() = listOfNotNull("amazon" to "Amazon", ("flipkart" to "Flipkart").takeIf { Units.india }, ("meesho" to "Meesho").takeIf { Units.india }, "other" to "Other")
 
 /** Prints a PDF page, or the shipping label cut from a marketplace PDF, on a label. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -509,7 +535,7 @@ private val Platforms = listOf("amazon" to "Amazon", "flipkart" to "Flipkart", "
 fun PdfScreen(s: AppState) {
     val context = LocalContext.current
     val shipping = s.shipping
-    val size = remember { SizeState(100f, 150f) }
+    val size = remember { if (Units.inches) SizeState(101.6f, 152.4f) else SizeState(100f, 150f) }
     var renderer by remember { mutableStateOf<PdfRenderer?>(null) }
     var name by remember { mutableStateOf("PDF") }
     var pages by remember { mutableIntStateOf(0) }
@@ -785,7 +811,7 @@ private fun WatermarkDialog(start: Watermark, onPicture: () -> Unit, onDone: (Wa
                         }
                     }
                 }
-                Text("Size", color = pal.muted, style = MaterialTheme.typography.bodySmall)
+                Text(T("Size"), color = pal.muted, style = MaterialTheme.typography.bodySmall)
                 Slider(m.size, { m = m.copy(size = it) }, valueRange = 0.1f..0.9f)
                 Text("Strength ${(m.opacity * 100).roundToInt()}%", color = pal.muted, style = MaterialTheme.typography.bodySmall)
                 Slider(m.opacity, { m = m.copy(opacity = it) }, valueRange = 0.1f..1f)
@@ -795,7 +821,7 @@ private fun WatermarkDialog(start: Watermark, onPicture: () -> Unit, onDone: (Wa
                 Text("A thermal printer prints black only: a light watermark prints as fine dots in Halftone, and fades away in B & W below about 50%.", color = pal.muted, style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { TextButton({ onDone(m) }, enabled = m.active) { Text("Use") } },
+        confirmButton = { TextButton({ onDone(m) }, enabled = m.active) { Text(T("Use")) } },
         dismissButton = { TextButton(onDismiss) { Text(T("Cancel")) } },
     )
 }

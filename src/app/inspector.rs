@@ -18,19 +18,75 @@ pub struct Inspector {
 
 const PT_PER_MM: f32 = 72. / 25.4;
 
+/// How a date can look, each shown as today would print.
+const DATES: [&str; 10] = ["%d.%m.%Y", "%d/%m/%Y", "%m/%d/%Y", "%Y-%m-%d", "%d %b %Y", "%b %Y", "%d/%m/%y", "%A", "%H:%M", "%d/%m/%Y %H:%M"];
+
+fn date_formats(ui: &mut egui::Ui, doc: &mut Document, i: usize, now: &str) {
+    ui.horizontal_wrapped(|ui| {
+        for format in DATES {
+            let shown = crate::clock::now().format(format).to_string();
+            if ui.selectable_label(now == format, shown).on_hover_text("The date or time of printing, written like this").clicked() {
+                doc.edit().elements[i].content = format.into();
+            }
+        }
+    });
+}
+
+/// A serial number: where it starts, how it goes on, and what stands around it.
+fn serial_section(ui: &mut egui::Ui, doc: &mut Document, i: usize, now: &crate::data::Counter) {
+    let pal = theme::palette(ui.ctx());
+    let mut c = now.clone();
+    const KINDS: [(&str, &str, &str); 6] = [
+        ("n", "Numbers: 1, 2, 3", "001"),
+        ("d", "Decimals: 0.5, 1.0", "0.5"),
+        ("a", "Letters: A … Z, AA", "A"),
+        ("m", "Letters and digits: 00A", "00A"),
+        ("x", "Hex: 9, A … F, 10", "1"),
+        ("c", "Your own characters", "a"),
+    ];
+    row(ui, "Counts", |ui| {
+        let shown = KINDS.iter().find(|(k, ..)| *k == c.kind).map_or("Numbers", |(_, name, _)| name);
+        egui::ComboBox::from_id_salt("serial-kind").selected_text(shown).width(ui.available_width()).show_ui(ui, |ui| {
+            for (kind, name, first) in KINDS {
+                if ui.selectable_label(c.kind == kind, name).clicked() && c.kind != kind {
+                    (c.kind, c.first) = (kind.into(), first.into());
+                    c.step = if kind == "d" { "0.5" } else { "1" }.into();
+                    if kind == "c" && c.chars.chars().count() < 2 {
+                        c.chars = "abc".into();
+                    }
+                }
+            }
+        });
+    });
+    let text = |ui: &mut egui::Ui, value: &mut String, most: usize| ui.add(egui::TextEdit::singleline(value).char_limit(most).desired_width(f32::INFINITY));
+    row(ui, "Starts at", |ui| text(ui, &mut c.first, 20)).on_hover_text("The first label. 001 keeps three digits");
+    row(ui, "Goes up by", |ui| text(ui, &mut c.step, 8)).on_hover_text("-1 counts down");
+    if c.kind == "c" {
+        row(ui, "Characters", |ui| text(ui, &mut c.chars, 40)).on_hover_text("In the order they count");
+        c.chars.retain(|ch| !matches!(ch, ',' | '}' | '{'));
+    }
+    row(ui, "Before it", |ui| text(ui, &mut c.before, 60));
+    row(ui, "After it", |ui| text(ui, &mut c.after, 60));
+    row(ui, "Digits", |ui| {
+        ui.add(egui::DragValue::new(&mut c.width).range(0..=20).speed(0.1)).on_hover_text("At least this many: 3 turns 7 into 007. 0 leaves the number as it is");
+    });
+    c.first.retain(|ch| !matches!(ch, ',' | '}' | '{'));
+    c.step.retain(|ch| !matches!(ch, ',' | '}' | '{'));
+    let next: Vec<String> = (0..3).filter_map(|n| crate::data::resolve_template(&c.content(), None, n).ok()).collect();
+    if next.len() == 3 {
+        ui.label(RichText::new(format!("{} … Set how many under Print › Labels", next.join(", "))).small().color(pal.muted));
+    }
+    if c != *now {
+        doc.edit().elements[i].content = c.content();
+    }
+}
+
 fn mm_field(
     ui: &mut egui::Ui,
     value: &mut f32,
     range: std::ops::RangeInclusive<f32>,
 ) -> egui::Response {
-    ui.add_sized(
-        [86., 28.],
-        DragValue::new(value)
-            .range(range)
-            .speed(0.1)
-            .max_decimals(2)
-            .suffix(" mm"),
-    )
+    ui.add_sized([86., 28.], theme::length_value(value, range))
 }
 
 impl Inspector {
@@ -94,7 +150,11 @@ impl Inspector {
             }
         });
 
-        section(ui, "Size");
+        ui.horizontal(|ui| {
+            section(ui, "Size");
+            ui.add_space(12.);
+            theme::unit_switch(ui);
+        });
         let (w, h) = (doc.project.width, doc.project.height);
         let current = PRESETS
             .iter()
@@ -164,8 +224,7 @@ impl Inspector {
             row(ui, "Gap Y", |ui| {
                 changed |= mm_field(ui, &mut grid.gap_y, 0.0..=50.).changed()
             });
-            changed |= ui
-                .checkbox(&mut grid.show_guides, "Show section guides")
+            changed |= theme::checkbox(ui, &mut grid.show_guides, "Show section guides")
                 .on_hover_text("Outline each label of a multi-up row in the editor")
                 .changed();
             if ui
@@ -448,8 +507,7 @@ impl Inspector {
         let printable = selection.iter().all(|i| doc.project.elements[*i].printable);
         let visible = selection.iter().all(|i| doc.project.elements[*i].visible);
         let (mut p, mut v) = (printable, visible);
-        if ui
-            .checkbox(&mut p, "Print this object")
+        if theme::checkbox(ui, &mut p, "Print this object")
             .on_hover_text("Unticked objects show in the editor only")
             .changed()
         {
@@ -458,8 +516,7 @@ impl Inspector {
                 proj.elements[*i].printable = p;
             }
         }
-        if ui
-            .checkbox(&mut v, "Visible")
+        if theme::checkbox(ui, &mut v, "Visible")
             .on_hover_text("Hidden objects neither show nor print")
             .changed()
         {
@@ -520,7 +577,7 @@ impl Inspector {
                     .on_hover_text("Separate light and dark more strongly")
             });
             ui.horizontal(|ui| {
-                ui.checkbox(&mut look.invert, "Invert")
+                theme::checkbox(ui, &mut look.invert, "Invert")
                     .on_hover_text("Swap black and white");
                 if ui
                     .small_button("Reset")
@@ -550,7 +607,7 @@ impl Inspector {
             ui,
             match e.kind {
                 Kind::Image | Kind::Logo => "Image",
-                Kind::Time => "Date / time format",
+                Kind::Time => "Date or time of printing",
                 Kind::Table => "Cells (Tab between columns)",
                 _ => "Content",
             },
@@ -601,6 +658,25 @@ impl Inspector {
         }
         let mut content = e.content.clone();
         let multiline = matches!(e.kind, Kind::Text | Kind::Table);
+        // A date and a serial number have controls; the code behind them is there for who wants it.
+        let counter = crate::data::Counter::find(&content).filter(|_| e.kind != Kind::Time && e.kind != Kind::Table);
+        if e.kind == Kind::Time {
+            date_formats(ui, doc, i, &content);
+        } else if let Some(counter) = &counter {
+            serial_section(ui, doc, i, counter);
+        }
+        if e.kind == Kind::Time || counter.is_some() {
+            egui::CollapsingHeader::new(RichText::new(if e.kind == Kind::Time { "Another format" } else { "As text with its code" }).small().color(pal.muted)).id_salt("raw").show(ui, |ui| {
+                if ui.add(egui::TextEdit::singleline(&mut content).desired_width(f32::INFINITY).font(egui::TextStyle::Monospace)).changed() {
+                    doc.edit().elements[i].content = content.clone();
+                }
+                ui.label(RichText::new(if e.kind == Kind::Time { "%d day, %m month, %Y year, %b month name, %A weekday, %H:%M time" } else { "{{count:kind,start,step,digits}}" }).small().color(pal.muted));
+            });
+            self.focus_content = false;
+            if e.kind == Kind::Time {
+                return;
+            }
+        } else {
         let editor = if multiline {
             egui::TextEdit::multiline(&mut content).desired_rows(3)
         } else {
@@ -624,20 +700,6 @@ impl Inspector {
         if r.changed() {
             doc.edit().elements[i].content = content.clone();
         }
-        if e.kind == Kind::Time {
-            ui.horizontal_wrapped(|ui| {
-                for (label, fmt) in [
-                    ("31.12.2026", "%d.%m.%Y"),
-                    ("2026-12-31", "%Y-%m-%d"),
-                    ("12/31/2026", "%m/%d/%Y"),
-                    ("14:30", "%H:%M"),
-                    ("Dec 2026", "%b %Y"),
-                ] {
-                    if ui.small_button(label).clicked() {
-                        doc.edit().elements[i].content = fmt.into();
-                    }
-                }
-            });
         }
         // Data fields.
         let headers: Vec<String> = doc
@@ -649,10 +711,10 @@ impl Inspector {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4., 4.);
             ui.small(RichText::new("Insert").color(pal.muted));
-            let mut insert = |ui: &mut egui::Ui, label: &str, token: String| {
+            let mut insert = |ui: &mut egui::Ui, label: &str, token: String, tip: &str| {
                 if ui
                     .small_button(label)
-                    .on_hover_text(format!("Insert {token}"))
+                    .on_hover_text(tip)
                     .clicked()
                 {
                     let el = &mut doc.edit().elements[i];
@@ -668,13 +730,16 @@ impl Inspector {
                 }
             };
             for h in &headers {
-                insert(ui, h, format!("{{{{{h}}}}}"));
+                insert(ui, h, format!("{{{{{h}}}}}"), "This column of your data: another value on each label");
             }
-            insert(ui, "Label #", "{{#}}".into());
-            insert(ui, "Serial", "{{serial:0001}}".into());
-            insert(ui, "Today", "{{date}}".into());
-            insert(ui, "Expiry +30d", "{{date+30d}}".into());
-            insert(ui, "Ask at print", "{{ask:Batch}}".into());
+            insert(ui, "Label #", "{{#}}".into(), "The number of the label: 1, 2, 3…");
+            if counter.is_none() {
+                insert(ui, "Serial", "{{count:n,001}}".into(), "A number that counts up: 001, 002, 003… Set its start, step and digits here");
+            }
+            let day = if crate::units::inches() { "%m/%d/%Y" } else { "%d.%m.%Y" };
+            insert(ui, "Today", format!("{{{{date:{day}}}}}"), "The day the label is printed");
+            insert(ui, "Expiry +30d", format!("{{{{date+30d:{day}}}}}"), "30 days after printing. Change 30d to 6m for months or 1y for a year");
+            insert(ui, "Ask at print", "{{ask:Batch}}".into(), "Typed when you print, the same on every label. Change “Batch” to the question");
         });
         if let Err(err) =
             crate::data::resolve_template(&e.content, doc.project.data.as_deref(), 0)
@@ -683,12 +748,6 @@ impl Inspector {
         } else if let Some(letters) = crate::render::resolved_content(&doc.project, &e, 0).ok().flatten().and_then(|text| crate::render::letters_problem(&e, &text, font)) {
             ui.colored_label(pal.warning, letters);
         }
-        ui.small(
-            RichText::new(
-                "Fields: {{Column}} · {{#}} · {{serial:0001/1}} · {{date+90d:%d.%m.%Y}} · {{time}} · {{ask:Batch=A1}}",
-            )
-            .color(pal.muted),
-        );
     }
 
     fn kind_sections(
@@ -758,8 +817,7 @@ impl Inspector {
                     }
                 });
                 let mut fit = e.style.fit;
-                if ui
-                    .checkbox(&mut fit, "Shrink long lines to fit")
+                if theme::checkbox(ui, &mut fit, "Shrink long lines to fit")
                     .on_hover_text("Narrow the text instead of letting it overflow the box")
                     .changed()
                 {
@@ -822,7 +880,7 @@ impl Inspector {
                 });
                 if !e.barcode_format.is_2d() {
                     let mut hr = e.human_readable;
-                    if ui.checkbox(&mut hr, "Show readable text").changed() {
+                    if theme::checkbox(ui, &mut hr, "Show readable text").changed() {
                         for_each(doc, selection, |el| el.human_readable = hr);
                     }
                     if let Some(modules) =
@@ -927,7 +985,7 @@ impl Inspector {
                     }
                 });
                 let mut hr = e.human_readable;
-                if ui.checkbox(&mut hr, "Show readable text").changed() {
+                if theme::checkbox(ui, &mut hr, "Show readable text").changed() {
                     for_each(doc, selection, |el| el.human_readable = hr);
                 }
             }
@@ -976,8 +1034,7 @@ impl Inspector {
                 });
                 stroke_row(ui, doc, selection, &e);
                 let mut fill = e.fill;
-                if ui
-                    .checkbox(&mut fill, "Filled")
+                if theme::checkbox(ui, &mut fill, "Filled")
                     .on_hover_text("Fill the shape with black")
                     .changed()
                 {
@@ -1143,7 +1200,7 @@ impl Inspector {
                         for s in ["WPA", "WEP", "None"] {
                             ui.selectable_value(security, s.to_string(), s);
                         }
-                        ui.checkbox(hidden, "Hidden");
+                        theme::checkbox(ui, hidden, "Hidden");
                     });
                 }
                 Q::Contact { name, company, phone, email, website, address } => {

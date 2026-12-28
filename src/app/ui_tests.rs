@@ -1655,6 +1655,69 @@ mod audit_2026_12 {
         assert!(h.query_by_label("Name this label").is_none() && !h.state().doc.is_dirty());
     }
 
+    /// Labels from a spreadsheet: the window guesses the barcode and the quantity.
+    #[test]
+    fn a_spreadsheet_becomes_labels_in_one_window() {
+        let _gpu = gpu();
+        let path = std::env::temp_dir().join(format!("ll-sheet-{}.csv", std::process::id()));
+        std::fs::write(&path, "Product,SKU,Price,Qty\nHoney,HN-0042,4.50,2\nJam,JM-0007,3.20,1\n").unwrap();
+        let mut h = printing(Project::default());
+        h.state_mut().start_sheet(path.clone());
+        h.run_steps(4);
+        assert!(h.query_by_label("Labels from a spreadsheet").is_some());
+        shot(&mut h, "30-from-sheet");
+        h.get_by_label("Make the labels").click();
+        h.run_steps(6);
+        let p = &h.state().doc.project;
+        assert_eq!((p.copies_column.as_deref(), p.data.as_ref().unwrap().count(), p.elements.len()), (Some("Qty"), 2, 3));
+        assert!(p.elements.iter().any(|e| e.kind == Kind::Barcode && e.content == "{{SKU}}"));
+        shot(&mut h, "31-from-sheet-made");
+        h.state_mut().tab = RightTab::Print;
+        h.run_steps(6);
+        assert!(h.query_by_label_contains("Print 3 labels").is_some());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn serial_numbers_and_dates_need_no_code() {
+        let _gpu = gpu();
+        let mut date = Element::new(Kind::Time, "%d.%m.%Y", 3., 20., 40., 8.);
+        date.font_mm = 5.;
+        let mut serial = Element::new(Kind::Text, "SN {{count:n,001}}", 3., 3., 40., 8.);
+        serial.font_mm = 5.;
+        let mut h = printing(Project { width: 60., height: 40., elements: vec![serial, date], ..Default::default() });
+        h.state_mut().tab = RightTab::Properties;
+        h.state_mut().selection = Selection::from([0]);
+        h.run_steps(5);
+        assert!(h.query_by_label_contains("SN 001, SN 002, SN 003").is_some());
+        shot(&mut h, "32-serial-section");
+        h.state_mut().selection = Selection::from([1]);
+        h.run_steps(5);
+        assert!(h.query_all_by_label_contains("%d.%m").next().is_none(), "no code in sight");
+        shot(&mut h, "33-date-section");
+    }
+
+    #[test]
+    fn help_and_inches() {
+        let _gpu = gpu();
+        let mut h = printing(Project { width: 101.6, height: 152.4, elements: vec![Element::new(Kind::Text, "Ship to", 5., 5., 50., 10.)], ..Default::default() });
+        h.press_key(Key::F1);
+        h.run_steps(4);
+        assert!(h.query_by_label("Your first label").is_some());
+        shot(&mut h, "34-help");
+        h.press_key(Key::Escape);
+        h.run_steps(2);
+        assert!(!h.state().help.open);
+        crate::units::use_inches(true);
+        h.state_mut().tab = RightTab::Properties;
+        h.state_mut().selection = Selection::from([0]);
+        h.run_steps(5);
+        let shown = h.query_all_by_label_contains("4 × 6 in").next().is_some();
+        shot(&mut h, "35-inches");
+        crate::units::use_inches(false);
+        assert!(shown);
+    }
+
     #[test]
     fn new_objects_do_not_cover_the_others() {
         let _gpu = gpu();

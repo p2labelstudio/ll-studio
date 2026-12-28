@@ -164,6 +164,12 @@ fun SettingsTab(s: AppState) {
                     }
                 }
             }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Ic(R.drawable.ic_ruler, null, tint = pal.accent)
+                Spacer(Modifier.width(14.dp))
+                Text(T("Lengths in"), Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                UnitChips()
+            }
             ChoiceRow(R.drawable.ic_key, "App permissions", "Bluetooth, nearby devices", trailing = { Chevron() }) {
                 context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
@@ -193,7 +199,7 @@ fun SettingsTab(s: AppState) {
             onDismissRequest = { feedback = false },
             title = { Text("Suggestions and problems") },
             text = { OutlinedTextField(text, { text = it.take(2000) }, placeholder = { Text("What should we add or fix?") }, minLines = 4) },
-            confirmButton = { TextButton({ feedback = false; sendFeedback(context, "Feedback", text) }, enabled = text.isNotBlank()) { Text("Send") } },
+            confirmButton = { TextButton({ feedback = false; sendFeedback(context, "Feedback", text) }, enabled = text.isNotBlank()) { Text(T("Send")) } },
             dismissButton = { TextButton({ feedback = false }) { Text(T("Cancel")) } },
         )
     }
@@ -223,7 +229,7 @@ fun AccountScreen(s: AppState, gate: Boolean = false) {
                 Text(if (s.plan.source == "trial") s.plan.title else "${s.plan.name} plan", color = pal.accent, fontWeight = FontWeight.Medium, modifier = Modifier.clickable { s.screen = Screen.Plan })
                 Text(if (s.syncing) "Syncing…" else "Last synced ${ago(s.lastSync)}", color = pal.muted)
                 Button({ s.sync() }, enabled = !s.syncing, colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill), modifier = Modifier.fillMaxWidth()) {
-                    Ic(R.drawable.ic_refresh, null, tint = Color.White); Spacer(Modifier.width(8.dp)); Text("Sync now")
+                    Ic(R.drawable.ic_refresh, null, tint = Color.White); Spacer(Modifier.width(8.dp)); Text(T("Sync now"))
                 }
                 Panel(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -259,7 +265,7 @@ fun AccountScreen(s: AppState, gate: Boolean = false) {
                 if (!changing) TextButton({ changing = true }) { Text("Change password") }
                 else {
                     OutlinedTextField(current, { current = it }, label = { Text("Current password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(password, { password = it }, label = { Text("New password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), supportingText = { Text("At least 8 characters") }, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(password, { password = it }, label = { Text("New password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), supportingText = { Text(T("At least 8 characters")) }, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button({ s.changePassword(current, password) { ok -> if (ok) { changing = false; current = ""; password = "" } } }, enabled = current.isNotEmpty() && password.length >= 8) { Text("Change") }
                         TextButton({ changing = false; current = ""; password = "" }) { Text(T("Cancel")) }
@@ -353,7 +359,7 @@ fun DataFilesScreen(s: AppState) {
                                 color = pal.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        if (open != null) TextButton({ s.attachDataFile(body); s.back() }) { Text("Use") }
+                        if (open != null) TextButton({ s.attachDataFile(body); s.back() }) { Text(T("Use")) }
                         IconAction(R.drawable.ic_trash, "Remove from the list", tint = pal.danger) { s.removeDataFile(id) }
                     }
                     HorizontalDivider(color = pal.border)
@@ -416,7 +422,7 @@ fun WidgetsScreen(s: AppState) {
             Text("Put LL Studio shortcuts on your phone’s home screen, so a job is one tap away.", color = pal.muted)
             listOf(
                 Triple(com.lumevo.labelstudio.widget.ToolsWidget::class.java, "LL Studio tools", "New label, PDF, Shipping, Excel and Serial labels"),
-                Triple(com.lumevo.labelstudio.widget.ShippingWidget::class.java, "Shipping labels", "Amazon, Flipkart and Meesho"),
+                Triple(com.lumevo.labelstudio.widget.ShippingWidget::class.java, "Shipping labels", if (Units.india) "Amazon, Flipkart and Meesho" else "Amazon and other shops"),
             ).forEach { (provider, title, hint) ->
                 Panel(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp)) {
@@ -487,7 +493,7 @@ fun SignInForm(s: AppState, gate: Boolean, modifier: Modifier = Modifier) {
                 Spacer(Modifier.height(4.dp))
 
                 if (resetting > 0) {
-                    OutlinedTextField(email, { email = it.trim() }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = field)
+                    OutlinedTextField(email, { email = it.trim() }, label = { Text(T("Email")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = field)
                     if (resetting == 1) {
                         Button(
                             { scope.launch { if (s.requestReset(email)) { resetting = 2; s.say("If the address has an account, a code is on its way. It works for 30 minutes.") } } },
@@ -495,7 +501,7 @@ fun SignInForm(s: AppState, gate: Boolean, modifier: Modifier = Modifier) {
                         ) { Text("Email me a code", fontWeight = FontWeight.SemiBold) }
                     } else {
                         OutlinedTextField(code, { code = it.trim() }, label = { Text("Code from the email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = field)
-                        OutlinedTextField(password, { password = it }, label = { Text("New password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), supportingText = { Text("At least 8 characters") }, modifier = field)
+                        OutlinedTextField(password, { password = it }, label = { Text("New password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), supportingText = { Text(T("At least 8 characters")) }, modifier = field)
                         Button(
                             { s.resetPassword(email, code, password) { ok -> if (ok) { resetting = 0; code = ""; password = "" } } },
                             enabled = code.length >= 6 && password.length >= 8 && !s.syncing, colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill), modifier = field.height(50.dp),
@@ -512,11 +518,11 @@ fun SignInForm(s: AppState, gate: Boolean, modifier: Modifier = Modifier) {
                         )
                     }
                     if (creating) {
-                        OutlinedTextField(name, { name = it }, label = { Text("Your name") }, singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words), modifier = field)
+                        OutlinedTextField(name, { name = it }, label = { Text(T("Your name")) }, singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words), modifier = field)
                     }
-                    OutlinedTextField(email, { email = it.trim() }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = field)
+                    OutlinedTextField(email, { email = it.trim() }, label = { Text(T("Email")) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = field)
                     OutlinedTextField(
-                        password, { password = it }, label = { Text("Password") }, singleLine = true,
+                        password, { password = it }, label = { Text(T("Password")) }, singleLine = true,
                         visualTransformation = if (showPassword) androidx.compose.ui.text.input.VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = field,
                         trailingIcon = {
@@ -524,10 +530,10 @@ fun SignInForm(s: AppState, gate: Boolean, modifier: Modifier = Modifier) {
                                 Ic(if (showPassword) R.drawable.ic_eye_off else R.drawable.ic_eye, if (showPassword) "Hide password" else "Show password", tint = pal.muted)
                             }
                         },
-                        supportingText = if (creating) ({ Text("At least 8 characters") }) else null,
+                        supportingText = if (creating) ({ Text(T("At least 8 characters")) }) else null,
                     )
                     if (creating) {
-                        OutlinedTextField(company, { company = it }, label = { Text("Company (optional)") }, singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words), modifier = field)
+                        OutlinedTextField(company, { company = it }, label = { Text(T("Company (optional)")) }, singleLine = true, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words), modifier = field)
                     }
                     Button(
                         {
@@ -568,7 +574,7 @@ fun SignInForm(s: AppState, gate: Boolean, modifier: Modifier = Modifier) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         val edge = PaddingValues(horizontal = 0.dp)
                         TextButton({ creating = !creating }, contentPadding = edge) { Text(if (creating) "I have an account" else "Create account") }
-                        if (!creating) TextButton({ resetting = 1 }, contentPadding = edge) { Text("Forgot password?") }
+                        if (!creating) TextButton({ resetting = 1 }, contentPadding = edge) { Text(T("Forgot password?")) }
                     }
                     if (!own) com.lumevo.labelstudio.edition.current.SignInExtras(s, email)
                 }

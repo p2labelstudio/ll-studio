@@ -193,6 +193,7 @@ impl Ink {
 
 /// How an object is called in a warning: its name, else what it says.
 fn called(e: &Element, content: &str) -> String {
+    let content = if e.kind == Kind::Time { crate::clock::now().format(content).to_string() } else { content.to_string() };
     let words: String = content.lines().next().unwrap_or("").chars().take(24).collect();
     if !e.name.is_empty() {
         format!("“{}”", e.name)
@@ -250,6 +251,20 @@ fn cut_by_its_box(e: &Element, content: &str, font: &LabelFont, dpi: f32) -> boo
     rows(&plain) + 2 < room
 }
 
+/// How much of its natural width a shrinking text keeps, when that is so little that it is
+/// hard to read.
+fn squeezed(e: &Element, content: &str, font: &LabelFont) -> Option<f32> {
+    if e.kind != Kind::Text || !e.style.fit {
+        return None;
+    }
+    let width = if matches!(e.rotation % 360, 90 | 270) { e.height } else { e.width } - if e.style.inverse { e.font_mm * 0.5 } else { 0. };
+    let parts: Vec<&str> = if e.style.wrap { content.split_whitespace().collect() } else { content.lines().collect() };
+    let widest = parts.iter().map(|p| render::measure_text(p, &e.style, e.font_mm, None, font).0).fold(0f32, f32::max);
+    // What is left counts with the width the letters were set to.
+    let left = width / widest.max(0.01);
+    (left < 1. && left * e.style.width_scale.min(1.) < 0.55).then_some(left)
+}
+
 /// The clear space a code needs before its first bar and after its last, in bars' widths.
 fn quiet_zone(format: &BarcodeFormat) -> (f32, f32) {
     match format {
@@ -300,11 +315,13 @@ pub fn check(project: &Project, row: usize, font: &LabelFont, printing: Printing
         // The shift set for the label or the printer can push it off the paper as well.
         let shifted = past(&GridCell { x: 0., y: 0., width: project.width, height: project.height }, calibration.x, calibration.y);
         if words && over > 0.4 {
-            warn(format!("{whole} runs {over:.1} mm off the label"));
+            warn(format!("{whole} runs {} off the label", crate::units::about(over)));
         } else if words && shifted > 0.4 {
-            warn(format!("{whole} loses {shifted:.1} mm to the print position. Set it back or move the object"));
+            warn(format!("{whole} loses {} to the print position. Set it back or move the object", crate::units::about(shifted)));
         } else if cut_by_its_box(e, &content, font, dpi) {
             warn(format!("{name} is cut off: its box is too small for the words"));
+        } else if let Some(left) = squeezed(e, &content, font) {
+            warn(format!("{name} is squeezed to {:.0}% of its width and hard to read. Make its box wider or the letters smaller", left * 100.));
         }
         // The number printed under a code may be wider than its bars, and may stand anywhere.
         let bars = (e.human_readable && matches!(e.kind, Kind::Barcode | Kind::Qr))
@@ -360,7 +377,7 @@ pub fn check(project: &Project, row: usize, font: &LabelFont, printing: Printing
         // Half a dot is lost when bars become whole dots.
         let short = room.iter().zip(free).filter(|(room, free)| **room > 0. && free + 0.07 < **room).map(|(room, _)| *room).fold(0f32, f32::max);
         if short > 0. {
-            warn(format!("The {kind} {name} is too close to the edge to scan well. Leave {short:.1} mm, or make it smaller"));
+            warn(format!("The {kind} {name} is too close to the edge to scan well. Leave {}, or make it smaller", crate::units::about(short)));
         }
         let near = inks.iter().filter(|o| o.index != ink.index).find(|o| {
             let room = room.map(|r| (r - 0.07).max(0.));
@@ -462,13 +479,14 @@ mod tests {
             ("one line", text("Best before 31/03/2027", 14., 6., |_| {})),
             ("too many lines", text("Flour, water, salt, yeast, butter, sugar and milk", 20., 6., |e| e.style.wrap = true)),
             ("a long word", text("Preservatives", 10., 20., |e| e.style.wrap = true)),
+            ("squeezed", text("Best before 31/03/2027", 14., 6., |e| e.style.fit = true)),
             ("a date", text("%A, %d %B %Y", 14., 6., |e| e.kind = Kind::Time)),
             ("turned", text("Best before 31/03/2027", 6., 20., |e| e.rotation = 90)),
         ] {
-            assert!(found.len() == 1 && found[0].contains("cut off"), "{what}: {found:?}");
+            assert!(found.len() == 1 && (found[0].contains("cut off") || what == "squeezed" && found[0].contains("hard to read")), "{what}: {found:?}");
         }
         for found in [
-            text("Best before 31/03/2027", 14., 6., |e| e.style.fit = true),
+            text("Best before 31/03/2027", 30., 6., |e| e.style.fit = true),
             text("Flour, water and salt", 20., 20., |e| e.style.wrap = true),
             text("Typing", 30., 4., |_| {}),
             text("Sale", 20., 6., |e| e.style.inverse = true),

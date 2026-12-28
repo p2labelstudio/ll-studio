@@ -33,6 +33,8 @@ pub mod render;
 pub mod shape;
 mod sheet_formats;
 pub mod sync;
+pub mod starter;
 pub mod telemetry;
+pub mod units;
 pub mod analytics;
 pub mod update;

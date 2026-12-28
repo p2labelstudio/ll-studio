@@ -105,7 +105,7 @@ val Guides = listOf(
         ),
     ),
     Guide(
-        "shipping", R.drawable.ic_package, "Shipping labels", "Cut the label out of an Amazon, Flipkart or Meesho PDF.",
+        "shipping", R.drawable.ic_package, "Shipping labels", "Cut the label out of the PDF from Amazon or another shop.",
         listOf(
             "Download the label PDF from your seller panel and use it exactly as downloaded.",
             "On Home, tap Shipping labels and pick the PDF.",
@@ -155,8 +155,8 @@ val Guides = listOf(
         listOf(
             "Open Settings and tap the account card. Create an account, or sign in.",
             "Sign in with the same email in LL Studio for Windows.",
-            "Printers, data files, print history and settings sync by themselves.",
-            "For each label you want on your other devices, open its ⋯ menu under Templates › My labels and choose Keep in the cloud.",
+            "New labels, printers, data files, print history and settings then sync by themselves.",
+            "For labels made before you signed in, tap Sync them on the account screen.",
         ),
         listOf(
             "In a team" to "Labels, saved printers and data files are shared with everyone. Owners and admins choose who can use each under Settings › Team › Shared items, and can restore what was deleted for 30 days.",

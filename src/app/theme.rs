@@ -264,6 +264,11 @@ icons!(
     "chevron-right",
     "chevrons-left",
     "chevrons-right",
+    "circle-help",
+    "truck",
+    "hash",
+    "clipboard",
+    "scissors",
     "circle",
     "copy",
     "database",
@@ -323,6 +328,39 @@ pub fn icon_image(ui: &egui::Ui, name: &str, size: f32, color: Color32) -> egui:
     egui::Image::new(icon(name))
         .fit_to_exact_size(Vec2::splat(size))
         .tint(color)
+}
+
+/// A tick box whose box can be seen before it is ticked.
+pub fn checkbox(ui: &mut egui::Ui, on: &mut bool, text: impl Into<egui::WidgetText>) -> egui::Response {
+    let edge = palette(ui.ctx()).muted;
+    ui.scope(|ui| {
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.bg_stroke = Stroke::new(1.2_f32, edge);
+        // A square with soft corners: at the size of a tick box the usual corners make a circle.
+        for state in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
+            state.corner_radius = CornerRadius::same(3);
+        }
+        ui.checkbox(on, text)
+    })
+    .inner
+}
+
+/// A length to drag or type, in the unit the person uses ("4 in", "10 cm" work in either).
+pub fn length_value<'a>(mm: &'a mut f32, range: std::ops::RangeInclusive<f32>) -> egui::DragValue<'a> {
+    egui::DragValue::new(mm)
+        .range(range)
+        .speed(0.1)
+        .custom_formatter(|v, _| crate::units::length(v as f32))
+        .custom_parser(|text| crate::units::parse(text).map(f64::from))
+}
+
+/// Millimetres or inches, for every length in the app.
+pub fn unit_switch(ui: &mut egui::Ui) {
+    for (inches, text, tip) in [(false, "mm", "Show lengths in millimetres"), (true, "in", "Show lengths in inches")] {
+        if ui.selectable_label(crate::units::inches() == inches, text).on_hover_text(tip).clicked() {
+            crate::units::use_inches(inches);
+        }
+    }
 }
 
 /// Square icon-only button with a tooltip.

@@ -8,6 +8,7 @@ pub mod ext;
 mod font_library;
 mod usage;
 mod google;
+mod help;
 mod inspector;
 mod pace;
 mod pdf_window;
@@ -16,6 +17,7 @@ mod print_dialog;
 mod record_search;
 mod relay;
 mod shared_ui;
+mod sheet_window;
 mod sidebar;
 mod start;
 mod templates;
@@ -130,6 +132,17 @@ struct Message {
     text: String,
     error: bool,
     at: std::time::Instant,
+    /// The label's state it was said about: "Saved" is over once something changed.
+    generation: u64,
+}
+
+impl Message {
+    /// Whether it still says something true: news goes after a while or with the next change,
+    /// a problem stays longer.
+    fn over(&self, generation: u64) -> bool {
+        let age = self.at.elapsed().as_secs();
+        if self.error { age > 30 && generation != self.generation || age > 120 } else { age > 20 || age > 1 && generation != self.generation }
+    }
 }
 
 pub struct App {
@@ -161,6 +174,9 @@ pub struct App {
     lettered: Option<(u64, usize)>,
     /// The name being typed for a label saved for the first time.
     naming: Option<String>,
+    help: help::Help,
+    /// Labels from a spreadsheet, being set up.
+    sheet: sheet_window::SheetWindow,
     /// Asks which of the two to open.
     differs: Option<FileDiffers>,
     allow_close: bool,
@@ -252,6 +268,10 @@ impl App {
         theme::install_fonts(&cc.egui_ctx, &[]);
         let get = |key: &str| cc.storage.and_then(|s| s.get_string(key));
         let dark = get("dark").is_some_and(|v| v == "true");
+        crate::units::follow_system();
+        if let Some(chosen) = get("inches") {
+            crate::units::use_inches(chosen == "true");
+        }
         theme::apply(&cc.egui_ctx, dark);
         let font = render::load_font().expect("Segoe UI or Arial is required");
         let recent: Vec<start::Recent> = cc
@@ -336,6 +356,8 @@ impl App {
             dark,
             pending: None,
             naming: None,
+            sheet: sheet_window::SheetWindow::new(),
+            help: Default::default(),
             letters: Default::default(),
             lettered: None,
             differs: None,
@@ -396,6 +418,7 @@ impl App {
             text,
             error,
             at: std::time::Instant::now(),
+            generation: self.doc.generation,
         });
     }
 
@@ -1077,6 +1100,9 @@ impl App {
         if shortcut(ctx, ctrl, Key::F) && self.doc.project.data.is_some() {
             self.records.toggle();
         }
+        if shortcut(ctx, Modifiers::NONE, Key::F1) {
+            self.help.open = !self.help.open;
+        }
         if shortcut(ctx, ctrl, Key::S) {
             out.push(Action::Save);
         }
@@ -1093,7 +1119,8 @@ impl App {
         if shortcut(ctx, ctrl, Key::P) && fresh {
             out.push(Action::Print);
         }
-        if ctx.wants_keyboard_input() || self.start.open {
+        // Escape and the other keys belong to a window that is open.
+        if ctx.wants_keyboard_input() || self.start.open || self.help.open || self.sheet.is_open() || self.naming.is_some() {
             return out;
         }
         if self.tab == RightTab::Print && fresh && shortcut(ctx, Modifiers::NONE, Key::Enter) {
@@ -1214,6 +1241,9 @@ impl App {
                             self.plans.show_tab(plan_ui::Tab::Account);
                         }
                     }
+                    if !tight && theme::icon_toggle(ui, "circle-help", "Help (F1)", self.help.open).clicked() {
+                        self.help.open = !self.help.open;
+                    }
                     if self.cloud.signed_in() {
                         let plan = self.cloud.plan();
                         let (text, color) = match plan.source.as_str() {
@@ -1272,8 +1302,8 @@ impl App {
                                 self.set_dark(ctx, !self.dark);
                                 ui.close_menu();
                             }
-                            ui.checkbox(&mut self.canvas.rulers, "Rulers");
-                            ui.checkbox(&mut self.canvas.snap, "Snap to objects and label").on_hover_text("Hold Alt to bypass");
+                            theme::checkbox(ui, &mut self.canvas.rulers, "Rulers");
+                            theme::checkbox(ui, &mut self.canvas.snap, "Snap to objects and label").on_hover_text("Hold Alt to bypass");
                         })
                         .response
                         .on_hover_text("Theme, rulers and snapping");
@@ -1466,10 +1496,7 @@ impl App {
                         }
                         if ui.available_width() > 130. {
                             ui.label(
-                                RichText::new(format!(
-                                    "{:.1} × {:.1} mm",
-                                    self.doc.project.width, self.doc.project.height
-                                ))
+                                RichText::new(crate::units::size(self.doc.project.width, self.doc.project.height))
                                 .color(pal.muted),
                             );
                         }
@@ -1495,7 +1522,12 @@ impl App {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    let msg_width = (ui.available_width() - 145.) * 0.36;
+                    // With records to step through there is less room.
+                    let share = if self.doc.project.data.is_some() { 0.36 } else { 0.5 };
+                    let msg_width = (ui.available_width() - 145.) * share;
+                    if self.message.as_ref().is_some_and(|m| m.over(self.doc.generation)) {
+                        self.message = None;
+                    }
                     ui.allocate_ui(vec2(msg_width, 22.), |ui| {
                         if let Some(m) = &self.message {
                             let color = if m.error {
@@ -1507,10 +1539,22 @@ impl App {
                             };
                             let icon = if m.error { "alert" } else { "check" };
                             ui.add(theme::icon_image(ui, icon, 14., color));
-                            ui.add(
-                                egui::Label::new(RichText::new(&m.text).color(color)).truncate(),
-                            )
-                            .on_hover_text(&m.text);
+                            let whole = ui
+                                .add(egui::Label::new(RichText::new(&m.text).color(color)).truncate().sense(egui::Sense::click()))
+                                .on_hover_text(&m.text)
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            // A long message can be read in full, and copied, on a click.
+                            let id = egui::Id::new("message-in-full");
+                            if whole.clicked() {
+                                ui.memory_mut(|mem| mem.toggle_popup(id));
+                            }
+                            egui::popup::popup_above_or_below_widget(ui, id, &whole, egui::AboveOrBelow::Above, egui::PopupCloseBehavior::CloseOnClickOutside, |ui| {
+                                ui.set_min_width(420.);
+                                ui.label(&m.text);
+                                if ui.small_button("Copy").clicked() {
+                                    ui.ctx().copy_text(m.text.clone());
+                                }
+                            });
                         } else if let Some(err) = self.render_errors.first() {
                             ui.add(theme::icon_image(ui, "alert", 14., pal.danger));
                             ui.add(
@@ -1591,7 +1635,7 @@ impl App {
                         let (text, color) = match self.print.status() {
                             None if self.print.looking() => ("Looking for printers…".to_string(), pal.muted),
                             None => ("No printer".to_string(), pal.muted),
-                            Some((status, ready)) => (format!("{} · {status}", self.print.printer_label()), if ready { pal.muted } else { pal.warning }),
+                            Some((status, ready)) => (format!("{} · {status}", self.print.printer_title()), if ready { pal.muted } else { pal.warning }),
                         };
                         let r = ui.add(
                             egui::Button::image_and_text(
@@ -1605,7 +1649,7 @@ impl App {
                         }
                         if let Some(mm) = self.canvas.hover_mm {
                             ui.label(
-                                RichText::new(format!("{:.1}, {:.1} mm", mm.x, mm.y))
+                                RichText::new(if crate::units::inches() { format!("{:.2}, {:.2} in", mm.x / 25.4, mm.y / 25.4) } else { format!("{:.1}, {:.1} mm", mm.x, mm.y) })
                                     .color(pal.muted)
                                     .monospace(),
                             );
@@ -1874,6 +1918,7 @@ impl eframe::App for App {
         eframe::set_value(storage, "print_history", &self.print.history);
         eframe::set_value(storage, "printer", &self.print.printer);
         storage.set_string("dark", self.dark.to_string());
+        storage.set_string("inches", crate::units::inches().to_string());
         storage.set_string(
             "share_printers",
             self.print
@@ -2091,7 +2136,8 @@ impl eframe::App for App {
         egui::SidePanel::right("right")
             .resizable(true)
             .default_width(320.)
-            .width_range(280.0..=480.)
+            // The label keeps most of a small window, whatever the panel was dragged to.
+            .width_range(280.0..=(ctx.screen_rect().width() * 0.36).clamp(280., 480.))
             .frame(theme::panel_frame(ctx))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -2281,6 +2327,12 @@ impl eframe::App for App {
                 }
             }
         }
+        if self.help.show(ctx) {
+            self.cloud.usage.restart_guide = true;
+        }
+        if let Some(made) = self.sheet.show(ctx) {
+            self.from_sheet(made);
+        }
         if let Some(made) = self.pdf.window(ctx) {
             self.pdf_label(made);
         }
@@ -2417,7 +2469,7 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
         if let Some(message) = &self.message {
-            if let Some(remaining) = std::time::Duration::from_secs(7).checked_sub(message.at.elapsed()) {
+            if let Some(remaining) = std::time::Duration::from_secs(21).checked_sub(message.at.elapsed()) {
                 ctx.request_repaint_after(remaining);
             }
         }
@@ -2662,7 +2714,7 @@ impl App {
                 }
             });
             ui.add_space(6.);
-            ui.checkbox(&mut self.close_remember, "Don't ask again");
+            theme::checkbox(ui, &mut self.close_remember, "Don't ask again");
             ui.label(egui::RichText::new("To be asked again, tick \"Ask when closing\" in the tray icon's menu.").color(pal.muted).small());
         });
     }
@@ -2679,7 +2731,7 @@ impl App {
         self.replace_document(Document::new(project));
     }
 
-    /// A spreadsheet: one label per row, its first columns as text.
+    /// A spreadsheet: one label per row. A window asks for its columns, the barcode and the size.
     fn quick_excel(&mut self) {
         let Some(path) = rfd::FileDialog::new()
             .add_filter("Spreadsheets", &["xlsx", "xls", "ods", "csv", "txt"])
@@ -2687,40 +2739,37 @@ impl App {
         else {
             return;
         };
-        let name = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Labels".into());
-        self.blank(&name, 50., 30.);
-        let mut events = Vec::new();
-        self.data.import_path(&mut self.doc, path, &mut events);
-        self.handle_data_events(events);
-        let Some(headers) = self.doc.project.data.as_ref().map(|d| d.headers.clone()) else {
-            return;
-        };
-        let fields: Vec<String> = headers
-            .into_iter()
-            .filter(|h| !h.trim().is_empty())
-            .take(3)
-            .collect();
-        let (w, h) = (self.doc.project.width, self.doc.project.height);
-        let row = (h - 4.) / fields.len().max(1) as f32;
+        self.start_sheet(path);
+    }
+
+    fn start_sheet(&mut self, path: PathBuf) {
+        if let Err(e) = self.sheet.start(path) {
+            self.say(format!("Could not read that spreadsheet: {e}"), true);
+        }
+    }
+
+    /// The label chosen in that window: its data and a first layout.
+    fn from_sheet(&mut self, made: sheet_window::FromSheet) {
+        let name = made.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Labels".into());
+        let csv = made.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("csv") || e.eq_ignore_ascii_case("txt"));
+        self.cloud.usage.event("imported", if csv { "csv" } else { "excel" }, 0);
+        self.blank(&name, made.size.0, made.size.1);
+        let rows = made.source.count();
+        let mut laid_out = Ok(());
         self.doc.apply(|p| {
-            for (i, field) in fields.iter().enumerate() {
-                let mut e = Element::new(
-                    Kind::Text,
-                    &format!("{{{{{field}}}}}"),
-                    2.,
-                    2. + i as f32 * row,
-                    w - 4.,
-                    row,
-                );
-                e.font_mm = (row * 0.55).clamp(2., 6.);
-                p.elements.push(e);
-            }
+            p.data = Some(std::sync::Arc::new(made.source));
+            p.copies_column = made.copies;
+            laid_out = crate::starter::data_fields(p, made.barcode.as_deref());
         });
+        self.data.adopt(made.path, made.sheets, made.sheet);
+        self.print.range = print_dialog::Range::All;
+        self.record = 0;
+        self.selection.clear();
         self.tab = RightTab::Data;
-        self.say(format!("Each row of the sheet is one label. Its first {} column{} are on the label; drag or edit them, or add more from the Data tab.", fields.len(), if fields.len() == 1 { "" } else { "s" }), false);
+        match laid_out {
+            Ok(()) => self.say(format!("{rows} label{}, one for each row. Move and edit what is on it, then print.", if rows == 1 { "" } else { "s" }), false),
+            Err(e) => self.say(e, true),
+        }
     }
 
     /// 001, 002, 003 with a barcode.
