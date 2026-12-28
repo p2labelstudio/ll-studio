@@ -657,7 +657,7 @@ impl Engine {
             }
             _ => line_text(content.unwrap_or("Text")),
         };
-        let e = free_place(centred(e), &self.doc()?.project.elements, &cell);
+        let e = label_studio::model::free_place(centred(e), &self.doc()?.project.elements, &cell);
         let keep_series = flag(args, "keep_series");
         let p = self.edit()?;
         // The wizard's own number of labels stays, one included.
@@ -715,51 +715,6 @@ fn find_records(p: &Project, query: &str) -> Value {
 fn clear_space(content: &str, w: f32) -> f32 {
     let bars = label_studio::render::barcode_modules(&BarcodeFormat::Code128, content).map_or(100., |n| n as f32);
     (w * 10. / (bars + 20.)).clamp(1.5, w / 4.)
-}
-
-/// Where a new object lands: in the middle when that is free, else in the free place nearest
-/// to it, below what is there rather than above, made smaller if it only fits so. On a full
-/// label it goes where it covers least.
-pub(crate) fn free_place(e: Element, others: &[Element], cell: &label_studio::model::GridCell) -> Element {
-    // A border or a background fills the label and leaves its inside free.
-    let taken: Vec<&Element> = others.iter().filter(|o| o.width * o.height < cell.width * cell.height * 0.7).collect();
-    // With a little air between objects.
-    const GAP: f32 = 0.8;
-    let covered = |x: f32, y: f32, w: f32, h: f32| -> f32 {
-        taken.iter().map(|o| ((x + w).min(o.x + o.width + GAP) - x.max(o.x - GAP)).max(0.) * ((y + h).min(o.y + o.height + GAP) - y.max(o.y - GAP)).max(0.)).sum()
-    };
-    let mut best = (covered(e.x, e.y, e.width, e.height), e.clone());
-    let mut full_size = None;
-    if best.0 <= 0. {
-        return e;
-    }
-    for scale in [1f32, 0.8, 0.6] {
-        let (w, h) = (e.width * scale, e.height * scale);
-        let (free_x, free_y) = (cell.width - w - 2., cell.height - h - 2.);
-        if free_x < 0. || free_y < 0. {
-            continue;
-        }
-        let steps = |free: f32| (free * 2.).ceil().clamp(1., 60.) as usize;
-        let mut nearest = f32::MAX;
-        for i in 0..=steps(free_x) {
-            for j in 0..=steps(free_y) {
-                let x = cell.x + 1. + free_x * i as f32 / steps(free_x) as f32;
-                let y = cell.y + 1. + free_y * j as f32 / steps(free_y) as f32;
-                let over = covered(x, y, w, h);
-                let down = y + h / 2. - cell.y - cell.height / 2.;
-                let away = (x + w / 2. - cell.x - cell.width / 2.).hypot(if down < 0. { down * 1.5 } else { down });
-                if over < best.0 - 0.01 || (over <= best.0 && away < nearest) {
-                    nearest = away;
-                    best = (over, Element { x, y, width: w, height: h, font_mm: e.font_mm * scale, ..e.clone() });
-                }
-            }
-        }
-        if best.0 <= 0. {
-            return best.1;
-        }
-        full_size.get_or_insert_with(|| best.1.clone());
-    }
-    full_size.unwrap_or(best.1)
 }
 
 #[cfg(test)]

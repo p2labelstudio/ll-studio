@@ -30,6 +30,7 @@ pub mod print_plan;
 pub mod qr_content;
 pub mod records;
 pub mod render;
+pub mod shape;
 mod sheet_formats;
 pub mod sync;
 pub mod telemetry;

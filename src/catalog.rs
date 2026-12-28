@@ -2150,7 +2150,7 @@ mod tests {
     }
 
     /// Rows of the text that carry ink.
-    fn ink_rows(e: &Element, font: &ab_glyph::FontArc) -> usize {
+    fn ink_rows(e: &Element, font: &crate::fonts::LabelFont) -> usize {
         let mut image = crate::render::draw_element(e, &e.content, 300., font).unwrap().image;
         if matches!(e.rotation % 360, 90 | 270) {
             image = image::imageops::rotate90(&image);

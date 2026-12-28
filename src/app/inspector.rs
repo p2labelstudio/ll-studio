@@ -50,7 +50,7 @@ impl Inspector {
         doc: &mut Document,
         selection: &mut Selection,
         actions: &mut Vec<Action>,
-        font: &ab_glyph::FontArc,
+        font: &crate::fonts::LabelFont,
     ) {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -253,7 +253,7 @@ impl Inspector {
         doc: &mut Document,
         selection: &mut Selection,
         actions: &mut Vec<Action>,
-        font: &ab_glyph::FontArc,
+        font: &crate::fonts::LabelFont,
     ) {
         let pal = theme::palette(ui.ctx());
         let multiple = selection.len() > 1;
@@ -539,7 +539,7 @@ impl Inspector {
         }
     }
 
-    fn content_section(&mut self, ui: &mut egui::Ui, doc: &mut Document, i: usize, font: &ab_glyph::FontArc) {
+    fn content_section(&mut self, ui: &mut egui::Ui, doc: &mut Document, i: usize, font: &crate::fonts::LabelFont) {
         let pal = theme::palette(ui.ctx());
         let e = doc.project.elements[i].clone();
         match e.kind {

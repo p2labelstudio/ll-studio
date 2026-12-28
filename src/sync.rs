@@ -17,7 +17,7 @@ pub mod lan;
 pub mod relay;
 
 use crate::library::Library;
-use ab_glyph::FontArc;
+use crate::fonts::LabelFont;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -232,6 +232,9 @@ struct State {
     scope_server: String,
     #[serde(default)]
     team: bool,
+    /// The person wants new labels to stay on this device until they say otherwise.
+    #[serde(default)]
+    keep_new_here: bool,
 }
 
 /// Labels, printers and data files belong to the organization (`workspace:*` on the
@@ -1140,7 +1143,7 @@ impl Cloud {
     }
 
     /// Step 3: stores what arrived and records what the cloud accepted.
-    pub fn apply(&mut self, library: &mut Library, font: &FontArc, exchange: Exchange) -> Report {
+    pub fn apply(&mut self, library: &mut Library, font: &LabelFont, exchange: Exchange) -> Report {
         if !self.signed_in() || exchange.session != self.session {
             return Report { problems: vec!["The signed-in account changed. Sync again.".into()], ..Default::default() };
         }
@@ -1310,8 +1313,7 @@ impl Cloud {
             self.state.team = w.team;
             self.state.scope_server = self.url.clone();
         }
-        // New labels in a team are the team's from the start.
-        library.share_new = self.state.team && self.plan().shared_library;
+        library.share_new = self.shares_new();
         if !retry_download {
             self.state.cursor = exchange.cursor;
             self.state.last_sync = now_ms();
@@ -1366,10 +1368,22 @@ impl Cloud {
         changed
     }
 
-    /// Whether new labels are shared with a team by default, as known now (for an app's
-    /// start; `apply` keeps it up to date).
+    /// Whether new labels are kept in the cloud from the start: on every device of a person
+    /// whose plan syncs, and with everyone in a team. As known now (for an app's start;
+    /// `apply` keeps it up to date).
     pub fn shares_new(&self) -> bool {
-        self.signed_in() && self.state.team && self.plan().shared_library
+        let plan = self.plan();
+        self.signed_in() && !self.state.keep_new_here && if self.state.team { plan.shared_library } else { plan.sync }
+    }
+
+    /// Whether new labels stay on this device, by the person's choice.
+    pub fn keeps_new_here(&self) -> bool {
+        self.state.keep_new_here
+    }
+
+    pub fn keep_new_here(&mut self, on: bool) -> Result<(), String> {
+        self.state.keep_new_here = on;
+        self.save()
     }
 
     /// The three steps in one call, for callers that own the library outright.
@@ -1377,7 +1391,7 @@ impl Cloud {
         &mut self,
         http: &dyn Http,
         library: &mut Library,
-        font: &FontArc,
+        font: &LabelFont,
     ) -> Result<Report, String> {
         library.check_current()?;
         let outgoing = self.outgoing(library);

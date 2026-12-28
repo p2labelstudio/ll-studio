@@ -79,7 +79,7 @@ fn offered(printers: &[PrinterInfo], profiles: &BTreeMap<String, Profile>) -> Ve
 pub fn start_host(
     profiles: Arc<Mutex<BTreeMap<String, Profile>>>,
     share: Arc<AtomicBool>,
-    font: ab_glyph::FontArc,
+    font: crate::fonts::LabelFont,
     tx: mpsc::Sender<Printed>,
 ) {
     std::thread::spawn(move || {
@@ -161,7 +161,7 @@ fn start_lan(
     device: &str,
     key: &str,
     profiles: Arc<Mutex<BTreeMap<String, Profile>>>,
-    font: ab_glyph::FontArc,
+    font: crate::fonts::LabelFont,
     tx: mpsc::Sender<Printed>,
 ) -> Option<crate::sync::lan::LanHost> {
     let (host, jobs) = crate::sync::lan::host(device, key).ok()?;
@@ -194,7 +194,7 @@ fn print_claimed(
     job: &relay::Claimed,
     printers: &[PrinterInfo],
     profiles: &BTreeMap<String, Profile>,
-    font: &ab_glyph::FontArc,
+    font: &crate::fonts::LabelFont,
 ) -> Result<String, super::print_dialog::CutShort> {
     let mut project: Project = serde_json::from_slice(&job.project)
         .map_err(|e| format!("The label could not be read here: {e}"))?;
@@ -213,7 +213,7 @@ fn print_here(
     from: &str,
     printers: &[PrinterInfo],
     profiles: &BTreeMap<String, Profile>,
-    font: &ab_glyph::FontArc,
+    font: &crate::fonts::LabelFont,
 ) -> Result<String, super::print_dialog::CutShort> {
     let info = printers
         .iter()
@@ -254,7 +254,7 @@ fn print_here(
 #[derive(Clone)]
 pub struct LocalPrint {
     pub(super) profiles: Arc<Mutex<BTreeMap<String, Profile>>>,
-    pub(super) font: ab_glyph::FontArc,
+    pub(super) font: crate::fonts::LabelFont,
     pub(super) done: mpsc::Sender<Printed>,
     pub(super) ctx: eframe::egui::Context,
 }

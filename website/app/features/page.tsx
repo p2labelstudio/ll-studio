@@ -160,7 +160,7 @@ export default function Features() {
           </li>
           <li data-rv>
             <h3>Your own, in the cloud</h3>
-            <p>Personal and cloud template tabs. Cloud templates reach every device you sign in on.</p>
+            <p>Labels you save are on every device you sign in on. Keep one, or all new ones, on a single device if you prefer.</p>
           </li>
           <li data-rv>
             <h3>Open your old files</h3>

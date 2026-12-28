@@ -26,7 +26,7 @@ mod update_ui;
 #[cfg(test)]
 mod ui_tests;
 
-use ab_glyph::FontArc;
+use crate::fonts::LabelFont;
 use canvas::Canvas;
 use data_panel::{DataEvent, DataPanel};
 use document::{AlignTo, Document, Order, Selection};
@@ -149,13 +149,18 @@ pub struct App {
     fonts: font_library::FontLibrary,
     /// The last sign-in result, shown on the sign-in screen.
     gate_message: Option<(String, bool)>,
-    font: FontArc,
+    font: LabelFont,
     record: usize,
     tab: RightTab,
     message: Option<Message>,
     clipboard: Vec<Element>,
     dark: bool,
     pending: Option<Pending>,
+    /// Fonts for names and values in other writing systems, and the label they were found for.
+    letters: theme::Letters,
+    lettered: Option<(u64, usize)>,
+    /// The name being typed for a label saved for the first time.
+    naming: Option<String>,
     /// Asks which of the two to open.
     differs: Option<FileDiffers>,
     allow_close: bool,
@@ -244,7 +249,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>, ext: Box<dyn ext::Extension>) -> Self {
         let edition = ext.edition();
         egui_extras::install_image_loaders(&cc.egui_ctx);
-        theme::install_fonts(&cc.egui_ctx);
+        theme::install_fonts(&cc.egui_ctx, &[]);
         let get = |key: &str| cc.storage.and_then(|s| s.get_string(key));
         let dark = get("dark").is_some_and(|v| v == "true");
         theme::apply(&cc.egui_ctx, dark);
@@ -330,6 +335,9 @@ impl App {
             clipboard: Vec::new(),
             dark,
             pending: None,
+            naming: None,
+            letters: Default::default(),
+            lettered: None,
             differs: None,
             allow_close: false,
             render_errors: Vec::new(),
@@ -588,6 +596,13 @@ impl App {
         let id = self.doc.library_id.clone();
         if !self.library_write_allowed(id.as_deref()) {
             return;
+        }
+        // "Untitled label" for every label helps nobody: ask once, with a name to accept.
+        if id.is_none() && self.naming.is_none() {
+            if let Some(idea) = self.doc.project.name_idea() {
+                self.naming = Some(idea);
+                return;
+            }
         }
         match self.library.store(
             &self.doc.project,
@@ -848,11 +863,11 @@ impl App {
                         source: e.content.clone(),
                         bytes,
                     });
-                    self.add_element(e);
+                    self.add_beside(e);
                     return;
                 }
                 let e = document::new_element(&self.doc.project, kind, content);
-                self.add_element(e);
+                self.add_beside(e);
                 if self.selection.len() == 1 {
                     self.inspector.focus_content = true;
                 }
@@ -863,7 +878,7 @@ impl App {
                 if shape == ShapeKind::Ellipse || shape == ShapeKind::Chevron {
                     e.width = e.height;
                 }
-                self.add_element(e);
+                self.add_beside(e);
             }
             Action::AddBorder(style) => {
                 let p = &self.doc.project;
@@ -925,13 +940,9 @@ impl App {
                                         .fit_to_exact_size(egui::vec2(48., 48.)),
                                 );
                                 ui.add_space(4.);
-                                ui.heading(egui::RichText::new("Sign in to LL Studio").strong());
-                                ui.label(
-                                    egui::RichText::new(
-                                        "Sign in to start designing and printing labels.",
-                                    )
-                                    .color(pal.muted),
-                                );
+                                let (title, below) = self.cloud.gate_words();
+                                ui.heading(egui::RichText::new(title).strong());
+                                ui.label(egui::RichText::new(below).color(pal.muted));
                             });
                             ui.add_space(8.);
                             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -971,6 +982,28 @@ impl App {
                     self.updates.link(ui);
                 });
             });
+    }
+
+    /// Makes the letters of the open label, its data and the saved labels readable in the
+    /// window. Looked at again after a change.
+    fn look_at_letters(&mut self, ctx: &egui::Context) {
+        let seen = (self.doc.generation, self.library.entries().len());
+        if self.lettered.replace(seen) == Some(seen) {
+            return;
+        }
+        let p = &self.doc.project;
+        let label = std::iter::once(p.name.as_str()).chain(p.elements.iter().flat_map(|e| [e.name.as_str(), e.content.as_str()]).filter(|t| t.len() < 4000));
+        let data = p.data.iter().flat_map(|d| d.headers.iter().chain(d.rows.iter().take(200).flatten())).map(String::as_str);
+        let saved = self.library.entries().iter().take(500).flat_map(|m| [m.name.as_str(), m.tag.as_str()]);
+        self.letters.look(ctx, label.chain(data).chain(saved));
+    }
+
+    /// Adds a new object beside the others, on its own label of the sheet.
+    fn add_beside(&mut self, e: Element) {
+        let p = &self.doc.project;
+        let cell = p.grid.cell(p.width, p.height, p.grid.cell_at(p.width, p.height, e.x + e.width / 2., e.y + e.height / 2.));
+        let e = crate::model::free_place(e, &p.elements, &cell);
+        self.add_element(e);
     }
 
     fn add_element(&mut self, e: Element) {
@@ -1673,10 +1706,65 @@ impl App {
         }
     }
 
+    /// The name typed for a new label, in a field that is ready for typing.
+    fn name_field(&mut self, ui: &mut egui::Ui) -> bool {
+        let Some(name) = self.naming.as_mut() else { return false };
+        let id = egui::Id::new("label-name");
+        let label = ui.label("Name");
+        let edit = ui.add(egui::TextEdit::singleline(name).id(id).char_limit(60).desired_width(f32::INFINITY)).labelled_by(label.id);
+        if !ui.memory(|m| m.has_focus(id)) && ui.memory(|m| m.focused().is_none()) && !edit.lost_focus() {
+            edit.request_focus();
+            // Marked, so typing replaces the idea.
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(name.chars().count()))));
+            state.store(ui.ctx(), id);
+        }
+        edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
+    }
+
+    /// Gives the label the typed name; "Untitled label" stays when the field was emptied.
+    fn take_name(&mut self) {
+        if let Some(name) = self.naming.as_ref().map(|n| n.trim().to_string()).filter(|n| !n.is_empty() && *n != self.doc.project.name) {
+            self.doc.apply(|p| p.name = name);
+        }
+    }
+
+    /// Asked when a label is saved for the first time without a name of its own.
+    fn naming_modal(&mut self, ctx: &egui::Context) {
+        // The question about unsaved changes has the field itself.
+        if self.naming.is_none() || self.pending.is_some() {
+            return;
+        }
+        let pal = theme::palette(ctx);
+        let (mut save, mut cancel) = (false, false);
+        let modal = egui::Modal::new(egui::Id::new("naming")).show(ctx, |ui| {
+            ui.set_width(380.);
+            ui.heading("Name this label");
+            ui.label(RichText::new("To find it again under Templates. It is not printed.").color(pal.muted));
+            ui.add_space(8.);
+            save = self.name_field(ui);
+            ui.add_space(12.);
+            ui.horizontal(|ui| {
+                save |= theme::primary_button(ui, Some("save"), "Save").clicked();
+                cancel = theme::secondary_button(ui, None, "Cancel").clicked();
+            });
+        });
+        if save {
+            self.take_name();
+            self.save_to_library();
+            self.naming = None;
+        } else if cancel || modal.should_close() {
+            self.naming = None;
+        }
+    }
+
     fn unsaved_modal(&mut self, ctx: &egui::Context) {
         let Some(pending) = self.pending.take() else {
             return;
         };
+        if self.naming.is_none() && self.doc.library_id.is_none() && self.doc.path.is_none() {
+            self.naming = self.doc.project.name_idea();
+        }
         let mut decision: Option<bool> = None; // Some(true) = save, Some(false) = discard
         let mut cancel = false;
         let pal = theme::palette(ctx);
@@ -1690,6 +1778,12 @@ impl App {
                 ))
                 .color(pal.muted),
             );
+            if self.naming.is_some() {
+                ui.add_space(8.);
+                if self.name_field(ui) {
+                    decision = Some(true);
+                }
+            }
             ui.add_space(12.);
             ui.horizontal(|ui| {
                 if theme::primary_button(ui, Some("save"), "Save")
@@ -1713,10 +1807,14 @@ impl App {
             });
         });
         match (decision, cancel) {
-            (_, true) => {}
+            (_, true) => self.naming = None,
             (Some(save), _) => {
                 if save {
+                    self.take_name();
                     self.save();
+                }
+                self.naming = None;
+                if save {
                     if self.doc.is_dirty() {
                         return; // save failed or was cancelled
                     }
@@ -1826,6 +1924,7 @@ impl eframe::App for App {
         if let Some(result) = self.updates.outcome.take() {
             self.cloud.usage.event("update_result", result, 0);
         }
+        self.look_at_letters(ctx);
         let gate = SIGN_IN_GATE || cfg!(test) && self.gate_forced();
         if gate && self.ext.require_sign_in() && !self.cloud.signed_in() {
             if let Some((text, error)) = self.cloud.poll(ctx, &mut self.library, &self.font, hidden) {
@@ -1842,7 +1941,7 @@ impl eframe::App for App {
         self.print.share_profiles();
         if !hidden {
             let handle = self.cloud.handle();
-            self.cloud.usage.windows(ctx, &handle, self.tour.running() || self.tour_due);
+            self.cloud.usage.windows(ctx, &handle, self.tour.running() || self.tour_due, self.cloud.signed_in());
         }
         while let Some(done) = self.hosted.as_ref().and_then(|rx| rx.try_recv().ok()) {
             if done.ok {
@@ -2251,6 +2350,7 @@ impl eframe::App for App {
                 StartChoice::Pdf { shipping } => self.pdf.start(ctx, shipping),
             }
         }
+        self.naming_modal(ctx);
         self.unsaved_modal(ctx);
         self.differs_modal(ctx);
 
@@ -2362,7 +2462,7 @@ impl App {
             let facts = self.tour_facts(ctx);
             self.tour.restart(&facts);
         }
-        if self.tour_due && !self.cloud.usage.asking() {
+        if self.tour_due && !self.cloud.usage.asking(self.cloud.signed_in()) {
             self.tour_due = false;
             let facts = self.tour_facts(ctx);
             self.tour.begin(&facts);

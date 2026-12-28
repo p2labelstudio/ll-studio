@@ -14,7 +14,7 @@
 //! quarter turns) and the data-source path string. Field positions after that were
 //! established by comparing all 19 sample documents with BarTender's own object model.
 use crate::model::*;
-use ab_glyph::FontArc;
+use crate::fonts::LabelFont;
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -527,7 +527,7 @@ fn text_style(font: Option<&LogFont>, printer: &str) -> (TextStyle, f32) {
     )
 }
 
-fn parse_object(b: &[u8], o: &RawObject, font: &FontArc, printer: &str) -> Option<Element> {
+fn parse_object(b: &[u8], o: &RawObject, font: &LabelFont, printer: &str) -> Option<Element> {
     // Tables serialize as embedded XML rather than the common object header.
     let table = o.class == "TableData";
     let x = if table { 0 } else { i32_at(b, o.pos)? };
@@ -755,7 +755,7 @@ fn parse_object(b: &[u8], o: &RawObject, font: &FontArc, printer: &str) -> Optio
 }
 
 /// Reads a document into an editable project.
-pub fn read(data: &[u8], name: &str, font: &FontArc) -> Result<Project, String> {
+pub fn read(data: &[u8], name: &str, font: &LabelFont) -> Result<Project, String> {
     let container = Container::parse(data)?;
     let b = &container.body;
     let (width, height) = page_size(b)
@@ -794,7 +794,7 @@ pub fn read(data: &[u8], name: &str, font: &FontArc) -> Result<Project, String> 
     Ok(project)
 }
 
-pub fn load(path: &Path, font: &FontArc) -> Result<Project, String> {
+pub fn load(path: &Path, font: &LabelFont) -> Result<Project, String> {
     let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if data.len() > 64 * 1024 * 1024 {
         return Err("BarTender document exceeds 64 MB".into());
@@ -857,7 +857,7 @@ struct Patch {
 
 /// Writes `edited` by patching the original document's archive. Supports changes to text
 /// and barcode values, position, size and font size of existing objects.
-pub fn save(original_bytes: &[u8], edited: &Project, font: &FontArc) -> Result<Vec<u8>, String> {
+pub fn save(original_bytes: &[u8], edited: &Project, font: &LabelFont) -> Result<Vec<u8>, String> {
     let mut container = Container::parse(original_bytes)?;
     let original = read(original_bytes, &edited.name, font)?;
     let problems = unsupported_edits(&original, edited);
@@ -1049,7 +1049,7 @@ fn replace_attr(xml: &str, attr: &str, value: &str) -> String {
 }
 
 /// Square thumbnail in BarTender's style: the label centred on grey.
-fn preview_png(project: &Project, font: &FontArc, old: Option<&Vec<u8>>) -> Option<Vec<u8>> {
+fn preview_png(project: &Project, font: &LabelFont, old: Option<&Vec<u8>>) -> Option<Vec<u8>> {
     let side = old
         .and_then(|png| png.get(16..20))
         .map(|s| u32::from_be_bytes(s.try_into().unwrap()))

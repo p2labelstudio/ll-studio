@@ -43,8 +43,9 @@ export default function MoveToCloud() {
 
       <h3>On a PC, without a server</h3>
       <p>
-        Nothing to do. Both apps read the same folders, so your saved labels, data files and templates are already in the Cloud app. To have
-        a label on your other devices too, click its cloud button in Templates (<b>Keep in the cloud</b>).
+        Nothing to do. Both apps read the same folders, so your saved labels, data files and templates are already in the Cloud app. New
+        labels sync to your other devices by themselves. For the ones you already have, go to <b>Templates › Account</b> and click{" "}
+        <b>Sync all of them</b>.
       </p>
 
       <h3>On a phone, without a server</h3>
@@ -58,9 +59,9 @@ export default function MoveToCloud() {
           Many labels? Share them to Files or Google Drive instead, then in the Cloud app open Templates, tap the import button and choose
           them.
         </li>
-        <li>Keep the ones you want everywhere in the cloud: label menu › Keep in the cloud.</li>
+        <li>To have them on all your devices, open <b>Settings › Account</b> and tap <b>Sync them</b>. New labels sync by themselves.</li>
       </ol>
-      <p>If the same labels are already on a PC, it is quicker to keep them in the cloud there: they then appear on the phone by themselves.</p>
+      <p>If the same labels are already on a PC, it is quicker to sync them there: they then appear on the phone by themselves.</p>
 
       <h3>With your own server</h3>
       <p>The Cloud app can still sign in to your server, which makes the move one sign-in on each device:</p>

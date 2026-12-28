@@ -31,7 +31,7 @@ impl Doc {
 }
 
 pub struct Engine {
-    pub(crate) font: ab_glyph::FontArc,
+    pub(crate) font: label_studio::fonts::LabelFont,
     pub(crate) library: Library,
     pub(crate) doc: Option<Doc>,
     /// Folder for thumbnails and files made to share.
@@ -285,6 +285,8 @@ impl Engine {
         Ok(json!({
             "id": doc.id,
             "name": p.name,
+            // A name to offer while the label has none of its own.
+            "name_idea": if doc.id.is_none() { p.name_idea() } else { None },
             "tag": p.tag,
             "width": p.width,
             "height": p.height,
@@ -480,7 +482,7 @@ impl Engine {
             w = h / ratio.max(0.01);
         }
         let e = Element::new(Kind::Image, name, cell.x + (cell.width - w) / 2., cell.y + (cell.height - h) / 2., w, h);
-        let mut e = crate::api::free_place(e, &p.elements, &cell);
+        let mut e = label_studio::model::free_place(e, &p.elements, &cell);
         e.image = Some(label_studio::model::EmbeddedImage { source: name.to_string(), bytes });
         e.image_look = label_studio::model::ImageLook::suggest(&img);
         let p = self.edit()?;

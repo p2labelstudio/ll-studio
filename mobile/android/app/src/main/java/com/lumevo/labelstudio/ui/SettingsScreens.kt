@@ -243,13 +243,16 @@ fun AccountScreen(s: AppState, gate: Boolean = false) {
                     }
                 }
                 val alone = s.templates.count { !it.cloud }
-                if (s.plan.inTeam && s.plan.canDesign && alone > 0) Row(verticalAlignment = Alignment.CenterVertically) {
+                val syncs = s.plan.inTeam || s.plan.sync
+                if (syncs && s.plan.canDesign && alone > 0) Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("$alone label${if (alone == 1) " is" else "s are"} only on this phone.", color = pal.muted, modifier = Modifier.weight(1f))
-                    TextButton({ s.shareAll() }, enabled = !s.syncing) { Text("Share with the team") }
+                    TextButton({ s.shareAll() }, enabled = !s.syncing) { Text(if (s.plan.inTeam) "Share with the team" else "Sync them") }
                 }
+                if (syncs && s.plan.canDesign) SwitchRow("Keep new labels on this phone", "They stay here until you choose “Keep in the cloud” in their ⋯ menu", s.keepNewHere) { s.chooseKeepNewHere(it) }
                 Text(
-                    if (s.plan.inTeam) "Your team shares these labels, printers and data files. New labels are shared from the start; “Stop sharing with the team” in a label’s ⋯ menu keeps it on your own devices. Print history and settings are yours."
-                    else "Printers, data files, print history and settings sync by themselves. A label syncs when you choose “Keep in the cloud” from its ⋯ menu under Templates › My labels, so you decide which ones leave this phone.",
+                    if (s.plan.inTeam) "Your team shares these labels, printers and data files. New labels are shared from the start; “Stop sharing with the team” in a label’s ⋯ menu keeps it on this phone. Print history and settings are yours."
+                    else if (s.plan.sync) "Labels, printers, data files, print history and settings are on every device you sign in on. “Take out of the cloud” in a label’s ⋯ menu keeps it on this phone."
+                    else "Your plan keeps labels on this phone. Solo and up sync them between your devices.",
                     color = pal.muted,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -545,6 +548,23 @@ fun SignInForm(s: AppState, gate: Boolean, modifier: Modifier = Modifier) {
                         colors = ButtonDefaults.buttonColors(containerColor = pal.accentFill),
                         modifier = field.height(50.dp),
                     ) { Text(if (s.syncing) "Please wait…" else if (creating) "Create account" else T("Sign in"), fontWeight = FontWeight.SemiBold) }
+                    // Why the button rests, once something was typed.
+                    val needs = when {
+                        name.isBlank() && email.isBlank() && password.isEmpty() -> null
+                        creating && name.isBlank() -> "Type your name"
+                        '@' !in email || '.' !in email.substringAfter('@') -> "Type your full email address"
+                        creating && password.length < 8 -> "The password needs at least 8 characters"
+                        password.isEmpty() -> "Type your password"
+                        else -> null
+                    }
+                    needs?.let { Text(it, color = pal.muted, style = MaterialTheme.typography.bodySmall) }
+                    if (creating && !own) Row(verticalAlignment = Alignment.CenterVertically) {
+                        val small = MaterialTheme.typography.bodySmall
+                        Text("You agree to the ", color = pal.muted, style = small)
+                        Text("terms", Modifier.clickable { s.openUrl("https://p2label.com/terms") }.padding(vertical = 8.dp), color = pal.accent, style = small)
+                        Text(" and the ", color = pal.muted, style = small)
+                        Text("privacy policy", Modifier.clickable { s.openUrl("https://p2label.com/privacy") }.padding(vertical = 8.dp), color = pal.accent, style = small)
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         val edge = PaddingValues(horizontal = 0.dp)
                         TextButton({ creating = !creating }, contentPadding = edge) { Text(if (creating) "I have an account" else "Create account") }

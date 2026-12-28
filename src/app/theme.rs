@@ -71,7 +71,9 @@ pub fn palette(ctx: &egui::Context) -> Palette {
     }
 }
 
-pub fn install_fonts(ctx: &egui::Context) {
+/// The interface fonts. `lent` have letters the usual ones lack (Hindi, Arabic, Chinese…): a
+/// name or a value typed in them can then be read, although only the label joins them up.
+pub fn install_fonts(ctx: &egui::Context, lent: &[crate::fonts::LabelFont]) {
     let mut fonts = egui::FontDefinitions::default();
     let windows = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
     let dir = std::path::PathBuf::from(windows).join("Fonts");
@@ -90,6 +92,14 @@ pub fn install_fonts(ctx: &egui::Context) {
                 .insert(0, name.into());
         }
     }
+    for (i, font) in lent.iter().enumerate() {
+        let (data, index) = font.file();
+        let name = format!("lent-{i}");
+        fonts.font_data.insert(name.clone(), egui::FontData { index, ..egui::FontData::from_static(data) }.into());
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            fonts.families.entry(family).or_default().push(name.clone());
+        }
+    }
     if let Ok(bytes) = std::fs::read(dir.join("seguisb.ttf")) {
         fonts
             .font_data
@@ -106,6 +116,31 @@ pub fn install_fonts(ctx: &egui::Context) {
             .insert(FontFamily::Name("strong".into()), family);
     }
     ctx.set_fonts(fonts);
+}
+
+/// Which letters the interface has fonts for by now.
+#[derive(Default)]
+pub struct Letters {
+    known: std::collections::HashSet<char>,
+    lent: Vec<crate::fonts::LabelFont>,
+}
+
+impl Letters {
+    /// Fetches a font for letters in `texts` seen for the first time.
+    pub fn look<'a>(&mut self, ctx: &egui::Context, texts: impl Iterator<Item = &'a str>) {
+        use ab_glyph::Font;
+        let before = self.lent.len();
+        // Latin, Greek and Cyrillic are in every interface font.
+        for c in texts.flat_map(str::chars).filter(|c| *c as u32 >= 0x0530) {
+            if !self.known.insert(c) || self.lent.len() >= 12 || self.lent.iter().any(|f| f.glyph_id(c).0 != 0) {
+                continue;
+            }
+            self.lent.extend(crate::fonts::with_letter(c, false, false));
+        }
+        if self.lent.len() > before {
+            install_fonts(ctx, &self.lent);
+        }
+    }
 }
 
 pub fn apply(ctx: &egui::Context, dark: bool) {

@@ -13,7 +13,7 @@ use crate::{
     formats,
     model::{Calibration, Project},
 };
-use ab_glyph::FontArc;
+use crate::fonts::LabelFont;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -328,7 +328,7 @@ impl Library {
     }
 
     /// Keeps a label as a new entry of its own, not tied to the file it came from.
-    pub fn store_copy(&mut self, project: &Project, path: &Path, font: &FontArc) -> Result<String, String> {
+    pub fn store_copy(&mut self, project: &Project, path: &Path, font: &LabelFont) -> Result<String, String> {
         let mut meta = Self::metadata(new_id(), project, Some(path), self.share_new);
         let id = meta.id.clone();
         meta.source = None;
@@ -365,7 +365,7 @@ impl Library {
         project: &Project,
         id: Option<&str>,
         source: Option<&Path>,
-        font: &FontArc,
+        font: &LabelFont,
     ) -> Result<String, String> {
         let existing = id
             .and_then(|i| self.get(i))
@@ -448,7 +448,7 @@ impl Library {
         }
     }
 
-    fn write_thumbnail(&self, id: &str, project: &Project, font: &FontArc) -> Result<(), String> {
+    fn write_thumbnail(&self, id: &str, project: &Project, font: &LabelFont) -> Result<(), String> {
         // Render at printer resolution and scale down: fine barcodes cannot be drawn at
         // thumbnail resolution and would fail the whole render.
         let longest = project.width.max(project.height).max(1.);
@@ -486,7 +486,7 @@ impl Library {
     }
 
     /// Recreates a missing thumbnail. Returns whether one now exists.
-    pub fn ensure_thumbnail(&self, id: &str, font: &FontArc) -> bool {
+    pub fn ensure_thumbnail(&self, id: &str, font: &LabelFont) -> bool {
         self.thumbnail_path(id).exists()
             || self
                 .load(id)
@@ -520,7 +520,7 @@ impl Library {
         self.put(meta, Some(&json))
     }
 
-    pub fn duplicate(&mut self, id: &str, font: &FontArc) -> Result<String, String> {
+    pub fn duplicate(&mut self, id: &str, font: &LabelFont) -> Result<String, String> {
         let mut project = self.load(id)?;
         project.name = format!(
             "{} copy",
@@ -602,7 +602,7 @@ impl Library {
         id: &str,
         bytes: &[u8],
         stamp: u64,
-        font: &FontArc,
+        font: &LabelFont,
     ) -> Result<(), String> {
         let mut project: Project =
             serde_json::from_slice(bytes).map_err(|e| format!("Template from the cloud: {e}"))?;
@@ -663,7 +663,7 @@ impl Library {
 
     /// Imports files into the library; returns (imported, errors). A file never replaces a
     /// label that was changed since: it is then kept as a label of its own.
-    pub fn import_files(&mut self, paths: &[PathBuf], font: &FontArc) -> (usize, Vec<String>) {
+    pub fn import_files(&mut self, paths: &[PathBuf], font: &LabelFont) -> (usize, Vec<String>) {
         let mut ok = 0;
         let mut errors = Vec::new();
         for path in paths {

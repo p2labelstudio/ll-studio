@@ -78,7 +78,9 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -566,6 +568,7 @@ fun LabelScreen(s: AppState, snackbar: SnackbarHostState) {
     var settings by remember { mutableStateOf(false) }
     var objectsOpen by remember(info.id, s.editing) { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
+    var naming by remember(info.id) { mutableStateOf(false) }
     LaunchedEffect(s.askLeave) { if (s.askLeave) leaving = true }
     LaunchedEffect(leaving) { if (!leaving) s.askLeave = false }
     val dataPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(s::attachData) }
@@ -595,7 +598,7 @@ fun LabelScreen(s: AppState, snackbar: SnackbarHostState) {
                     IconAction(R.drawable.ic_pencil, "Edit label") { s.editing = true }
                 }
                 if (info.dirty || info.id == null) {
-                    Box(Modifier.tour(s, "save")) { IconAction(R.drawable.ic_save, T("Save")) { s.save() } }
+                    Box(Modifier.tour(s, "save")) { IconAction(R.drawable.ic_save, T("Save")) { if (info.nameIdea != null) naming = true else s.save() } }
                 }
                 Box {
                     IconAction(R.drawable.ic_more, "More") { menu = true }
@@ -647,12 +650,35 @@ fun LabelScreen(s: AppState, snackbar: SnackbarHostState) {
     }
     if (s.showInspector) s.selected?.let { i -> info.objects.getOrNull(i) }?.let { Inspector(s, info, it) } ?: run { s.showInspector = false }
     if (settings) LabelSettings(s, info) { settings = false }
+    // A label without a name of its own gets one when it is first saved.
+    var name by remember(info.nameIdea) { mutableStateOf(TextFieldValue(info.nameIdea.orEmpty(), TextRange(0, info.nameIdea.orEmpty().length))) }
+    @Composable
+    fun nameField() = OutlinedTextField(name, { name = it.copy(text = it.text.take(60)) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    if (naming && !leaving) {
+        AlertDialog(
+            onDismissRequest = { naming = false },
+            title = { Text("Name this label") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("To find it again under Templates. It is not printed.", color = pal.muted)
+                    nameField()
+                }
+            },
+            confirmButton = { TextButton({ naming = false; s.saveAs(name.text, close = false) }) { Text(T("Save")) } },
+            dismissButton = { TextButton({ naming = false }) { Text(T("Cancel")) } },
+        )
+    }
     if (leaving) {
         AlertDialog(
             onDismissRequest = { leaving = false },
             title = { Text("Save changes?") },
-            text = { Text("Save this label before leaving? Saved labels are under Templates › My labels.") },
-            confirmButton = { TextButton({ leaving = false; s.saveAndClose() }) { Text("Save") } },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Save this label before leaving? Saved labels are under Templates › My labels.")
+                    if (info.nameIdea != null) nameField()
+                }
+            },
+            confirmButton = { TextButton({ leaving = false; s.saveAs(if (info.nameIdea != null) name.text else "", close = true) }) { Text("Save") } },
             dismissButton = {
                 Row {
                     TextButton({ leaving = false; s.closeLabel() }) { Text("Don't save", color = pal.danger) }

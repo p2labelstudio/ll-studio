@@ -24,7 +24,7 @@ pub fn export(
     path: &Path,
     project: &Project,
     calibration: Calibration,
-    font: &ab_glyph::FontArc,
+    font: &crate::fonts::LabelFont,
     start: usize,
     end: usize,
 ) -> Result<(), String> {

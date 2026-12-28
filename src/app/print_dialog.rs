@@ -1,6 +1,6 @@
 //! Print dialog and background print jobs.
 use super::theme::{self, row};
-use ab_glyph::FontArc;
+use crate::fonts::LabelFont;
 use eframe::egui::{self, RichText, Vec2};
 use crate::{
     model::{Calibration, Project},
@@ -187,7 +187,7 @@ struct LookingOn {
 }
 
 impl LookingOn {
-    fn start(ctx: &egui::Context, project: Project, pages: Vec<usize>, font: FontArc, printing: crate::print_check::Printing) -> Self {
+    fn start(ctx: &egui::Context, project: Project, pages: Vec<usize>, font: LabelFont, printing: crate::print_check::Printing) -> Self {
         let (tx, found) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let (stop, ctx) = (cancel.clone(), ctx.clone());
@@ -598,7 +598,7 @@ impl PrintDialog {
         project: Project,
         pages: Vec<usize>,
         copies: u32,
-        font: FontArc,
+        font: LabelFont,
         calibration_sheet: bool,
     ) {
         let labels = if calibration_sheet { 1 } else { crate::print_plan::totals(&project, &pages).1 };
@@ -701,7 +701,7 @@ impl PrintDialog {
         &mut self,
         ui: &mut egui::Ui,
         project: &mut Project,
-        font: &FontArc,
+        font: &LabelFont,
         current: usize,
         picked: &[usize],
         generation: u64,
@@ -1645,7 +1645,7 @@ pub(super) fn run_job(
     project: &Project,
     pages: &[usize],
     copies: u32,
-    font: &FontArc,
+    font: &LabelFont,
     calibration: Calibration,
     calibration_sheet: bool,
     tx: &mpsc::Sender<Msg>,
@@ -1740,7 +1740,7 @@ fn export_pdf(
     project: &Project,
     pages: &[usize],
     calibration: Calibration,
-    font: &FontArc,
+    font: &LabelFont,
 ) -> (bool, String) {
     if pages.is_empty() {
         return (true, "Nothing to export".into());
@@ -1781,7 +1781,7 @@ fn export_images(
     project: &Project,
     pages: &[usize],
     calibration: Calibration,
-    font: &FontArc,
+    font: &LabelFont,
     ext: &str,
 ) -> (bool, String) {
     if pages.is_empty() {
@@ -1840,7 +1840,7 @@ fn save_prn(
     pages: &[usize],
     copies: u32,
     calibration: Calibration,
-    font: &FontArc,
+    font: &LabelFont,
 ) -> (bool, String) {
     let Some(path): Option<PathBuf> = rfd::FileDialog::new()
         .add_filter("Printer file", &["prn"])

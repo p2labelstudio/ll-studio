@@ -277,6 +277,8 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     /** The server in use, whether it is a self-hosted one, and the build's own ("" in the community edition). */
     var server by mutableStateOf("")
     var customServer by mutableStateOf(false)
+    /** New labels stay on this phone, by the person's choice; otherwise they sync. */
+    var keepNewHere by mutableStateOf(false)
     var defaultServer by mutableStateOf("")
     /** LL Studio Cloud's address (the official builds' default; a choice in the community edition). */
     var cloudServer by mutableStateOf("")
@@ -689,7 +691,11 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         sync(quiet = true)
     }
 
-    /** Shares every label kept only on this phone with the team. */
+    fun chooseKeepNewHere(on: Boolean) = scope.launch {
+        Engine.cloud("keep_new_here", JSONObject().put("on", on)).orSay()?.let { keepNewHere = on }
+    }
+
+    /** Puts every label kept only on this phone in the cloud (a team's labels are shared there). */
     fun shareAll() = scope.launch {
         templates.filter { !it.cloud }.forEach { Engine.call("cloud", JSONObject().put("id", it.id).put("on", true)).orSay() }
         refreshTemplates().join()
@@ -842,6 +848,12 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     fun redo() = edit { Engine.redo() }
 
     fun updateLabel(patch: JSONObject) = edit { Engine.updateLabel(patch) }
+
+    /** The first save of a label: with the name typed for it. */
+    fun saveAs(name: String, close: Boolean) = scope.launch {
+        if (name.isNotBlank()) Engine.updateLabel(JSONObject().put("name", name.trim())).orSay() ?: return@launch
+        if (close) saveAndClose() else save()
+    }
 
     fun save() = scope.launch {
         if (!maySave(label?.id)) return@launch
@@ -1236,6 +1248,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         lastSync = o.optLong("last_sync")
         server = o.optString("server")
         customServer = o.optBoolean("custom_server")
+        keepNewHere = o.optBoolean("keep_new_here")
         defaultServer = o.optString("default_server")
         cloudServer = o.optString("cloud_server").trimEnd('/')
     }
@@ -1408,7 +1421,13 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
             if (problems.isNotEmpty()) usage.event("sync_failed")
             when {
                 problems.isNotEmpty() -> say(problems.first(), true)
-                !quiet -> say("Synced: ${o.optInt("sent")} sent, ${o.optInt("received")} received")
+                !quiet -> {
+                    val here = templates.count { !it.cloud }
+                    // "Synced" alone would hide that some labels are on no other device.
+                    val only = if (here == 0) "" else if (here == 1) ". 1 label is only on this phone" else ". $here labels are only on this phone"
+                    val moved = o.optInt("sent") + o.optInt("received")
+                    say((if (moved == 0) "Everything is up to date" else "Synced: ${o.optInt("sent")} sent, ${o.optInt("received")} received") + only)
+                }
             }
             // Refresh the cloud marks on the cards.
             if (!quiet || o.optInt("sent") > 0) refreshTemplates()

@@ -1,5 +1,6 @@
 use crate::model::*;
-use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
+use crate::{fonts::LabelFont, shape::Line};
+use ab_glyph::{Font, ScaleFont};
 use image::{Rgba, RgbaImage};
 use imageproc::{
     drawing::draw_hollow_rect_mut,
@@ -11,14 +12,14 @@ use rxing::{BarcodeFormat as RFormat, MultiFormatWriter, Writer};
 
 const BLACK: Rgba<u8> = Rgba([0, 0, 0, 255]);
 
-pub fn load_font() -> Result<FontArc, String> {
+pub fn load_font() -> Result<LabelFont, String> {
     crate::fonts::default_face()
         .or_else(|| crate::fonts::resolve("Segoe UI", false, false))
         .ok_or_else(|| "No usable font found (Segoe UI, Arial, DejaVu Sans, Liberation Sans or Noto Sans) to render label text".into())
 }
 
 /// Font for a text element, falling back to the application default.
-pub fn element_font(style: &TextStyle, fallback: &FontArc) -> FontArc {
+pub fn element_font(style: &TextStyle, fallback: &LabelFont) -> LabelFont {
     if style.family.is_empty() && !style.bold && !style.italic {
         return fallback.clone();
     }
@@ -26,47 +27,9 @@ pub fn element_font(style: &TextStyle, fallback: &FontArc) -> FontArc {
         .unwrap_or_else(|| fallback.clone())
 }
 
-/// The letters of `text` a font has no picture for: they print as empty boxes.
-fn missing_letters(text: &str, font: &FontArc) -> String {
-    let mut missing = String::new();
-    for c in text.chars() {
-        // Joiners and variation marks are never drawn themselves.
-        let unseen = c.is_control() || c.is_whitespace() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ad}');
-        if !unseen && font.glyph_id(c).0 == 0 && !missing.contains(c) {
-            missing.push(c);
-        }
-    }
-    missing
-}
-
-/// A script whose letters change shape or order next to each other, or run from right to
-/// left, when `text` holds any.
-fn joined_script(text: &str) -> Option<&'static str> {
-    text.chars().find_map(|c| {
-        Some(match c as u32 {
-            0x0590..=0x05ff => "Hebrew",
-            0x0600..=0x06ff | 0x0750..=0x077f | 0x08a0..=0x08ff => "Arabic",
-            0x0900..=0x097f => "Hindi",
-            0x0980..=0x09ff => "Bengali",
-            0x0a00..=0x0a7f => "Punjabi",
-            0x0a80..=0x0aff => "Gujarati",
-            0x0b00..=0x0b7f => "Odia",
-            0x0b80..=0x0bff => "Tamil",
-            0x0c00..=0x0c7f => "Telugu",
-            0x0c80..=0x0cff => "Kannada",
-            0x0d00..=0x0d7f => "Malayalam",
-            0x0d80..=0x0dff => "Sinhala",
-            0x0f00..=0x0fff => "Tibetan",
-            0x1000..=0x109f => "Burmese",
-            0x1780..=0x17ff => "Khmer",
-            _ => return None,
-        })
-    })
-}
-
-/// What is wrong with the letters of an object, in words for the person who typed them: the
-/// font lacks some, or they need joining up. `content` is as printed (fields filled in).
-pub fn letters_problem(e: &Element, content: &str, fallback: &FontArc) -> Option<String> {
+/// What is wrong with the letters of an object, in words for the person who typed them: no
+/// font on this device has some of them. `content` is as printed (fields filled in).
+pub fn letters_problem(e: &Element, content: &str, fallback: &LabelFont) -> Option<String> {
     let shown = match e.kind {
         Kind::Text | Kind::Table | Kind::ArcText => content.into(),
         Kind::Time => crate::clock::now().format(content).to_string().into(),
@@ -77,43 +40,67 @@ pub fn letters_problem(e: &Element, content: &str, fallback: &FontArc) -> Option
     if shown.is_ascii() {
         return None;
     }
-    let missing = missing_letters(&shown, &element_font(&e.style, fallback));
-    if !missing.is_empty() {
-        let some: Vec<String> = missing.chars().take(4).map(String::from).collect();
-        let more = if missing.chars().count() > 4 { "…" } else { "" };
-        return Some(format!("The font has no {}{more} and prints a box instead. Choose another font", some.join(" ")));
+    let missing = crate::shape::missing(&shown, &element_font(&e.style, fallback), e.style.bold, e.style.italic);
+    if missing.is_empty() {
+        return None;
     }
-    joined_script(&shown).map(|script| format!("{script} letters may print in the wrong shape or order. Look at the label before you print it"))
+    let some: Vec<String> = missing.chars().take(4).map(String::from).collect();
+    let more = if missing.chars().count() > 4 { "…" } else { "" };
+    Some(format!("No font on this device has {}{more}, so a box prints instead. Add a font that has it", some.join(" ")))
 }
 
-/// Pixel scale for an em size, so `font_mm` matches the point size in other software.
-fn px_scale(font: &FontArc, em_px: f32) -> PxScale {
-    let upem = font.units_per_em().unwrap_or(1000.);
-    PxScale::from(em_px * font.height_unscaled() / upem)
-}
-fn styled_scale(font: &FontArc, em_px: f32, style: &TextStyle) -> PxScale {
-    let mut scale = px_scale(font, em_px);
-    scale.x *= style.width_scale.clamp(0.2, 5.);
-    scale
+/// A font at the size and width an object uses it.
+struct Pen {
+    font: LabelFont,
+    bold: bool,
+    italic: bool,
+    em_px: f32,
+    stretch: f32,
 }
 
-fn line_width(font: &FontArc, scale: PxScale, text: &str) -> f32 {
-    let scaled = font.as_scaled(scale);
-    let mut width = 0.;
-    let mut previous = None;
-    // Tabs and other control characters print as spaces rather than missing-glyph boxes.
-    for c in text.chars().map(|c| if c.is_control() { ' ' } else { c }) {
-        let id = scaled.glyph_id(c);
-        if let Some(p) = previous {
-            width += scaled.kern(p, id);
+/// The room a font's lines take: above the baseline, in all, and between two lines.
+#[derive(Clone, Copy)]
+struct Room {
+    ascent: f32,
+    height: f32,
+    gap: f32,
+}
+
+impl Pen {
+    fn new(style: &TextStyle, em_px: f32, fallback: &LabelFont) -> Self {
+        Self { font: element_font(style, fallback), bold: style.bold, italic: style.italic, em_px, stretch: style.width_scale.clamp(0.2, 5.) }
+    }
+
+    fn line(&self, text: &str) -> Line {
+        crate::shape::line(text, &self.font, self.bold, self.italic, self.em_px, self.stretch)
+    }
+
+    fn width(&self, text: &str) -> f32 {
+        self.line(text).width
+    }
+
+    /// As much as the tallest font of the lines needs: letters lent by another font may stand
+    /// higher or hang lower than the chosen one.
+    fn room(&self, lines: &[Line]) -> Room {
+        let of = |font: &LabelFont| {
+            let scaled = font.as_scaled(crate::shape::px_scale(font, self.em_px, self.stretch));
+            (scaled.ascent(), scaled.descent(), scaled.line_gap())
+        };
+        let (mut ascent, mut descent, gap) = of(&self.font);
+        for font in lines.iter().flat_map(|l| l.fonts.iter().skip(1)) {
+            let (up, down, _) = of(font);
+            (ascent, descent) = (ascent.max(up), descent.min(down));
         }
-        width += scaled.h_advance(id);
-        previous = Some(id);
+        Room { ascent, height: ascent - descent, gap }
     }
-    width
+
+    /// Faux bold for a font without a real one: how far its letters are smeared.
+    fn embolden(&self, font: &LabelFont) -> f32 {
+        if self.bold && !font.is_bold() { (self.em_px * 0.04).max(0.5) } else { 0. }
+    }
 }
 
-fn wrap_lines(font: &FontArc, scale: PxScale, text: &str, max_width: Option<f32>) -> Vec<String> {
+fn wrap_lines(pen: &Pen, text: &str, max_width: Option<f32>) -> Vec<String> {
     let mut lines = Vec::new();
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     // A trailing line break does not add an empty line (as in BarTender and Word).
@@ -130,11 +117,31 @@ fn wrap_lines(font: &FontArc, scale: PxScale, text: &str, max_width: Option<f32>
             } else {
                 format!("{line} {word}")
             };
-            if !line.is_empty() && line_width(font, scale, &candidate) > max {
-                lines.push(std::mem::take(&mut line));
-                line = word.to_string();
-            } else {
+            if pen.width(&candidate) <= max {
                 line = candidate;
+                continue;
+            }
+            // Writing without spaces goes on in the same line, as far as it fits.
+            let breaks = crate::shape::breaks(word);
+            if breaks.is_empty() {
+                if line.is_empty() {
+                    line = candidate;
+                } else {
+                    lines.push(std::mem::replace(&mut line, word.to_string()));
+                }
+                continue;
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            let mut from = 0;
+            for to in breaks.into_iter().chain([word.len()]) {
+                let part = &word[from..to];
+                if !line.trim_end().is_empty() && pen.width(&format!("{line}{part}")) > max {
+                    lines.push(std::mem::take(&mut line).trim_end().to_string());
+                }
+                line.push_str(part);
+                from = to;
             }
         }
         lines.push(line);
@@ -148,55 +155,31 @@ pub fn measure_text(
     style: &TextStyle,
     font_mm: f32,
     wrap_width_mm: Option<f32>,
-    fallback: &FontArc,
+    fallback: &LabelFont,
 ) -> (f32, f32) {
-    let font = element_font(style, fallback);
     // Measure at 1 px per 0.01 mm for precision, then convert back.
     let ppm = 100.;
-    let scale = styled_scale(&font, font_mm * ppm, style);
-    let lines = wrap_lines(&font, scale, text, wrap_width_mm.map(|w| w * ppm));
-    let scaled = font.as_scaled(scale);
-    let line_height = scaled.height() + scaled.line_gap();
-    let width = lines
-        .iter()
-        .map(|l| line_width(&font, scale, l))
-        .fold(0., f32::max);
-    let height = line_height * (lines.len().max(1) as f32 - 1.) + scaled.height();
+    let pen = Pen::new(style, font_mm * ppm, fallback);
+    let lines: Vec<Line> = wrap_lines(&pen, text, wrap_width_mm.map(|w| w * ppm)).iter().map(|l| pen.line(l)).collect();
+    let room = pen.room(&lines);
+    let width = lines.iter().map(|l| l.width).fold(0., f32::max);
+    let height = (room.height + room.gap) * (lines.len().max(1) as f32 - 1.) + room.height;
     (wrap_width_mm.unwrap_or(width / ppm), height / ppm)
 }
 
-/// Blends a glyph run into `layer`, coverage as alpha.
-fn draw_line(
-    layer: &mut RgbaImage,
-    font: &FontArc,
-    scale: PxScale,
-    text: &str,
-    x: f32,
-    baseline: f32,
-    squeeze: f32,
-    embolden: f32,
-) {
+/// Blends a line of glyphs into `layer`, coverage as alpha.
+fn draw_line(layer: &mut RgbaImage, pen: &Pen, line: &Line, x: f32, baseline: f32, squeeze: f32) {
+    let (w, h) = (layer.width() as i32, layer.height() as i32);
     // Condensing is done by the rasteriser (a narrower horizontal scale), never by moving
     // pixels afterwards, which dropped or doubled columns and notched the stems.
-    let scale = PxScale {
-        x: scale.x * squeeze,
-        y: scale.y,
-    };
-    let scaled = font.as_scaled(scale);
-    let mut caret = x;
-    let mut previous = None;
-    let (w, h) = (layer.width() as i32, layer.height() as i32);
-    // Faux bold: the same glyph again at sub-pixel offsets, keeping the strongest coverage.
-    let passes: &[f32] = if embolden > 0. { &[0., 0.5, 1.] } else { &[0.] };
-    // Tabs and other control characters print as spaces rather than missing-glyph boxes.
-    for c in text.chars().map(|c| if c.is_control() { ' ' } else { c }) {
-        let id = scaled.glyph_id(c);
-        if let Some(p) = previous {
-            caret += scaled.kern(p, id);
-        }
+    let fonts: Vec<_> = line.fonts.iter().map(|f| (f, crate::shape::px_scale(f, pen.em_px, pen.stretch * squeeze), pen.embolden(f))).collect();
+    for glyph in &line.glyphs {
+        let (font, scale, embolden) = fonts[glyph.font];
+        // Faux bold: the same glyph again at sub-pixel offsets, keeping the strongest coverage.
+        let passes: &[f32] = if embolden > 0. { &[0., 0.5, 1.] } else { &[0.] };
         for step in passes {
-            let at = ab_glyph::point(caret + step * embolden * squeeze, baseline);
-            let Some(outlined) = font.outline_glyph(id.with_scale_and_position(scale, at)) else {
+            let at = ab_glyph::point(x + glyph.x * squeeze + step * embolden * squeeze, baseline - glyph.y);
+            let Some(outlined) = font.outline_glyph(glyph.id.with_scale_and_position(scale, at)) else {
                 break;
             };
             let bounds = outlined.px_bounds();
@@ -213,19 +196,16 @@ fn draw_line(
                 }
             });
         }
-        caret += scaled.h_advance(id);
-        previous = Some(id);
     }
 }
 
 /// Top and bottom of the ink of a line, relative to its baseline. None for blank text.
-fn ink_range(font: &FontArc, scale: PxScale, text: &str) -> Option<(f32, f32)> {
-    let scaled = font.as_scaled(scale);
-    text.chars()
-        .filter_map(|c| {
-            let glyph = scaled
-                .glyph_id(c)
-                .with_scale_and_position(scale, ab_glyph::point(0., 0.));
+fn ink_range(pen: &Pen, line: &Line) -> Option<(f32, f32)> {
+    line.glyphs
+        .iter()
+        .filter_map(|g| {
+            let font = &line.fonts[g.font];
+            let glyph = g.id.with_scale_and_position(crate::shape::px_scale(font, pen.em_px, pen.stretch), ab_glyph::point(0., 0. - g.y));
             let bounds = font.outline_glyph(glyph)?.px_bounds();
             Some((bounds.min.y, bounds.max.y))
         })
@@ -244,13 +224,12 @@ struct TextBox<'a> {
     line_ink: Option<(f32, f32)>,
 }
 
-fn draw_text_box(layer: &mut RgbaImage, b: TextBox, fallback: &FontArc, top: f32) {
-    let font = element_font(b.style, fallback);
-    let scale = styled_scale(&font, b.em_px, b.style);
-    let scaled = font.as_scaled(scale);
-    let lines = wrap_lines(&font, scale, b.text, b.style.wrap.then_some(b.width as f32));
-    let line_height = scaled.height() + scaled.line_gap();
-    let block = line_height * (lines.len().max(1) as f32 - 1.) + scaled.height();
+fn draw_text_box(layer: &mut RgbaImage, b: TextBox, fallback: &LabelFont, top: f32) {
+    let pen = Pen::new(b.style, b.em_px, fallback);
+    let lines: Vec<Line> = wrap_lines(&pen, b.text, b.style.wrap.then_some(b.width as f32)).iter().map(|l| pen.line(l)).collect();
+    let room = pen.room(&lines);
+    let line_height = room.height + room.gap;
+    let block = line_height * (lines.len().max(1) as f32 - 1.) + room.height;
     let top = if b.valign_center {
         ((b.height as f32 - block) / 2.).max(0.)
     } else {
@@ -259,12 +238,12 @@ fn draw_text_box(layer: &mut RgbaImage, b: TextBox, fallback: &FontArc, top: f32
     // A font leaves room for accents above its capitals. In a box as low as the letters
     // that room would push the tails of g, p and y out at the bottom: use it for them.
     let shared = b.line_ink.filter(|_| lines.len() == 1);
-    let first = shared.or_else(|| lines.first().and_then(|l| ink_range(&font, scale, l)));
-    let last = shared.or_else(|| lines.last().and_then(|l| ink_range(&font, scale, l)));
+    let first = shared.or_else(|| lines.first().and_then(|l| ink_range(&pen, l)));
+    let last = shared.or_else(|| lines.last().and_then(|l| ink_range(&pen, l)));
     let top = match (first, last) {
         (Some((ink_top, _)), Some((_, ink_bottom))) => {
-            let baseline = top + scaled.ascent();
-            let below = baseline + block - scaled.height() + ink_bottom - b.height as f32;
+            let baseline = top + room.ascent;
+            let below = baseline + block - room.height + ink_bottom - b.height as f32;
             let above = baseline + ink_top;
             if below > 0. && below <= above {
                 top - below
@@ -277,14 +256,8 @@ fn draw_text_box(layer: &mut RgbaImage, b: TextBox, fallback: &FontArc, top: f32
         }
         _ => top,
     };
-    // Faces without a real bold get a horizontal smear proportional to size.
-    let embolden = if b.style.bold && !crate::fonts::has_true_bold(&b.style.family) {
-        (b.em_px * 0.04).max(0.5)
-    } else {
-        0.
-    };
     for (i, line) in lines.iter().enumerate() {
-        let natural = line_width(&font, scale, line) + embolden;
+        let natural = line.width + line.fonts.iter().map(|f| pen.embolden(f)).fold(0., f32::max);
         let squeeze = if b.style.fit && natural > b.width as f32 && natural > 0. {
             b.width as f32 / natural
         } else {
@@ -296,8 +269,7 @@ fn draw_text_box(layer: &mut RgbaImage, b: TextBox, fallback: &FontArc, top: f32
             Align::Center => (b.width as f32 - used) / 2.,
             Align::Right => b.width as f32 - used,
         };
-        let baseline = top + i as f32 * line_height + scaled.ascent();
-        draw_line(layer, &font, scale, line, x, baseline, squeeze, embolden);
+        draw_line(layer, &pen, line, x, top + i as f32 * line_height + room.ascent, squeeze);
     }
 }
 
@@ -756,7 +728,7 @@ pub fn render(
     p: &Project,
     c: Calibration,
     dpi: f32,
-    font: &FontArc,
+    font: &LabelFont,
     calibration: bool,
 ) -> Result<RgbaImage, String> {
     render_row(p, c, dpi, font, calibration, 0)
@@ -765,7 +737,7 @@ pub fn render_row(
     p: &Project,
     c: Calibration,
     dpi: f32,
-    font: &FontArc,
+    font: &LabelFont,
     calibration: bool,
     row: usize,
 ) -> Result<RgbaImage, String> {
@@ -775,7 +747,7 @@ pub fn render_preview_row(
     p: &Project,
     c: Calibration,
     dpi: f32,
-    font: &FontArc,
+    font: &LabelFont,
     calibration: bool,
     row: usize,
 ) -> Result<RgbaImage, String> {
@@ -790,7 +762,7 @@ pub fn render_preview_row(
 /// The label for an editor: what can be drawn is, and the objects that cannot come back with
 /// the reason, by their place in the label. A record with a bad value never leaves the picture
 /// of another record standing.
-pub fn render_preview(p: &Project, dpi: f32, font: &FontArc, row: usize) -> Result<(RgbaImage, Vec<(usize, String)>), String> {
+pub fn render_preview(p: &Project, dpi: f32, font: &LabelFont, row: usize) -> Result<(RgbaImage, Vec<(usize, String)>), String> {
     let mut problems = Vec::new();
     let image = render_row_mode(p, Calibration::default(), dpi, font, false, row, Some(&mut problems))?;
     Ok((image, problems))
@@ -804,7 +776,7 @@ fn render_calibration_sheet(
     pos: impl Fn(f32, f32) -> (i32, i32),
     px: impl Fn(f32) -> i32,
     scale: f32,
-    font: &FontArc,
+    font: &LabelFont,
     dpi: f32,
 ) {
     let mut x = 0.;
@@ -831,28 +803,15 @@ fn render_calibration_sheet(
         );
         y += 1.;
     }
-    let em = (2.4 * dpi / 25.4 * scale).max(6.);
-    let style = TextStyle::default();
-    let glyphs = element_font(&style, font);
-    let size = styled_scale(&glyphs, em, &style);
+    let pen = Pen::new(&TextStyle::default(), (2.4 * dpi / 25.4 * scale).max(6.), font);
+    let ascent = pen.room(&[]).ascent;
     // draw_line paints onto transparent layers, so compose the numbers separately.
     let mut layer = RgbaImage::new(out.width(), out.height());
     let mut mark = 10;
     while mark as f32 <= p.width - 2. {
-        let label = mark.to_string();
-        let width = line_width(&glyphs, size, &label);
+        let label = pen.line(&mark.to_string());
         let (cx, top) = pos(mark as f32, 4.6);
-        let ascent = glyphs.as_scaled(size).ascent();
-        draw_line(
-            &mut layer,
-            &glyphs,
-            size,
-            &label,
-            cx as f32 - width / 2.,
-            top as f32 + ascent,
-            1.,
-            0.,
-        );
+        draw_line(&mut layer, &pen, &label, cx as f32 - label.width / 2., top as f32 + ascent, 1.);
         mark += 10;
     }
     image::imageops::overlay(out, &layer, 0, 0);
@@ -868,7 +827,7 @@ fn render_row_mode(
     p: &Project,
     c: Calibration,
     dpi: f32,
-    font: &FontArc,
+    font: &LabelFont,
     calibration: bool,
     row: usize,
     mut preview: Option<&mut Vec<(usize, String)>>,
@@ -945,7 +904,7 @@ pub fn element_bitmap(
     row: usize,
     dpi: f32,
     c: Calibration,
-    font: &FontArc,
+    font: &LabelFont,
 ) -> Result<Option<ElementBitmap>, String> {
     let Some(content) =
         resolved_content(p, e, row).map_err(|err| format!("{}: {err}", display_name(e)))?
@@ -991,7 +950,7 @@ pub fn draw_element(
     e: &Element,
     content: &str,
     dpi: f32,
-    font: &FontArc,
+    font: &LabelFont,
 ) -> Result<ElementBitmap, String> {
     let px = |v: f32| mm_pixels(v, dpi);
     let rotation = e.rotation % 360;
@@ -1089,7 +1048,7 @@ fn hr_layer(
     ew: u32,
     text_h: u32,
     em_px: f32,
-    font: &FontArc,
+    font: &LabelFont,
 ) -> (RgbaImage, i64) {
     let style = TextStyle {
         align: Align::Center,
@@ -1097,9 +1056,7 @@ fn hr_layer(
         wrap: false,
         ..e.style.clone()
     };
-    let glyphs = element_font(&style, font);
-    let natural =
-        line_width(&glyphs, styled_scale(&glyphs, em_px, &style), content).ceil() as u32 + 4;
+    let natural = Pen::new(&style, em_px, font).width(content).ceil() as u32 + 4;
     let width = natural.max(ew);
     let mut layer = RgbaImage::from_pixel(width, text_h, Rgba([0, 0, 0, 0]));
     draw_text_box(
@@ -1127,7 +1084,7 @@ fn render_element(
     ew: u32,
     eh: u32,
     dpi: f32,
-    font: &FontArc,
+    font: &LabelFont,
 ) -> Result<(RgbaImage, Option<(RgbaImage, i64, i64)>), String> {
     let mut layer = RgbaImage::from_pixel(ew, eh, Rgba([0, 0, 0, 0]));
     let mut overflow = None;
@@ -1365,13 +1322,12 @@ fn render_element(
             }
             let padding = mm(0.5);
             let em = mm(e.font_mm).min(cell_h * 0.8);
-            let row_font = element_font(&e.style, font);
-            let row_scale = styled_scale(&row_font, em, &e.style);
+            let pen = Pen::new(&e.style, em, font);
             for (row_index, cells) in rows.iter().enumerate() {
                 let line_ink = cells
                     .iter()
-                    .filter(|c| !e.style.wrap || wrap_lines(&row_font, row_scale, c, Some((cell_w - 2. * padding).max(1.) as u32 as f32)).len() == 1)
-                    .filter_map(|c| ink_range(&row_font, row_scale, c))
+                    .filter(|c| !e.style.wrap || wrap_lines(&pen, c, Some((cell_w - 2. * padding).max(1.) as u32 as f32)).len() == 1)
+                    .filter_map(|c| ink_range(&pen, &pen.line(c)))
                     .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
                 for (column, cell) in cells.iter().enumerate() {
                     if cell.is_empty() {
@@ -1404,36 +1360,52 @@ fn render_element(
             }
         }
         Kind::ArcText => {
-            let chars: Vec<char> = content.chars().take(80).collect();
-            if !chars.is_empty() {
-                let glyph_font = element_font(&e.style, font);
+            let words: String = content.chars().take(80).collect();
+            let pen = Pen::new(&TextStyle { width_scale: 1., ..e.style.clone() }, mm(e.font_mm).max(1.), font);
+            let line = pen.line(&words);
+            // The letters, each with its marks: glyphs that belong together turn together.
+            let mut letters: Vec<Line> = Vec::new();
+            let mut cluster = None;
+            for glyph in &line.glyphs {
+                if cluster != Some(glyph.cluster) {
+                    letters.push(Line { fonts: line.fonts.clone(), glyphs: Vec::new(), width: 0., joined: true });
+                    cluster = Some(glyph.cluster);
+                }
+                if let Some(letter) = letters.last_mut() {
+                    letter.width += glyph.advance;
+                    letter.glyphs.push(*glyph);
+                }
+            }
+            if !letters.is_empty() {
                 let sweep = e.arc_degrees.to_radians();
                 let half = sweep / 2.;
-                let font_px = mm(e.font_mm).max(1.);
+                let font_px = pen.em_px;
                 let radius = ((ew as f32 - font_px) / 2. / half.sin())
                     .min((eh as f32 - font_px) / (1. - half.cos()).max(0.1))
                     .max(1.);
                 let patch_size = (font_px * 2.5).ceil().max(8.) as u32;
-                for (index, letter) in chars.iter().enumerate() {
-                    let fraction = (index as f32 + 0.5) / chars.len() as f32;
-                    let angle = -half + fraction * sweep;
+                let room = pen.room(&letters);
+                let count = letters.len() as f32;
+                // Joined writing keeps its own distances, as far as the arc is long enough.
+                let along = (line.width / (radius * sweep)).max(1.);
+                let mut before = -line.width / 2.;
+                for (index, letter) in letters.iter().enumerate() {
+                    let fraction = (index as f32 + 0.5) / count;
+                    let middle = before + letter.width / 2.;
+                    before += letter.width;
+                    let angle = if line.joined { middle / radius / along } else { -half + fraction * sweep };
                     let cx = ew as f32 / 2. + radius * angle.sin();
                     let cy = eh as f32 - font_px - radius * (angle.cos() - half.cos());
                     let mut glyph =
                         RgbaImage::from_pixel(patch_size, patch_size, Rgba([0, 0, 0, 0]));
-                    let scale = px_scale(&glyph_font, font_px);
-                    let letter = letter.to_string();
-                    let lw = line_width(&glyph_font, scale, &letter);
-                    let scaled = glyph_font.as_scaled(scale);
+                    let start = letter.glyphs.iter().map(|g| g.x).fold(f32::MAX, f32::min);
                     draw_line(
                         &mut glyph,
-                        &glyph_font,
-                        scale,
-                        &letter,
-                        (patch_size as f32 - lw) / 2.,
-                        (patch_size as f32 - scaled.height()) / 2. + scaled.ascent(),
+                        &pen,
+                        letter,
+                        (patch_size as f32 - letter.width) / 2. - start,
+                        (patch_size as f32 - room.height) / 2. + room.ascent,
                         1.,
-                        0.,
                     );
                     let rotated = rotate_about_center(
                         &glyph,
@@ -1464,7 +1436,7 @@ fn fill_rect(layer: &mut RgbaImage, x: u32, y: u32, w: u32, h: u32) {
 
 /// Whether every page can print, before the first one goes out: its fields have values, and
 /// its codes and pictures can be drawn at this resolution. Texts always can.
-pub fn check_rows(p: &Project, c: Calibration, dpi: f32, font: &FontArc, pages: &[usize]) -> Result<(), String> {
+pub fn check_rows(p: &Project, c: Calibration, dpi: f32, font: &LabelFont, pages: &[usize]) -> Result<(), String> {
     match first_bad(p, c, dpi, font, pages) {
         Some(bad) => Err(on_record(p, &p.elements[bad.element], bad.page, bad.why)),
         None => Ok(()),
@@ -1480,7 +1452,7 @@ pub struct Bad {
 }
 
 /// The first of `pages` with an object that cannot be drawn.
-pub fn first_bad(p: &Project, c: Calibration, dpi: f32, font: &FontArc, pages: &[usize]) -> Option<Bad> {
+pub fn first_bad(p: &Project, c: Calibration, dpi: f32, font: &LabelFont, pages: &[usize]) -> Option<Bad> {
     let check = |e: &Element, page: usize| -> Result<(), String> {
         if matches!(e.kind, Kind::Text | Kind::Time) {
             return resolved_content(p, e, page).map(|_| ()).map_err(|why| format!("{}: {why}", display_name(e)));
@@ -1520,7 +1492,7 @@ pub fn render_pages(
     p: &Project,
     c: Calibration,
     dpi: f32,
-    font: &FontArc,
+    font: &LabelFont,
     calibration: bool,
     pages: &[usize],
     progress: &(dyn Fn(usize) + Sync),
@@ -1609,6 +1581,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Every writing system on one sheet, to look at (bench/out/scripts.png).
+    #[test]
+    #[ignore = "makes a picture to look at"]
+    fn picture_of_writing_systems() {
+        let words = ["हिन्दी: शुद्ध घी, क्षत्रिय, र्कि", "தமிழ்: கோதுமை மாவு", "বাংলা: খাঁটি মধু", "తెలుగు: స్వచ్ఛమైన", "ಕನ್ನಡ: ಸಕ್ಕರೆ", "മലയാളം: പഞ്ചസാര", "ગુજરાતી: ખાંડ", "ਪੰਜਾਬੀ: ਖੰਡ", "العربية: عسل طبيعي 500 g", "עברית: דבש (טהור) 12", "ไทย: น้ำผึ้งแท้", "中文：纯天然蜂蜜", "日本語：はちみつ", "한국어: 꿀", "Ελληνικά, Русский, café €₹→", "Emoji 🙂🍯 ✓"];
+        let mut p = Project { width: 150., height: 100., elements: Vec::new(), ..Default::default() };
+        for (i, w) in words.iter().enumerate() {
+            let mut e = Element::new(Kind::Text, *w, 3. + (i % 2) as f32 * 74., 2. + (i / 2) as f32 * 9., 70., 8.);
+            e.font_mm = 5.;
+            e.style.bold = i % 4 == 3;
+            p.elements.push(e);
+        }
+        let mut arc = Element::new(Kind::ArcText, "शुद्ध शहद عسل", 5., 74., 60., 24.);
+        arc.font_mm = 5.;
+        let mut wrapped = Element::new(Kind::Text, "原材料名：純小麦粉、砂糖、食塩、植物油脂、膨張剤 น้ำตาลทรายขาวบริสุทธิ์ शुद्ध गेहूं का आटा", 75., 74., 72., 25.);
+        wrapped.font_mm = 4.;
+        wrapped.style.wrap = true;
+        p.elements.extend([arc, wrapped]);
+        let image = render_row(&p, Calibration::default(), 203., &load_font().unwrap(), false, 0).unwrap();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("bench/out");
+        std::fs::create_dir_all(&dir).unwrap();
+        image.save(dir.join("scripts.png")).unwrap();
     }
 
     #[test]

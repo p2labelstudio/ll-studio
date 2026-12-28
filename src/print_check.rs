@@ -2,7 +2,7 @@
 //! names the object, so the person decides.
 use crate::model::{BarcodeFormat, Calibration, Element, GridCell, Kind, Project, ShapeKind};
 use crate::render;
-use ab_glyph::FontArc;
+use crate::fonts::LabelFont;
 
 /// Where and how finely the label prints. Bars are whole dots wide, so another resolution
 /// gives other bars and other gaps.
@@ -47,7 +47,7 @@ pub struct Found {
 /// Looks at every label of a run, for at most about `time`: the first record that cannot
 /// print, and what may spoil the others. The fullest records are looked at first, as their
 /// words are the ones that do not fit. `cancel` ends it early.
-pub fn check_run(project: &Project, pages: &[usize], font: &FontArc, printing: Printing, time: std::time::Duration, cancel: &std::sync::atomic::AtomicBool) -> Found {
+pub fn check_run(project: &Project, pages: &[usize], font: &LabelFont, printing: Printing, time: std::time::Duration, cancel: &std::sync::atomic::AtomicBool) -> Found {
     let until = std::time::Instant::now() + time;
     let over = || cancel.load(std::sync::atomic::Ordering::Relaxed) || std::time::Instant::now() > until;
     let row_of = |page: usize, e: usize| render::data_row_for_element(project, page, &project.elements[e]);
@@ -148,7 +148,7 @@ fn dark(p: &image::Rgba<u8>) -> bool {
 }
 
 impl Ink {
-    fn of(project: &Project, index: usize, e: &Element, row: usize, font: &FontArc, dpi: f32) -> Option<Self> {
+    fn of(project: &Project, index: usize, e: &Element, row: usize, font: &LabelFont, dpi: f32) -> Option<Self> {
         let bitmap = render::element_bitmap(project, e, row, dpi, Calibration::default(), font).ok()??;
         let (mut left, mut top, mut right, mut bottom) = (u32::MAX, u32::MAX, 0, 0);
         for (x, y, _) in bitmap.image.enumerate_pixels().filter(|(_, _, p)| dark(p)) {
@@ -204,7 +204,7 @@ fn called(e: &Element, content: &str) -> String {
 }
 
 /// Whether a text loses words or parts of letters at the edge of its own box.
-fn cut_by_its_box(e: &Element, content: &str, font: &FontArc, dpi: f32) -> bool {
+fn cut_by_its_box(e: &Element, content: &str, font: &LabelFont, dpi: f32) -> bool {
     if !matches!(e.kind, Kind::Text | Kind::Time) || content.trim().is_empty() {
         return false;
     }
@@ -264,7 +264,7 @@ fn quiet_zone(format: &BarcodeFormat) -> (f32, f32) {
 }
 
 /// What may spoil page `row`, at most one warning per object and kind.
-pub fn check(project: &Project, row: usize, font: &FontArc, printing: Printing) -> Vec<Warning> {
+pub fn check(project: &Project, row: usize, font: &LabelFont, printing: Printing) -> Vec<Warning> {
     let Printing { dpi, calibration } = printing;
     let inks: Vec<Ink> = (0..project.elements.len())
         .filter(|i| project.elements[*i].visible && project.elements[*i].printable)
@@ -379,7 +379,7 @@ pub fn check(project: &Project, row: usize, font: &FontArc, printing: Printing) 
 mod tests {
     use super::*;
 
-    fn font() -> FontArc {
+    fn font() -> LabelFont {
         render::load_font().unwrap()
     }
 
@@ -493,8 +493,7 @@ mod tests {
         assert!(said("Prix 5 €, café").is_empty());
         // No text font has a letter for a code point nobody may use.
         let found = said("Tea \u{e123}");
-        assert!(found.len() == 1 && found[0].contains("The font has no \u{e123} and prints a box"), "{found:?}");
-        assert!(said("नमस्ते")[0].contains("Choose another font") || said("नमस्ते")[0].contains("Hindi letters may print"));
+        assert!(found.len() == 1 && found[0].contains("No font on this device has \u{e123}, so a box prints"), "{found:?}");
     }
 
     /// The first label is fine; others of the run are not.

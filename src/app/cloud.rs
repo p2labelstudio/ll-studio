@@ -2,7 +2,7 @@
 //! history the same as on the phone app. Network calls run on a worker thread; the
 //! template library is only touched on the UI thread (see `crate::sync`).
 use super::theme;
-use ab_glyph::FontArc;
+use crate::fonts::LabelFont;
 use eframe::egui::{self, RichText};
 use crate::{
     library::Library,
@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 
 /// Where suggestions and problem reports go.
 const SUPPORT_EMAIL: &str = "support@p2label.com";
+const TERMS_URL: &str = "https://p2label.com/terms";
+const PRIVACY_URL: &str = "https://p2label.com/privacy";
 /// Where people who like LL Studio can review it.
 const REVIEW_URL: &str = "https://www.g2.com/products/ll-studio/take_survey";
 
@@ -617,7 +619,7 @@ impl CloudPanel {
         &mut self,
         ctx: &egui::Context,
         library: &mut Library,
-        font: &FontArc,
+        font: &LabelFont,
         hidden: bool,
     ) -> Option<(String, bool)> {
         library.share_new = self.share_new;
@@ -713,7 +715,7 @@ impl CloudPanel {
         &mut self,
         ctx: &egui::Context,
         library: &mut Library,
-        font: &FontArc,
+        font: &LabelFont,
         done: Done,
         full: bool,
     ) -> Option<(String, bool)> {
@@ -798,7 +800,15 @@ impl CloudPanel {
                 }
                 match (report.problems.first(), report.sent + report.received) {
                     (Some(problem), _) => Some((problem.clone(), true)),
-                    (None, 0) if manual => Some(("Already up to date".into(), false)),
+                    (None, 0) if manual => {
+                        // "Up to date" would hide that some labels are on no other device.
+                        let here = library.entries().iter().filter(|m| !m.deleted && !m.cloud).count();
+                        Some((match here {
+                            0 => "Everything is up to date".into(),
+                            1 => "Up to date. 1 label is only on this PC".to_string(),
+                            n => format!("Up to date. {n} labels are only on this PC"),
+                        }, false))
+                    }
                     (None, 0) => None,
                     (None, _) => Some((
                         format!("Synced: {} sent, {} received", report.sent, report.received),
@@ -827,6 +837,40 @@ impl CloudPanel {
 
     /// Signing in or making an account: Google (LL Studio Cloud only), email and password,
     /// an edition's other methods (`more`), and at the foot which server this is.
+    /// Title and line of the first screen, for what its form does now.
+    pub fn gate_words(&self) -> (&'static str, &'static str) {
+        if self.reset.is_some() {
+            ("Reset your password", "We email you a code to set a new one.")
+        } else if self.creating && !self.own_server {
+            ("Create your account", "Free to start, with a 14-day trial of every feature.")
+        } else if self.creating {
+            ("Create your account", "Your labels, printers and data stay on your own server.")
+        } else {
+            ("Sign in to LL Studio", "Sign in to start designing and printing labels.")
+        }
+    }
+
+    /// Why the button of the form is not ready, once something was typed.
+    fn form_needs(&self) -> Option<&'static str> {
+        let typed = !self.email.trim().is_empty() || !self.password.is_empty() || !self.name.trim().is_empty();
+        let address = self.email.trim().split_once('@').is_some_and(|(who, host)| !who.is_empty() && host.contains('.') && !host.ends_with('.'));
+        if !typed {
+            None
+        } else if self.creating && self.name.trim().is_empty() {
+            Some("Type your name")
+        } else if self.email.trim().is_empty() {
+            Some("Type your email address")
+        } else if !address {
+            Some("That is not a full email address yet")
+        } else if self.creating && self.password.len() < 8 {
+            Some("The password needs at least 8 characters")
+        } else if self.password.is_empty() {
+            Some("Type your password")
+        } else {
+            None
+        }
+    }
+
     fn sign_in_form(&mut self, ui: &mut egui::Ui, library: &Library, more: &mut dyn FnMut(&mut egui::Ui, &str)) {
         let ctx = ui.ctx().clone();
         // Google signs in to LL Studio Cloud accounts only.
@@ -868,6 +912,20 @@ impl CloudPanel {
                 theme::wide_button(ui, "user", if self.creating { "Create account" } else { "Sign in" })
             })
             .inner;
+        if let Some(needs) = self.form_needs().filter(|_| !ready && !self.busy()) {
+            ui.label(RichText::new(needs).color(theme::palette(ui.ctx()).muted).small());
+        }
+        if self.creating && !self.own_server {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.;
+                let muted = theme::palette(ui.ctx()).muted;
+                ui.label(RichText::new("By creating an account you agree to the ").color(muted).small());
+                ui.hyperlink_to(RichText::new("terms").small(), TERMS_URL);
+                ui.label(RichText::new(" and the ").color(muted).small());
+                ui.hyperlink_to(RichText::new("privacy policy").small(), PRIVACY_URL);
+                ui.label(RichText::new(".").color(muted).small());
+            });
+        }
         if (go.clicked()
             || (entered.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
             && ready
@@ -1058,15 +1116,30 @@ impl CloudPanel {
         ui.add_space(4.);
         let team = self.plan.in_team();
         ui.label(RichText::new(if team {
-            "Your team shares these labels, printers and data files. New labels are shared from the start; a label's cloud button under Mine keeps it on your own devices. Print history and the theme are yours."
+            "Your team shares these labels, printers and data files. New labels are shared from the start; a label's cloud button under Mine keeps it on this PC. Print history and the theme are yours."
+        } else if self.plan.sync {
+            "Labels, printers, data files and print history are on every device you sign in on. A label's cloud button under Mine keeps it on this PC."
         } else {
-            "A label syncs once you turn on its cloud button under Mine, so you choose which labels leave this PC. Printers and print history sync by themselves."
+            "Your plan keeps labels on this PC. Solo and up sync them between your devices."
         }).color(pal.muted).small());
+        if self.plan.can_design && (self.plan.sync || team) {
+            let mut here = self.cloud().keeps_new_here();
+            if ui.checkbox(&mut here, "Keep new labels on this PC only").on_hover_text("New labels stay here until you turn on their cloud button").changed() {
+                let saved = self.cloud().keep_new_here(here);
+                match saved {
+                    Ok(()) => {
+                        let shares = self.cloud().shares_new();
+                        self.share_new = shares;
+                    }
+                    Err(e) => self.note = Some((e, true)),
+                }
+            }
+        }
         let alone = library.entries().iter().filter(|m| !m.deleted && !m.cloud).count();
-        if team && self.plan.can_design && alone > 0 {
+        if (team || self.plan.sync) && self.plan.can_design && alone > 0 {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(format!("{alone} label{} only on this PC.", if alone == 1 { " is" } else { "s are" })).color(pal.muted).small());
-                if ui.small_button("Share all with the team").clicked() {
+                if ui.small_button(if team { "Share all with the team" } else { "Sync all of them" }).clicked() {
                     self.share_all = true;
                 }
             });

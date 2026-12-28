@@ -122,6 +122,8 @@ data class LabelInfo(
     val dirty: Boolean,
     val canUndo: Boolean,
     val canRedo: Boolean,
+    /** A name to offer: the label was never saved and still has the one every new label gets. */
+    val nameIdea: String? = null,
 )
 
 class Rendered(val bitmap: Bitmap, val dpi: Float)
@@ -214,6 +216,7 @@ object Engine {
             dirty = o.optBoolean("dirty"),
             canUndo = o.optBoolean("can_undo"),
             canRedo = o.optBoolean("can_redo"),
+            nameIdea = o.optString("name_idea").takeIf { !o.isNull("name_idea") && it.isNotEmpty() },
         )
     }
 

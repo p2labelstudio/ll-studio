@@ -3,7 +3,7 @@
 use super::document::{bounds, expand_groups, transform, Document, Selection};
 use super::theme::{self, Palette};
 use super::Action;
-use ab_glyph::FontArc;
+use crate::fonts::LabelFont;
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, FontId, PointerButton, Pos2, Rect,
     Sense, Shape, Stroke, StrokeKind, TextureHandle, Vec2,
@@ -309,7 +309,7 @@ impl Canvas {
         doc: &Document,
         row: usize,
         dpi: u32,
-        font: &FontArc,
+        font: &LabelFont,
     ) {
         let mut budget = std::time::Duration::from_millis(40);
         let started = std::time::Instant::now();
@@ -392,7 +392,7 @@ impl Canvas {
         doc: &mut Document,
         selection: &mut Selection,
         row: usize,
-        font: &FontArc,
+        font: &LabelFont,
         errors: &mut Vec<String>,
     ) -> Output {
         let mut out = Output {
