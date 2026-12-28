@@ -1,9 +1,12 @@
 # The store packages, made and tried on clean machines: the Windows installer (also what winget
 # installs) and the Snap. Runs only when they, or what they are built from, change.
+# Every release changes Cargo.toml, so the Windows tests and builds that a tag starts are tried
+# in its pull request first: a pushed tag is final.
 name: Packages
 on:
   pull_request:
     paths:
+      - "Cargo.toml"
       - "packaging/**"
       - ".cargo/**"
       - "assets/resource.rs"
