@@ -6,6 +6,15 @@ Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` tur
 section into the release.
 
 ## Unreleased
+Labels in every language, and labels that sync by themselves.
+
+- **Hindi, Tamil, Bengali, Arabic, Thai, Chinese and every other writing system** print as they are written: letters join, vowels stand in their place, and Arabic and Hebrew run from right to left, also next to numbers and English. On the PC, the phone, in PDFs and on arcs.
+- **No more empty boxes.** A letter your font lacks comes from an installed font that has it. If no font has it, the app says so.
+- **Text without spaces wraps.** Chinese, Japanese and Thai text goes on in the next line.
+- **New labels sync by themselves** on plans with sync, to every device you sign in on. One switch keeps new labels on this device instead. Labels you already had stay where they are until you choose “Sync all of them”.
+- **New objects find a free place** on the PC, instead of landing on top of the others.
+- **A name for a new label.** The first save asks for one and suggests the first words on the label.
+- **Usage sharing asks first.** The official apps share nothing until you agree, also after an update. Creating an account shows the terms and the privacy policy, and says what is still missing.
 
 ## 0.13.1 (2026-12-28)
 What you see is what prints: every record is checked first, and four faults on labels are fixed.

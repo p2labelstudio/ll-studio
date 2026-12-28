@@ -1633,6 +1633,64 @@ mod audit_2026_12 {
         assert!(h.query_by_label_contains("Print 3 labels").is_some());
     }
 
+    #[test]
+    fn a_new_label_is_named_when_it_is_first_saved() {
+        let _gpu = gpu();
+        let mut h = printing(Project { width: 60., height: 40., elements: vec![Element::new(Kind::Text, "Sourdough\nloaf", 3., 3., 30., 12.)], ..Default::default() });
+        h.state_mut().save();
+        h.run_steps(4);
+        assert!(h.query_by_label("Name this label").is_some() && h.state().doc.library_id.is_none());
+        shot(&mut h, "26-name-new-label");
+        // The idea is marked: typing replaces it.
+        h.input_mut().events.push(Event::Text("Rye".into()));
+        h.run_steps(2);
+        h.press_key(Key::Enter);
+        h.run_steps(4);
+        let id = h.state().doc.library_id.clone().expect("saved");
+        assert_eq!(h.state().library.get(&id).unwrap().name, "Rye");
+        // It has a name now: saving again asks nothing.
+        h.state_mut().doc.apply(|p| p.elements[0].x += 1.);
+        h.state_mut().save();
+        h.run_steps(3);
+        assert!(h.query_by_label("Name this label").is_none() && !h.state().doc.is_dirty());
+    }
+
+    #[test]
+    fn new_objects_do_not_cover_the_others() {
+        let _gpu = gpu();
+        let mut h = printing(Project { width: 60., height: 40., elements: vec![], ..Default::default() });
+        for kind in [Kind::Text, Kind::Barcode, Kind::Text] {
+            h.state_mut().apply(&egui::Context::default(), Action::Add(kind, None));
+        }
+        h.run_steps(3);
+        shot(&mut h, "27-new-objects");
+        let all = &h.state().doc.project.elements;
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                assert!(a.x + a.width <= b.x + 0.01 || b.x + b.width <= a.x + 0.01 || a.y + a.height <= b.y + 0.01 || b.y + b.height <= a.y + 0.01, "{a:?} {b:?}");
+            }
+        }
+    }
+
+    /// Names and values in other writing systems can be read in the window too.
+    #[test]
+    #[cfg_attr(not(windows), ignore = "needs the fonts Windows installs")]
+    fn the_window_shows_other_writing_systems() {
+        let _gpu = gpu();
+        let mut p = Project { name: "शहद مربى".into(), width: 60., height: 40., elements: vec![], ..Default::default() };
+        for (i, words) in ["शुद्ध शहद 500 ग्राम", "عسل طبيعي", "天然蜂蜜", "தேன்"].iter().enumerate() {
+            let mut e = Element::new(Kind::Text, *words, 3., 2. + 9. * i as f32, 54., 8.);
+            e.font_mm = 5.;
+            p.elements.push(e);
+        }
+        let mut h = printing(p);
+        h.state_mut().selection = Selection::from([0]);
+        h.state_mut().tab = RightTab::Properties;
+        h.run_steps(6);
+        shot(&mut h, "28-writing-systems");
+        assert!(h.query_by_label_contains("so a box prints").is_none());
+    }
+
     /// The first record is fine, the third is not: it is named before anything prints, and
     /// one click shows it.
     #[test]

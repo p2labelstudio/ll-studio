@@ -1534,6 +1534,30 @@ mod tests {
         assert!(!friendly("Bad input: {password: \"x1\"}").contains("x1"));
     }
 
+    /// New labels go to the person's other devices by themselves, unless the plan does not
+    /// sync or the person keeps them here.
+    #[test]
+    fn new_labels_sync_from_the_start_when_the_plan_does() {
+        let dir = std::env::temp_dir().join(format!("ll-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut cloud = Cloud::open(dir.clone());
+        assert!(!cloud.shares_new(), "nobody is signed in");
+        cloud.state.token = "t".repeat(64);
+        cloud.state.email = "one@example.test".into();
+        let plan = |cloud: &Cloud, sync: bool, shared: bool| {
+            let status = json!({ "email": "one@example.test", "plan": { "id": "solo", "name": "Solo" }, "features": { "sync": sync, "sharedLibrary": shared }, "checked": now_ms() });
+            std::fs::write(dir.join("plan.json"), status.to_string()).unwrap();
+            cloud.shares_new()
+        };
+        assert!(plan(&cloud, true, false) && !plan(&cloud, false, false));
+        cloud.state.team = true;
+        assert!(plan(&cloud, true, true) && !plan(&cloud, true, false));
+        cloud.keep_new_here(true).unwrap();
+        assert!(!plan(&cloud, true, true));
+        assert!(Cloud::open(dir.clone()).keeps_new_here(), "remembered");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_device_on_a_server_that_moved_here_comes_back_signed_in() {
         let dir = std::env::temp_dir().join(format!("ll-moved-{}", std::process::id()));
