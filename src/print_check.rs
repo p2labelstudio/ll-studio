@@ -228,6 +228,9 @@ fn cut_by_its_box(e: &Element, content: &str, font: &LabelFont, dpi: f32) -> boo
     if long > room + 0.3 {
         return true;
     }
+    if e.kind == Kind::Text && render::shrinks_in_height(e, content, font) {
+        return false;
+    }
     let rows = |e: &Element| {
         let image = render::draw_element(e, content, dpi, font).map(|b| b.image).unwrap_or_default();
         let image = if turned { image::imageops::rotate90(&image) } else { image };

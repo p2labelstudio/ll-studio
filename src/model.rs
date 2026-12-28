@@ -914,7 +914,7 @@ impl Project {
             .map(|l| l.chars().take(40).collect::<String>().trim().to_string());
         Some(words.unwrap_or_else(|| {
             let mm = |v: f32| format!("{:.1}", v).trim_end_matches('0').trim_end_matches('.').to_string();
-            format!("Label {} × {} mm", mm(self.width), mm(self.height))
+            format!("{} {} × {} mm", if self.has_counters() { "Serial labels" } else { "Label" }, mm(self.width), mm(self.height))
         }))
     }
 

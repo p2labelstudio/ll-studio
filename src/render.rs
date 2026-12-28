@@ -224,9 +224,39 @@ struct TextBox<'a> {
     line_ink: Option<(f32, f32)>,
 }
 
+/// The lines of a text at the size they are drawn. Writing with marks above and below its
+/// letters (Hindi, Thai, Arabic) needs more height than the Latin letters a box was made for:
+/// a text that shrinks to fit then does so in height as well.
+fn set_in_box(style: &TextStyle, text: &str, em_px: f32, width: f32, height: f32, fallback: &LabelFont) -> (Pen, Vec<Line>) {
+    let mut pen = Pen::new(style, em_px, fallback);
+    let set = |pen: &Pen| -> Vec<Line> { wrap_lines(pen, text, style.wrap.then_some(width)).iter().map(|l| pen.line(l)).collect() };
+    let mut lines = set(&pen);
+    if !style.fit || !lines.iter().any(|l| l.joined || l.fonts.len() > 1) {
+        return (pen, lines);
+    }
+    // Wrapped lines break elsewhere at another size, so look again after each step.
+    for _ in 0..4 {
+        let room = pen.room(&lines);
+        let ink: Vec<(f32, f32)> = lines.iter().enumerate().filter_map(|(i, l)| ink_range(&pen, l).map(|(a, b)| (a + i as f32 * (room.height + room.gap), b + i as f32 * (room.height + room.gap)))).collect();
+        let tall = ink.iter().map(|i| i.1).fold(f32::MIN, f32::max) - ink.iter().map(|i| i.0).fold(f32::MAX, f32::min);
+        if ink.is_empty() || tall <= height || pen.em_px < em_px * 0.4 {
+            break;
+        }
+        pen.em_px *= (height / tall).max(0.5) * 0.995;
+        lines = set(&pen);
+    }
+    (pen, lines)
+}
+
+/// Whether a text is drawn smaller so that its marks fit the height of its box.
+pub fn shrinks_in_height(e: &Element, content: &str, fallback: &LabelFont) -> bool {
+    let (width, height) = if matches!(e.rotation % 360, 90 | 270) { (e.height, e.width) } else { (e.width, e.height) };
+    const DOTS: f32 = 8.;
+    set_in_box(&e.style, content, e.font_mm * DOTS, width * DOTS, height * DOTS, fallback).0.em_px < e.font_mm * DOTS
+}
+
 fn draw_text_box(layer: &mut RgbaImage, b: TextBox, fallback: &LabelFont, top: f32) {
-    let pen = Pen::new(b.style, b.em_px, fallback);
-    let lines: Vec<Line> = wrap_lines(&pen, b.text, b.style.wrap.then_some(b.width as f32)).iter().map(|l| pen.line(l)).collect();
+    let (pen, lines) = set_in_box(b.style, b.text, b.em_px, b.width as f32, b.height as f32, fallback);
     let room = pen.room(&lines);
     let line_height = room.height + room.gap;
     let block = line_height * (lines.len().max(1) as f32 - 1.) + room.height;
@@ -1581,6 +1611,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Marks above and below the letters stay whole in a box made for Latin letters.
+    #[test]
+    #[cfg_attr(not(windows), ignore = "needs the fonts Windows installs")]
+    fn tall_writing_shrinks_into_a_low_box() {
+        let font = load_font().unwrap();
+        let ink = |height: f32, font_mm: f32| {
+            let mut e = Element::new(Kind::Text, "शुद्ध ग्राम ट्ठु", 0., 0., 60., height);
+            e.font_mm = font_mm;
+            let image = draw_element(&e, &e.content, 300., &font).unwrap().image;
+            let rows: Vec<u32> = image.enumerate_rows().filter(|(_, row)| row.clone().any(|(_, _, p)| p[3] > 100)).map(|(y, _)| y).collect();
+            rows.len() as i32
+        };
+        let (small, _) = set_in_box(&TextStyle::default(), "शुद्ध ग्राम ट्ठु", 100., 5000., 80., &font);
+        assert!(small.em_px < 100.);
+        // As tall in the low box as with room at that size: nothing is cut.
+        let whole = ink(12., 5. * small.em_px / 100.);
+        assert!((ink(4., 5.) - whole).abs() <= 2 && whole < ink(12., 5.), "{} {whole}", ink(4., 5.));
+        let latin = Element { font_mm: 5., ..Element::new(Kind::Text, "Typing", 0., 0., 60., 4.) };
+        assert!(!shrinks_in_height(&latin, &latin.content, &font), "Latin text keeps its size");
     }
 
     /// Every writing system on one sheet, to look at (bench/out/scripts.png).
