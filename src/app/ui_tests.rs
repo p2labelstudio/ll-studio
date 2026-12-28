@@ -1633,6 +1633,41 @@ mod audit_2026_12 {
         assert!(h.query_by_label_contains("Print 3 labels").is_some());
     }
 
+    /// The first record is fine, the third is not: it is named before anything prints, and
+    /// one click shows it.
+    #[test]
+    fn a_bad_record_further_on_is_found_and_shown() {
+        let _gpu = gpu();
+        let mut p = stock();
+        let mut code = Element::new(Kind::Barcode, "{{Code}}", 10., 12., 40., 14.);
+        code.barcode_format = crate::model::BarcodeFormat::Ean13;
+        p.elements.push(code);
+        let object = p.elements.len() - 1;
+        let data = std::sync::Arc::make_mut(p.data.as_mut().unwrap());
+        data.headers.push("Code".into());
+        let last = data.rows.len() - 1;
+        for (i, row) in data.rows.iter_mut().enumerate() {
+            row.push(if i == last { "12".into() } else { "4006381333931".into() });
+        }
+        let mut h = printing(p);
+        h.state_mut().print.range = print_dialog::Range::All;
+        let told = format!("Cannot print yet: Record {}: Barcode: EAN-13 needs 13 digits", last + 1);
+        for _ in 0..200 {
+            h.run_steps(1);
+            if h.query_by_label_contains(&told).is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(h.query_by_label_contains(&told).is_some());
+        h.run_steps(3);
+        shot(&mut h, "24-print-bad-record");
+        h.get_by_label("Show it").click();
+        h.run_steps(4);
+        assert_eq!((h.state().record, h.state().selection.iter().copied().collect::<Vec<_>>()), (last, vec![object]));
+        shot(&mut h, "25-bad-record-shown");
+    }
+
     #[test]
     fn a_series_from_the_phone_keeps_its_length() {
         let _gpu = gpu();

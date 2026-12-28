@@ -83,6 +83,8 @@ data class Obj(val json: JSONObject) {
     val arcDegrees get() = json.optDouble("arc_degrees", 120.0).toFloat()
     val qrMargin get() = json.optInt("qr_margin", 4)
     val name: String get() = json.optString("name")
+    /** What is wrong with its letters (the font lacks some), in words to show. */
+    val letters: String? get() = json.optString("letters").takeIf { it.isNotEmpty() }
 
     val isText get() = kind == "Text" || kind == "Time" || kind == "ArcText"
     val isCode get() = kind == "Barcode" || kind == "Qr"

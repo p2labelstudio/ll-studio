@@ -50,6 +50,7 @@ impl Inspector {
         doc: &mut Document,
         selection: &mut Selection,
         actions: &mut Vec<Action>,
+        font: &ab_glyph::FontArc,
     ) {
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -58,7 +59,7 @@ impl Inspector {
                 if selection.is_empty() {
                     self.label_panel(ui, doc, actions);
                 } else {
-                    self.selection_panel(ui, doc, selection, actions);
+                    self.selection_panel(ui, doc, selection, actions, font);
                 }
                 ui.add_space(24.);
             });
@@ -252,6 +253,7 @@ impl Inspector {
         doc: &mut Document,
         selection: &mut Selection,
         actions: &mut Vec<Action>,
+        font: &ab_glyph::FontArc,
     ) {
         let pal = theme::palette(ui.ctx());
         let multiple = selection.len() > 1;
@@ -436,7 +438,7 @@ impl Inspector {
         });
 
         if !multiple {
-            self.content_section(ui, doc, first);
+            self.content_section(ui, doc, first, font);
         }
         if same_kind {
             self.kind_sections(ui, doc, selection, &kind);
@@ -537,7 +539,7 @@ impl Inspector {
         }
     }
 
-    fn content_section(&mut self, ui: &mut egui::Ui, doc: &mut Document, i: usize) {
+    fn content_section(&mut self, ui: &mut egui::Ui, doc: &mut Document, i: usize, font: &ab_glyph::FontArc) {
         let pal = theme::palette(ui.ctx());
         let e = doc.project.elements[i].clone();
         match e.kind {
@@ -678,6 +680,8 @@ impl Inspector {
             crate::data::resolve_template(&e.content, doc.project.data.as_deref(), 0)
         {
             ui.colored_label(pal.warning, err);
+        } else if let Some(letters) = crate::render::resolved_content(&doc.project, &e, 0).ok().flatten().and_then(|text| crate::render::letters_problem(&e, &text, font)) {
+            ui.colored_label(pal.warning, letters);
         }
         ui.small(
             RichText::new(

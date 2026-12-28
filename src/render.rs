@@ -26,6 +26,66 @@ pub fn element_font(style: &TextStyle, fallback: &FontArc) -> FontArc {
         .unwrap_or_else(|| fallback.clone())
 }
 
+/// The letters of `text` a font has no picture for: they print as empty boxes.
+fn missing_letters(text: &str, font: &FontArc) -> String {
+    let mut missing = String::new();
+    for c in text.chars() {
+        // Joiners and variation marks are never drawn themselves.
+        let unseen = c.is_control() || c.is_whitespace() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ad}');
+        if !unseen && font.glyph_id(c).0 == 0 && !missing.contains(c) {
+            missing.push(c);
+        }
+    }
+    missing
+}
+
+/// A script whose letters change shape or order next to each other, or run from right to
+/// left, when `text` holds any.
+fn joined_script(text: &str) -> Option<&'static str> {
+    text.chars().find_map(|c| {
+        Some(match c as u32 {
+            0x0590..=0x05ff => "Hebrew",
+            0x0600..=0x06ff | 0x0750..=0x077f | 0x08a0..=0x08ff => "Arabic",
+            0x0900..=0x097f => "Hindi",
+            0x0980..=0x09ff => "Bengali",
+            0x0a00..=0x0a7f => "Punjabi",
+            0x0a80..=0x0aff => "Gujarati",
+            0x0b00..=0x0b7f => "Odia",
+            0x0b80..=0x0bff => "Tamil",
+            0x0c00..=0x0c7f => "Telugu",
+            0x0c80..=0x0cff => "Kannada",
+            0x0d00..=0x0d7f => "Malayalam",
+            0x0d80..=0x0dff => "Sinhala",
+            0x0f00..=0x0fff => "Tibetan",
+            0x1000..=0x109f => "Burmese",
+            0x1780..=0x17ff => "Khmer",
+            _ => return None,
+        })
+    })
+}
+
+/// What is wrong with the letters of an object, in words for the person who typed them: the
+/// font lacks some, or they need joining up. `content` is as printed (fields filled in).
+pub fn letters_problem(e: &Element, content: &str, fallback: &FontArc) -> Option<String> {
+    let shown = match e.kind {
+        Kind::Text | Kind::Table | Kind::ArcText => content.into(),
+        Kind::Time => crate::clock::now().format(content).to_string().into(),
+        Kind::Barcode if e.human_readable && !e.barcode_format.is_2d() => printed_value(&e.barcode_format, content),
+        Kind::Qr if e.human_readable => content.into(),
+        _ => return None,
+    };
+    if shown.is_ascii() {
+        return None;
+    }
+    let missing = missing_letters(&shown, &element_font(&e.style, fallback));
+    if !missing.is_empty() {
+        let some: Vec<String> = missing.chars().take(4).map(String::from).collect();
+        let more = if missing.chars().count() > 4 { "…" } else { "" };
+        return Some(format!("The font has no {}{more} and prints a box instead. Choose another font", some.join(" ")));
+    }
+    joined_script(&shown).map(|script| format!("{script} letters may print in the wrong shape or order. Look at the label before you print it"))
+}
+
 /// Pixel scale for an em size, so `font_mm` matches the point size in other software.
 fn px_scale(font: &FontArc, em_px: f32) -> PxScale {
     let upem = font.units_per_em().unwrap_or(1000.);
@@ -586,6 +646,23 @@ fn upc_e_in_full(short: &str) -> Option<String> {
     })
 }
 
+/// What is printed under a barcode: its value, with the check digit the bars carry when it
+/// was left out.
+pub fn printed_value<'a>(format: &BarcodeFormat, content: &'a str) -> std::borrow::Cow<'a, str> {
+    let without = match format {
+        BarcodeFormat::Ean13 => 12,
+        BarcodeFormat::UpcA => 11,
+        BarcodeFormat::Ean8 | BarcodeFormat::UpcE => 7,
+        BarcodeFormat::DataBar | BarcodeFormat::DataBarLimited => 13,
+        _ => return content.into(),
+    };
+    if content.len() != without || !content.bytes().all(|b| b.is_ascii_digit()) {
+        return content.into();
+    }
+    let digit = if *format == BarcodeFormat::UpcE { upc_e_in_full(content).and_then(|full| crate::gs1::check_digit(&full)) } else { crate::gs1::check_digit(content) };
+    digit.map_or(content.into(), |d| format!("{content}{d}").into())
+}
+
 /// What is wrong with a value the encoder refused, in words for the person typing it.
 fn wrong_value(format: &BarcodeFormat, content: &str) -> String {
     let name = format.label();
@@ -692,7 +769,7 @@ pub fn render_row(
     calibration: bool,
     row: usize,
 ) -> Result<RgbaImage, String> {
-    render_row_mode(p, c, dpi, font, calibration, row, false)
+    render_row_mode(p, c, dpi, font, calibration, row, None)
 }
 pub fn render_preview_row(
     p: &Project,
@@ -702,7 +779,21 @@ pub fn render_preview_row(
     calibration: bool,
     row: usize,
 ) -> Result<RgbaImage, String> {
-    render_row_mode(p, c, dpi, font, calibration, row, true)
+    let mut problems = Vec::new();
+    let image = render_row_mode(p, c, dpi, font, calibration, row, Some(&mut problems))?;
+    match problems.into_iter().next() {
+        Some((_, why)) => Err(why),
+        None => Ok(image),
+    }
+}
+
+/// The label for an editor: what can be drawn is, and the objects that cannot come back with
+/// the reason, by their place in the label. A record with a bad value never leaves the picture
+/// of another record standing.
+pub fn render_preview(p: &Project, dpi: f32, font: &FontArc, row: usize) -> Result<(RgbaImage, Vec<(usize, String)>), String> {
+    let mut problems = Vec::new();
+    let image = render_row_mode(p, Calibration::default(), dpi, font, false, row, Some(&mut problems))?;
+    Ok((image, problems))
 }
 
 /// Alignment sheet: millimetre rulers along the top and left edges with numbers every
@@ -780,7 +871,7 @@ fn render_row_mode(
     font: &FontArc,
     calibration: bool,
     row: usize,
-    preview: bool,
+    mut preview: Option<&mut Vec<(usize, String)>>,
 ) -> Result<RgbaImage, String> {
     p.validate()?;
     if ![c.x, c.y, c.scale, dpi].iter().all(|v| v.is_finite())
@@ -802,12 +893,15 @@ fn render_row_mode(
         render_calibration_sheet(p, &mut out, pos, px, scale, font, dpi);
         return Ok(out);
     }
-    for e in &p.elements {
-        if !e.visible || (!preview && !e.printable) {
+    for (i, e) in p.elements.iter().enumerate() {
+        if !e.visible || (preview.is_none() && !e.printable) {
             continue;
         }
-        if let Some(bitmap) = element_bitmap(p, e, row, dpi, c, font)? {
-            image::imageops::overlay(&mut out, &bitmap.image, bitmap.x, bitmap.y);
+        match (element_bitmap(p, e, row, dpi, c, font), &mut preview) {
+            (Ok(Some(bitmap)), _) => image::imageops::overlay(&mut out, &bitmap.image, bitmap.x, bitmap.y),
+            (Ok(None), _) => {}
+            (Err(why), Some(problems)) => problems.push((i, why)),
+            (Err(why), None) => return Err(on_record(p, e, row, why)),
         }
     }
     for pixel in out.pixels_mut() {
@@ -863,6 +957,24 @@ pub fn element_bitmap(
     bitmap.x += mm_pixels(e.x * scale + c.x, dpi) as i64;
     bitmap.y += mm_pixels(e.y * scale + c.y, dpi) as i64;
     Ok(Some(bitmap))
+}
+
+/// `why` with the record it is about, as the person counts them, so it can be found in the
+/// sheet. A label without data or a series has nothing to name.
+fn on_record(p: &Project, e: &Element, page: usize, why: String) -> String {
+    match record_name(p, data_row_for_element(p, page, e)) {
+        Some(name) => format!("{name}: {why}"),
+        None => why,
+    }
+}
+
+/// "Record 12" for a row of the data, "Label 12" in a numbered series.
+pub fn record_name(p: &Project, row: usize) -> Option<String> {
+    match &p.data {
+        // Ticked rows, or rows with their copies, are a sheet of their own.
+        Some(data) => (data.count() > 1 || !data.source_rows.is_empty()).then(|| format!("Record {}", data.source_rows.get(row).copied().unwrap_or(row) + 1)),
+        None => (p.records() > 1).then(|| format!("Label {}", row + 1)),
+    }
 }
 
 pub fn display_name(e: &Element) -> String {
@@ -1218,7 +1330,7 @@ fn render_element(
                 }
                 let mut parts = vec![(bars, (ew as i64 - total as i64) / 2, 0)];
                 if text_h > 0 {
-                    let (text, dx) = hr_layer(e, content, ew, text_h, mm(e.font_mm), font);
+                    let (text, dx) = hr_layer(e, &printed_value(&e.barcode_format, content), ew, text_h, mm(e.font_mm), font);
                     parts.push((text, dx, (bar_h + gap) as i64));
                 }
                 overflow = Some(compose(parts));
@@ -1353,6 +1465,22 @@ fn fill_rect(layer: &mut RgbaImage, x: u32, y: u32, w: u32, h: u32) {
 /// Whether every page can print, before the first one goes out: its fields have values, and
 /// its codes and pictures can be drawn at this resolution. Texts always can.
 pub fn check_rows(p: &Project, c: Calibration, dpi: f32, font: &FontArc, pages: &[usize]) -> Result<(), String> {
+    match first_bad(p, c, dpi, font, pages) {
+        Some(bad) => Err(on_record(p, &p.elements[bad.element], bad.page, bad.why)),
+        None => Ok(()),
+    }
+}
+
+/// The first page of a run that cannot print, the object it stops at, and why.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bad {
+    pub element: usize,
+    pub page: usize,
+    pub why: String,
+}
+
+/// The first of `pages` with an object that cannot be drawn.
+pub fn first_bad(p: &Project, c: Calibration, dpi: f32, font: &FontArc, pages: &[usize]) -> Option<Bad> {
     let check = |e: &Element, page: usize| -> Result<(), String> {
         if matches!(e.kind, Kind::Text | Kind::Time) {
             return resolved_content(p, e, page).map(|_| ()).map_err(|why| format!("{}: {why}", display_name(e)));
@@ -1361,24 +1489,30 @@ pub fn check_rows(p: &Project, c: Calibration, dpi: f32, font: &FontArc, pages: 
     };
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16);
     let at = crate::clock::now();
-    for e in p.elements.iter().filter(|e| e.visible && e.printable) {
-        // The same on every label: once is enough.
-        let rows = if e.content.contains("{{") { pages } else { &pages[..pages.len().min(1)] };
-        let results: Vec<Result<(), String>> = std::thread::scope(|scope| {
+    let mut first: Option<(usize, Bad)> = None;
+    for (element, e) in p.elements.iter().enumerate().filter(|(_, e)| e.visible && e.printable) {
+        // The same on every label: once is enough. Nothing after a page already found counts.
+        let until = first.as_ref().map_or(pages.len(), |(n, _)| *n);
+        let rows = if e.content.contains("{{") { &pages[..until] } else { &pages[..until.min(1)] };
+        let found = std::thread::scope(|scope| {
             let parts: Vec<_> = rows
                 .chunks(rows.len().div_ceil(threads).max(1))
-                .map(|part| {
+                .enumerate()
+                .map(|(n, part)| {
                     scope.spawn(move || {
                         let _clock = crate::clock::stop_at(at);
-                        part.iter().try_for_each(|page| check(e, *page).map_err(|why| format!("Page {}: {why}", page + 1)))
+                        part.iter().enumerate().find_map(|(i, page)| check(e, *page).err().map(|why| (n, i, *page, why)))
                     })
                 })
                 .collect();
-            parts.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("Checking the labels failed".into()))).collect()
+            let results: Vec<_> = parts.into_iter().map(|h| h.join().unwrap_or_else(|_| Some((0, 0, rows[0], "Checking the labels failed".into())))).collect();
+            results.into_iter().flatten().next()
         });
-        results.into_iter().collect::<Result<(), String>>()?;
+        if let Some((n, i, page, why)) = found {
+            first = Some((n * rows.len().div_ceil(threads).max(1) + i, Bad { element, page, why }));
+        }
     }
-    Ok(())
+    first.map(|(_, bad)| bad)
 }
 
 /// Renders many pages using every CPU core; results keep page order.
@@ -1406,8 +1540,7 @@ pub fn render_pages(
                     let _clock = crate::clock::stop_at(at);
                     part.iter()
                         .map(|page| {
-                            let image = render_row(p, c, dpi, font, calibration, *page)
-                                .map_err(|e| format!("Page {}: {e}", page + 1));
+                            let image = render_row(p, c, dpi, font, calibration, *page);
                             progress(done.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1);
                             image
                         })
@@ -1476,6 +1609,72 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_number_under_a_code_has_the_check_digit_of_its_bars() {
+        let shown = |f, v| printed_value(&f, v).into_owned();
+        assert_eq!(shown(BarcodeFormat::Ean13, "400638133393"), "4006381333931");
+        assert_eq!(shown(BarcodeFormat::Ean13, "4006381333931"), "4006381333931");
+        assert_eq!(shown(BarcodeFormat::UpcA, "03600029145"), "036000291452");
+        assert_eq!(shown(BarcodeFormat::DataBar, "0950110153000"), "09501101530003");
+        assert_eq!(shown(BarcodeFormat::Code128, "400638133393"), "400638133393");
+        // The bars take the same digit, whether it is typed or not.
+        for (f, v) in [(BarcodeFormat::Ean13, "590123412345"), (BarcodeFormat::Ean8, "7351353"), (BarcodeFormat::UpcA, "03600029145"), (BarcodeFormat::UpcE, "0123456"), (BarcodeFormat::DataBar, "0950110153000"), (BarcodeFormat::DataBarLimited, "1501234567890")] {
+            let full = shown(f.clone(), v);
+            assert_eq!(full.len(), v.len() + 1, "{f:?}");
+            let bars = |v: &str| { let m = barcode_matrix(&f, v).unwrap(); (0..m.width()).map(|x| m.get(x, 0)).collect::<Vec<_>>() };
+            assert_eq!(bars(v), bars(&full), "{f:?}");
+        }
+    }
+
+    fn sheet(rows: &[&str]) -> Project {
+        let mut p = Project { width: 60., height: 30., ..Default::default() };
+        let mut e = Element::new(Kind::Barcode, "{{Code}}", 8., 5., 44., 18.);
+        e.barcode_format = BarcodeFormat::Ean13;
+        p.elements = vec![Element::new(Kind::Text, "{{Code}}", 2., 24., 40., 5.), e];
+        p.data = Some(std::sync::Arc::new(crate::data::DataSource {
+            source_rows: vec![],
+            exact: Vec::new(),
+            name: "s".into(),
+            sheet: String::new(),
+            headers: vec!["Code".into()],
+            rows: rows.iter().map(|r| vec![r.to_string()]).collect(),
+        }));
+        p
+    }
+
+    /// One bad row among many is named as the person counts it, and the first of them.
+    #[test]
+    fn a_bad_record_is_named() {
+        let font = load_font().unwrap();
+        let mut rows = vec!["4006381333931"; 40];
+        (rows[17], rows[30]) = ("400638", "x");
+        let mut p = sheet(&rows);
+        let pages: Vec<usize> = (0..40).collect();
+        let c = Calibration::default();
+        let bad = first_bad(&p, c, 203., &font, &pages).unwrap();
+        assert_eq!((bad.element, bad.page), (1, 17));
+        for why in [check_rows(&p, c, 203., &font, &pages).unwrap_err(), render_pages(&p, c, 203., &font, false, &pages, &|_| {}).unwrap_err()] {
+            assert!(why.starts_with("Record 18: Barcode: EAN-13 needs 13 digits"), "{why}");
+        }
+        // Ticked rows keep the number they have in the sheet.
+        std::sync::Arc::make_mut(p.data.as_mut().unwrap()).source_rows = (100..140).collect();
+        assert!(check_rows(&p, c, 203., &font, &pages).unwrap_err().starts_with("Record 118: "));
+        // Two across: the second label of the first row.
+        let mut p = sheet(&["4006381333931", "nope"]);
+        p.width = 120.;
+        p.grid.columns = 2;
+        p.elements[1].x += 60.;
+        assert!(render_row(&p, c, 203., &font, false, 0).unwrap_err().starts_with("Record 2: "));
+        // The editor shows the rest of such a label, and says what it left out.
+        let (picture, problems) = render_preview(&p, 203., &font, 0).unwrap();
+        assert!(problems.len() == 1 && problems[0].0 == 1 && picture.pixels().any(|p| p[0] < 100));
+        // A label without data has nothing to name.
+        let mut one = sheet(&["1"]);
+        one.data = None;
+        one.elements = vec![Element { barcode_format: BarcodeFormat::Ean13, ..Element::new(Kind::Barcode, "12", 2., 2., 40., 15.) }];
+        assert!(render_row(&one, c, 203., &font, false, 0).unwrap_err().starts_with("Barcode: "));
     }
 
     /// "Item" and "Qty" in one row stand on one line, also where the tail of the "y" hardly fits.

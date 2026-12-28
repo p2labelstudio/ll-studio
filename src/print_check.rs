@@ -31,6 +31,103 @@ pub struct Warning {
     /// The object it is about, to select it.
     pub element: usize,
     pub text: String,
+    /// The record it is about, by its place in the whole sheet (from 0). None: the first
+    /// label, or every one.
+    pub record: Option<usize>,
+}
+
+/// What a look through a whole run found.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Found {
+    /// The first record that cannot print. It stops the run.
+    pub stop: Option<Warning>,
+    pub warnings: Vec<Warning>,
+}
+
+/// Looks at every label of a run, for at most about `time`: the first record that cannot
+/// print, and what may spoil the others. The fullest records are looked at first, as their
+/// words are the ones that do not fit. `cancel` ends it early.
+pub fn check_run(project: &Project, pages: &[usize], font: &FontArc, printing: Printing, time: std::time::Duration, cancel: &std::sync::atomic::AtomicBool) -> Found {
+    let until = std::time::Instant::now() + time;
+    let over = || cancel.load(std::sync::atomic::Ordering::Relaxed) || std::time::Instant::now() > until;
+    let row_of = |page: usize, e: usize| render::data_row_for_element(project, page, &project.elements[e]);
+    let named = |page: usize, element: usize, why: &str| {
+        let row = row_of(page, element);
+        let text = render::record_name(project, row).map_or(why.to_string(), |name| format!("{name}: {why}"));
+        let record = project.data.as_ref().map_or(row, |d| d.source_rows.get(row).copied().unwrap_or(row));
+        Warning { element, text, record: Some(record) }
+    };
+    let mut found = Found::default();
+    for part in pages.chunks(500) {
+        if over() {
+            break;
+        }
+        if let Some(bad) = render::first_bad(project, Calibration::default(), printing.dpi, font, part) {
+            found.stop = Some(named(bad.page, bad.element, &bad.why));
+            break;
+        }
+    }
+    let Some(&first) = pages.first() else { return found };
+    if found.stop.as_ref().is_some_and(|s| s.record == Some(row_of(first, s.element))) {
+        return found;
+    }
+    found.warnings = check(project, first, font, printing);
+    // Objects that differ from label to label; the others are done with the first.
+    let changing: Vec<usize> = (0..project.elements.len()).filter(|i| project.elements[*i].visible && project.elements[*i].printable && project.elements[*i].content.contains("{{")).collect();
+    if changing.is_empty() || pages.len() < 2 {
+        return found;
+    }
+    let mut order: Vec<usize> = Vec::new();
+    for i in &changing {
+        let e = &project.elements[*i];
+        let long = |page: &usize| render::resolved_content(project, e, *page).ok().flatten().map_or(0, |t| t.chars().count());
+        let mut by_length: Vec<(usize, usize)> = pages[1..].iter().map(|p| (long(p), *p)).collect();
+        by_length.sort_by(|a, b| b.0.cmp(&a.0));
+        order.extend(by_length.iter().take(3).map(|(_, p)| *p));
+    }
+    order.extend_from_slice(&pages[1..]);
+    let mut seen = std::collections::HashSet::from([first]);
+    order.retain(|p| seen.insert(*p));
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(1, 8);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let at = crate::clock::now();
+    // (page, what was found on it) from every thread.
+    let looked: Vec<(usize, Vec<Warning>)> = std::thread::scope(|scope| {
+        let hands: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let _clock = crate::clock::stop_at(at);
+                    let mut mine = Vec::new();
+                    while !over() {
+                        let Some(page) = order.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) else { break };
+                        mine.push((*page, check(project, *page, font, printing)));
+                    }
+                    mine
+                })
+            })
+            .collect();
+        hands.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    });
+    let all = looked.len() == order.len();
+    for i in changing {
+        // On the first label it is named already.
+        if found.warnings.iter().any(|w| w.element == i) {
+            continue;
+        }
+        let mut about: Vec<(usize, &Warning)> = looked.iter().filter_map(|(page, w)| w.iter().find(|w| w.element == i).map(|w| (*page, w))).collect();
+        about.sort_by_key(|(page, _)| *page);
+        if let Some((page, w)) = about.first() {
+            let mut warning = named(*page, i, &w.text);
+            match about.len() - 1 {
+                0 => {}
+                _ if !all => warning.text.push_str(". Other records too"),
+                1 => warning.text.push_str(". One more record too"),
+                n => warning.text.push_str(&format!(". {n} more records too")),
+            }
+            found.warnings.push(warning);
+        }
+    }
+    found
 }
 
 /// Where an object really puts ink, in millimetres on the label.
@@ -181,7 +278,7 @@ pub fn check(project: &Project, row: usize, font: &FontArc, printing: Printing) 
         let name = called(e, &content);
         // A code says little by its content alone.
         let whole = if matches!(e.kind, Kind::Barcode | Kind::Qr) { format!("The {kind} {name}") } else { name.clone() };
-        let mut warn = |text: String| out.push(Warning { element: ink.index, text });
+        let mut warn = |text: String| out.push(Warning { element: ink.index, text, record: None });
         // Shapes and pictures are often meant to bleed off the edge; words and codes never are.
         let words = !matches!(e.kind, Kind::Rectangle | Kind::Line | Kind::Image | Kind::Logo);
         // On a roll with several labels across, the edge that counts is its own label's.
@@ -193,6 +290,9 @@ pub fn check(project: &Project, row: usize, font: &FontArc, printing: Printing) 
         let past = |cell: &GridCell, dx: f32, dy: f32| {
             [cell.x - ink.left - dx, cell.y - ink.top - dy, ink.right + dx - cell.x - cell.width, ink.bottom + dy - cell.y - cell.height].into_iter().fold(0f32, f32::max)
         };
+        if let Some(letters) = render::letters_problem(e, &content, font) {
+            warn(format!("{name}: {letters}"));
+        }
         let over = past(&cell, 0., 0.);
         // The shift set for the label or the printer can push it off the paper as well.
         let shifted = past(&GridCell { x: 0., y: 0., width: project.width, height: project.height }, calibration.x, calibration.y);
@@ -385,6 +485,42 @@ mod tests {
             }
         }
         assert!(all.is_empty(), "{}", all.join("\n"));
+    }
+
+    #[test]
+    fn letters_the_font_lacks_are_named() {
+        let said = |words: &str| texts(&label(vec![Element::new(Kind::Text, words, 4., 3., 50., 8.)]));
+        assert!(said("Prix 5 €, café").is_empty());
+        // No text font has a letter for a code point nobody may use.
+        let found = said("Tea \u{e123}");
+        assert!(found.len() == 1 && found[0].contains("The font has no \u{e123} and prints a box"), "{found:?}");
+        assert!(said("नमस्ते")[0].contains("Choose another font") || said("नमस्ते")[0].contains("Hindi letters may print"));
+    }
+
+    /// The first label is fine; others of the run are not.
+    #[test]
+    fn every_record_of_a_run_is_looked_at() {
+        let mut code = Element::new(Kind::Barcode, "{{Code}}", 10., 14., 40., 14.);
+        code.barcode_format = BarcodeFormat::Ean13;
+        let mut name = Element::new(Kind::Text, "{{Name}}", 4., 3., 20., 6.);
+        name.font_mm = 4.;
+        (name.style.fit, name.style.wrap) = (false, false);
+        let mut p = label(vec![name, code]);
+        let mut rows = vec![vec!["Tea".to_string(), "4006381333931".to_string()]; 60];
+        rows[40][0] = "Darjeeling first flush, whole leaf".into();
+        rows[51][0] = "Lemon, ginger and honey infusion".into();
+        p.data = Some(std::sync::Arc::new(crate::data::DataSource { source_rows: vec![], exact: Vec::new(), name: "s".into(), sheet: String::new(), headers: vec!["Name".into(), "Code".into()], rows }));
+        let pages: Vec<usize> = (0..60).collect();
+        let look = |p: &Project| check_run(p, &pages, &font(), Printing::default(), std::time::Duration::from_secs(60), &Default::default());
+        let found = look(&p);
+        assert_eq!((found.stop, found.warnings.len()), (None, 1));
+        let w = &found.warnings[0];
+        assert!(w.element == 0 && w.record == Some(40) && w.text.starts_with("Record 41: “Darjeeling") && w.text.ends_with("One more record too"), "{w:?}");
+        std::sync::Arc::make_mut(p.data.as_mut().unwrap()).rows[33][1] = "12".into();
+        let found = look(&p);
+        let stop = found.stop.unwrap();
+        assert!(stop.element == 1 && stop.record == Some(33) && stop.text.starts_with("Record 34: Barcode: EAN-13"), "{stop:?}");
+        assert_eq!(found.warnings.len(), 1);
     }
 
     #[test]

@@ -327,24 +327,26 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
             val (labels, problem) = run
             problem?.let { Text(it, color = pal.danger, modifier = Modifier.padding(bottom = 6.dp)) }
             // What may spoil the label. It never stops the print; a tap opens the object.
-            var warnings by remember { mutableStateOf<List<Pair<Int, String>>>(emptyList()) }
+            var warnings by remember { mutableStateOf<List<AppState.Finding>>(emptyList()) }
             LaunchedEffect(info, s.range, s.from, s.to, s.page, s.answers.toMap(), s.printer) {
                 // Not at every key of an answer being typed.
                 kotlinx.coroutines.delay(250)
                 warnings = s.checkLabel(info)
             }
+            val stopped = warnings.any { it.stop }
             var all by remember(info.id) { mutableStateOf(false) }
             val many = warnings.size > 3 && !all
             // A long list scrolls, so the Print button stays in reach with large text too.
-            Column(Modifier.heightIn(max = (tall * 0.2f).dp).verticalScroll(rememberScrollState())) { (if (many) warnings.take(2) else warnings).forEach { (element, text) ->
+            Column(Modifier.heightIn(max = (tall * 0.2f).dp).verticalScroll(rememberScrollState())) { (if (many) warnings.take(2) else warnings).forEach { found ->
+                val color = if (found.stop) pal.danger else pal.warning
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Show it") { s.showObject(info, element) }.heightIn(min = 44.dp).padding(horizontal = 4.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Show it") { s.showObject(info, found.element, found.record) }.heightIn(min = 44.dp).padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Ic(R.drawable.ic_alert, null, Modifier.size(16.dp), tint = pal.warning)
+                    Ic(R.drawable.ic_alert, null, Modifier.size(16.dp), tint = color)
                     Spacer(Modifier.width(8.dp))
-                    Text(text, Modifier.weight(1f), color = pal.warning, style = MaterialTheme.typography.bodySmall)
-                    Ic(R.drawable.ic_chevron_right, null, Modifier.size(16.dp), tint = pal.warning)
+                    Text((if (found.stop) "Cannot print yet: " else "") + found.text, Modifier.weight(1f), color = color, style = MaterialTheme.typography.bodySmall)
+                    Ic(R.drawable.ic_chevron_right, null, Modifier.size(16.dp), tint = color)
                 }
             } }
             if (many) TextButton({ all = true }, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("Show ${warnings.size - 2} more", color = pal.warning, style = MaterialTheme.typography.bodySmall) }
@@ -360,7 +362,7 @@ fun PrintPanel(s: AppState, info: LabelInfo) {
             Button(
                 // Without a printer this is the way to one, and says so.
                 onClick = { if (p == null) s.screen = Screen.Printers else s.print() },
-                enabled = !s.printing && (p == null || labels > 0 && problem == null),
+                enabled = !s.printing && (p == null || labels > 0 && problem == null && !stopped),
                 modifier = Modifier.fillMaxWidth().tour(s, "print").heightIn(min = 56.dp),
                 shape = RoundedCornerShape(12.dp),
                 // The percentage stays easy to read while the button rests.
