@@ -6,7 +6,9 @@ Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` tur
 section into the release.
 
 ## Unreleased
-Labels that say one thing and print another: four faults fixed, and every record is checked before you print.
+
+## 0.13.1 (2026-12-28)
+What you see is what prints: every record is checked first, and four faults on labels are fixed.
 
 - **The right record on the phone.** When a record had a wrong barcode number, the phone kept showing the record before it under the new number. It now shows the record itself, with the object it cannot draw crossed out and the reason below.
 - **A data column replaces the sample.** On the phone, tapping a column for a new barcode put it behind the sample number, and the barcode was wrong without a word. It now takes the sample's place.

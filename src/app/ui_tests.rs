@@ -1660,6 +1660,7 @@ mod audit_2026_12 {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         assert!(h.query_by_label_contains(&told).is_some());
+        h.run_steps(3);
         shot(&mut h, "24-print-bad-record");
         h.get_by_label("Show it").click();
         h.run_steps(4);
