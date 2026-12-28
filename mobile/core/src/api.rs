@@ -128,7 +128,10 @@ impl Engine {
                 self.end_run(args["run"].as_u64().unwrap_or(0));
                 Ok(Value::Null)
             }
-            // What may spoil the first label of a run through `pages`.
+            // The objects the last drawn page had to leave out, and why.
+            "page_problems" => Ok(json!(self.problems.borrow().iter().map(|(element, text)| json!({ "element": element, "text": text })).collect::<Vec<_>>())),
+            // What may spoil the labels of a run through `pages`; an entry with `stop` is a record
+            // that cannot print. `record` is its place in the sheet.
             "print_check" => {
                 let pages: Vec<usize> = args["pages"].as_array().map(|a| a.iter().filter_map(Value::as_u64).map(|n| n as usize).collect()).unwrap_or_default();
                 let project = &self.doc()?.project;
@@ -139,8 +142,10 @@ impl Engine {
                 let num = |k: &str, d: f64| args[k].as_f64().unwrap_or(d) as f32;
                 let calibration = Calibration { x: project.offset_x + num("offset_x", 0.), y: project.offset_y + num("offset_y", 0.), scale: 100. };
                 let printing = label_studio::print_check::Printing::new(num("dpi", 203.) as u32, calibration);
-                let found = label_studio::print_check::check(&project, pages.first().copied().unwrap_or(0), &self.font, printing);
-                Ok(json!(found.iter().map(|w| json!({ "element": w.element, "text": w.text })).collect::<Vec<_>>()))
+                // The screen waits for this: a long sheet is looked at as far as that takes it.
+                let found = label_studio::print_check::check_run(&project, &pages, &self.font, printing, std::time::Duration::from_millis(400), &Default::default());
+                let entry = |w: &label_studio::print_check::Warning, stop: bool| json!({ "element": w.element, "text": w.text, "record": w.record, "stop": stop });
+                Ok(json!(found.stop.iter().map(|w| entry(w, true)).chain(found.warnings.iter().map(|w| entry(w, false))).collect::<Vec<_>>()))
             }
             // This phone's short date, for spreadsheets that use "the system's date".
             "short_date" => {
@@ -382,12 +387,12 @@ impl Engine {
                 .into_iter()
                 .map(|(name, default)| json!({ "name": name, "default": default }))
                 .collect::<Vec<_>>())),
-            // The open label as a PNG file (`page`, `dpi`); returns its path.
+            // The open label as it prints, as a PNG file (`page`, `dpi`); returns its path.
             "snapshot" => {
                 let dpi = number(args, "dpi", 203.) as f32;
                 let page = number(args, "page", 0.) as usize;
                 let p = &self.doc()?.project;
-                let img = render::render_preview_row(p, Calibration::default(), dpi.clamp(72., 600.), &self.font, false, page.min(pages(p) - 1))?;
+                let img = render::render_row(p, Calibration::default(), dpi.clamp(72., 600.), &self.font, false, page.min(pages(p) - 1))?;
                 let dir = self.cache.join("share");
                 std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
                 let path = dir.join(format!("{}.png", safe_name(&p.name)));
@@ -515,8 +520,9 @@ impl Engine {
         let _clock = label_studio::clock::stop_at(label_studio::clock::now());
         let mut out = Vec::new();
         for (i, &page) in pages.iter().enumerate() {
-            let img = render::render_preview_row(project, Calibration::default(), 300., &self.font, false, page)
-                .or_else(|_| render::render_preview_row(project, Calibration::default(), 203., &self.font, false, page))?;
+            // As it prints: an object marked "do not print" stays out.
+            let img = render::render_row(project, Calibration::default(), 300., &self.font, false, page)
+                .or_else(|_| render::render_row(project, Calibration::default(), 203., &self.font, false, page))?;
             let path = if pages.len() == 1 { dir.join(format!("{name}.{ext}")) } else { dir.join(format!("{name}-{:03}.{ext}", i + 1)) };
             render::save_picture(&img, &path)?;
             out.push(path);

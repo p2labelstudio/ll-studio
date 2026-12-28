@@ -221,6 +221,8 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     var editing by mutableStateOf(false)
     var showInspector by mutableStateOf(false)
     var rendered by mutableStateOf<Rendered?>(null)
+    /** Objects the picture on screen had to leave out (a wrong barcode number), and why. */
+    var unseen by mutableStateOf<List<Pair<Int, String>>>(emptyList())
     /** Pixels per mm the canvas wants; renders follow it. */
     var renderDensity by mutableFloatStateOf(8f)
     /** How the new-label screen was opened. */
@@ -611,6 +613,7 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         selected = null
         editing = edit
         rendered = null
+        unseen = emptyList()
         from = 1
         to = info.pages
         // Copies belong to one job, not to the next label.
@@ -737,7 +740,22 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
         renderJob = scope.launch {
             if (!immediate) delay(120)
             val dpi = (renderDensity * 25.4f).coerceIn(60f, 400f)
-            Engine.render(page, dpi).orSay()?.let { rendered = it }
+            val shown = page
+            Engine.render(shown, dpi).fold(
+                {
+                    rendered = it
+                    unseen = Engine.call("page_problems").getOrNull()?.let { text ->
+                        val found = JSONArray(text)
+                        (0 until found.length()).map { n -> found.getJSONObject(n) }.map { o -> o.getInt("element") to o.getString("text") }
+                    } ?: emptyList()
+                },
+                {
+                    // Never the picture of another record under this one's number.
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    rendered = null
+                    unseen = listOf(-1 to (it.message ?: "This label cannot be drawn"))
+                },
+            )
         }
     }
 
@@ -1542,16 +1560,20 @@ class AppState(private val context: Context, val scope: CoroutineScope) {
     /** Writes down what of a print went out: whole copies when it comes out even. */
     private fun counted(sent: Int, copies: Int) = if (sent % copies.coerceAtLeast(1) == 0) sent / copies.coerceAtLeast(1) to copies.coerceAtLeast(1) else sent to 1
 
-    /** What may spoil the first label of the run: the object it is about, and why. */
-    suspend fun checkLabel(info: LabelInfo): List<Pair<Int, String>> =
+    /** Something a print would run into: the object, the record of the sheet, and why. `stop`: it cannot print. */
+    data class Finding(val element: Int, val text: String, val record: Int?, val stop: Boolean)
+
+    /** What may spoil the labels of the run, or stops it. */
+    suspend fun checkLabel(info: LabelInfo): List<Finding> =
         Engine.call("print_check", JSONObject().put("pages", JSONArray(pagesToPrint(info))).put("answers", answersJson())
             .put("dpi", printer?.dpi ?: 203).put("offset_x", printer?.offsetX?.toDouble() ?: 0.0).put("offset_y", printer?.offsetY?.toDouble() ?: 0.0)).getOrNull()?.let { text ->
             val found = JSONArray(text)
-            (0 until found.length()).map { found.getJSONObject(it) }.map { it.getInt("element") to it.getString("text") }
+            (0 until found.length()).map { found.getJSONObject(it) }.map { Finding(it.getInt("element"), it.getString("text"), if (it.isNull("record")) null else it.getInt("record"), it.optBoolean("stop")) }
         } ?: emptyList()
 
     /** Opens the object a warning is about, on its own label of the sheet. */
-    fun showObject(info: LabelInfo, element: Int) {
+    fun showObject(info: LabelInfo, element: Int, record: Int? = null) {
+        record?.let { goTo(it / (info.columns * info.rows)) }
         info.objects.getOrNull(element)?.let { o ->
             val column = ((o.x + o.width / 2) / (info.width / info.columns)).toInt().coerceIn(0, info.columns - 1)
             val row = ((o.y + o.height / 2) / (info.height / info.rows)).toInt().coerceIn(0, info.rows - 1)

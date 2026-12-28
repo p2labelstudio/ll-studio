@@ -467,6 +467,8 @@ impl Library {
                 )
                 .ok()
             })
+            // An object with a wrong value is left out, so the picture still shows the label.
+            .or_else(|| crate::render::render_preview(project, dpi.max(203.), font, 0).ok().map(|(image, _)| image))
             .ok_or("Label cannot be rendered")?;
         let k = (360. / image.width().max(image.height()) as f32).min(1.);
         let (w, h) = (

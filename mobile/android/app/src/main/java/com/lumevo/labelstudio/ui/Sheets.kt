@@ -115,6 +115,9 @@ fun <T> Segments(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> U
     }
 }
 
+/** What a new object holds until somebody writes something else. */
+private val SAMPLES = setOf("Text", "123456789012", "https://example.com", "CURVED TEXT")
+
 /** Properties of the selected object. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -168,14 +171,30 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
                 var field by remember(o.index) { mutableStateOf(TextFieldValue(o.content, TextRange(0, o.content.length))) }
                 if (field.text != content) field = TextFieldValue(content, TextRange(content.length))
                 LaunchedEffect(guided) { if (guided) focus.requestFocus() }
+                // A field takes the place of a sample. A code holds one value, so there it also
+                // takes the place of another field and of a value that is still marked. Anything
+                // else stays, and the field goes where the cursor is.
+                fun insert(token: String) {
+                    val old = field.text
+                    val sample = old in SAMPLES
+                    val whole = old.startsWith("{{") && old.endsWith("}}") && old.indexOf("}}") == old.length - 2
+                    field = if (old.isBlank() || sample || o.isCode && (whole || field.selection.length == old.length)) {
+                        TextFieldValue(token, TextRange(token.length))
+                    } else {
+                        val at = if (field.selection.length == old.length) TextRange(old.length) else field.selection
+                        TextFieldValue(old.replaceRange(at.min, at.max, token), TextRange(at.min + token.length))
+                    }
+                    content = field.text
+                }
                 OutlinedTextField(
                     field,
                     { field = it; content = it.text },
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
                     minLines = if (o.isText) 2 else 1,
+                    isError = o.letters != null,
                     supportingText = {
                         Text(
-                            when (o.kind) {
+                            o.letters ?: when (o.kind) {
                                 "Time" -> "e.g. %d.%m.%Y or %H:%M"
                                 else -> if (info.dataHeaders.isEmpty()) T("Type what the label says") else "Tap a column below to fill it from your data"
                             },
@@ -190,10 +209,10 @@ fun Inspector(s: AppState, info: LabelInfo, o: Obj) {
                 if (o.kind != "Time") {
                     Text("Insert", color = pal.muted, style = MaterialTheme.typography.bodySmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        info.dataHeaders.filter { it != info.copiesColumn }.forEach { h -> AssistChip({ content += "{{$h}}" }, { Text(h) }, leadingIcon = { Ic(R.drawable.ic_database, null) }) }
-                        if (!o.content.contains("{{count:")) AssistChip({ content += "{{count:n,001}}" }, { Text("Counter") }, leadingIcon = { Ic(R.drawable.ic_hash, null) })
-                        AssistChip({ content += "{{date:%d-%m-%Y}}" }, { Text("Today") }, leadingIcon = { Ic(R.drawable.ic_calendar_days, null) })
-                        AssistChip({ content += "{{date+6m:%d-%m-%Y}}" }, { Text("Date + 6 months") })
+                        info.dataHeaders.filter { it != info.copiesColumn }.forEach { h -> AssistChip({ insert("{{$h}}") }, { Text(h) }, leadingIcon = { Ic(R.drawable.ic_database, null) }) }
+                        if (!o.content.contains("{{count:")) AssistChip({ insert("{{count:n,001}}") }, { Text("Counter") }, leadingIcon = { Ic(R.drawable.ic_hash, null) })
+                        AssistChip({ insert("{{date:%d-%m-%Y}}") }, { Text("Today") }, leadingIcon = { Ic(R.drawable.ic_calendar_days, null) })
+                        AssistChip({ insert("{{date+6m:%d-%m-%Y}}") }, { Text("Date + 6 months") })
                     }
                 }
             }

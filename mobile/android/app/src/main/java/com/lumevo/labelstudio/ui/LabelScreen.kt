@@ -67,6 +67,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -322,6 +323,16 @@ private fun LabelCanvas(s: AppState, info: LabelInfo, modifier: Modifier, object
                     val r = rectOf(o)
                     drawRect(p.accent.copy(alpha = 0.18f), r.topLeft, r.size, style = Stroke(1f))
                 }
+            }
+            // An object that cannot be drawn keeps its place, crossed out, so it is not forgotten.
+            s.unseen.mapNotNull { (i, _) -> info.objects.getOrNull(i) }.filter { inSection(it) }.forEach { o ->
+                val r = rectOf(o)
+                drawRect(p.danger.copy(alpha = 0.08f), r.topLeft, r.size)
+                drawRect(p.danger, r.topLeft, r.size, style = Stroke(2.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f))))
+                drawLine(p.danger, r.topLeft, r.bottomRight, 2f)
+                drawLine(p.danger, r.bottomLeft, r.topRight, 2f)
+            }
+            if (s.editing) {
                 if (selected != null) {
                     val r = rectOf(selected).translate(moveBy * ppm).let {
                         Rect(it.left, it.top, it.right + growBy.x * ppm, it.bottom + growBy.y * ppm)
@@ -424,6 +435,24 @@ private fun SectionBar(s: AppState, info: LabelInfo) {
             }
             IconAction(R.drawable.ic_chevron_right, "Next label", enabled = section + 1 < count) { s.section = section + 1; s.selected = null }
         }
+    }
+}
+
+/** Why an object of the label on screen is not drawn. It stays until that is put right; a tap opens the object. */
+@Composable
+private fun UnseenBar(s: AppState, info: LabelInfo) {
+    val (element, why) = s.unseen.firstOrNull() ?: return
+    val more = s.unseen.size - 1
+    Row(
+        Modifier.fillMaxWidth().background(pal.danger.copy(alpha = 0.10f).compositeOver(pal.panel))
+            .then(if (element >= 0) Modifier.clickable(onClickLabel = "Show it") { s.showObject(info, element) } else Modifier)
+            .heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Ic(R.drawable.ic_alert, null, Modifier.size(18.dp), tint = pal.danger)
+        Spacer(Modifier.width(8.dp))
+        Text(why + if (more > 0) " (and $more more)" else "", Modifier.weight(1f), color = pal.danger, style = MaterialTheme.typography.bodySmall)
+        if (element >= 0) Ic(R.drawable.ic_chevron_right, null, Modifier.size(16.dp), tint = pal.danger)
     }
 }
 
@@ -609,6 +638,7 @@ fun LabelScreen(s: AppState, snackbar: SnackbarHostState) {
             ContinueGuide(s, Modifier.align(Alignment.TopCenter).padding(top = 4.dp))
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
         }
+        UnseenBar(s, info)
         RecordBar(s, info)
         HorizontalDivider(color = pal.border)
         Box(Modifier.navigationBarsPadding()) {

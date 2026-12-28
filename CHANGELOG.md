@@ -6,6 +6,14 @@ Write new changes under "Unreleased"; `node tools/release/release.mjs X.Y.Z` tur
 section into the release.
 
 ## Unreleased
+Labels that say one thing and print another: four faults fixed, and every record is checked before you print.
+
+- **The right record on the phone.** When a record had a wrong barcode number, the phone kept showing the record before it under the new number. It now shows the record itself, with the object it cannot draw crossed out and the reason below.
+- **A data column replaces the sample.** On the phone, tapping a column for a new barcode put it behind the sample number, and the barcode was wrong without a word. It now takes the sample's place.
+- **The check digit under the bars.** An EAN or UPC number typed without its last digit had that digit in the bars but not in the number below. Now it is in both.
+- **Every record is checked,** not only the first. The print screen names the record that cannot print and the ones whose words do not fit, and a click takes you there. Error messages say “Record 34” instead of nothing.
+- **Letters a font does not have.** The app says so before they print as empty boxes, and warns that Hindi, Arabic and similar writing can come out in the wrong shape.
+- **Pictures match the print.** A PNG or JPG made on the phone leaves out objects marked “do not print”, as the PDF did already.
 
 ## 0.13.0 (2026-12-26)
 A proper Windows installer, and USB printers on Linux.

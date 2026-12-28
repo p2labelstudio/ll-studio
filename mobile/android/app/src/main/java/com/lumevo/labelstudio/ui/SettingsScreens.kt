@@ -379,7 +379,7 @@ fun LanguageScreen(s: AppState) {
             }
             item {
                 Text(
-                    "The main screens and tools are translated; longer explanations stay in English for now. Labels themselves can use any language your phone can type.",
+                    "The main screens and tools are translated; longer explanations stay in English for now. Labels print the letters their font has, and the app tells you when some are missing.",
                     color = pal.muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp),
                 )
             }

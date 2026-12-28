@@ -168,12 +168,43 @@ pub struct PrintDialog {
     /// The run a first key press offered: pressing again prints it. Printing one record
     /// after another keeps it, so the same key goes on.
     offered: Option<Offered>,
-    /// What may spoil the first label of the run.
+    /// What may spoil the labels of the run: the first at once, the others when `looking_on` ends.
     warnings: Vec<crate::print_check::Warning>,
+    /// The first record that cannot print.
+    stop: Option<crate::print_check::Warning>,
+    /// The look through the rest of a run, in the background.
+    looking_on: Option<LookingOn>,
     /// All of them are listed, not only the first two.
     all_warnings: bool,
-    /// An object to select: its warning was clicked.
-    pub show_object: Option<usize>,
+    /// An object to select, and the page it is on: its warning was clicked.
+    pub show_object: Option<(usize, Option<usize>)>,
+}
+
+/// The records of a run being looked at. Dropped for another run, it stops.
+struct LookingOn {
+    found: mpsc::Receiver<crate::print_check::Found>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl LookingOn {
+    fn start(ctx: &egui::Context, project: Project, pages: Vec<usize>, font: FontArc, printing: crate::print_check::Printing) -> Self {
+        let (tx, found) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (stop, ctx) = (cancel.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let seen = crate::print_check::check_run(&project, &pages, &font, printing, std::time::Duration::from_secs(4), &stop);
+            if tx.send(seen).is_ok() {
+                ctx.request_repaint();
+            }
+        });
+        Self { found, cancel }
+    }
+}
+
+impl Drop for LookingOn {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
 }
 
 /// A run named by a first key press, or just printed.
@@ -336,6 +367,8 @@ impl PrintDialog {
             warnings: Vec::new(),
             all_warnings: false,
             show_object: None,
+            stop: None,
+            looking_on: None,
         };
         dialog.find_printers();
         dialog
@@ -733,16 +766,24 @@ impl PrintDialog {
         };
         if self.validated.as_ref().map(|(_, k)| *k) != Some(key) {
             // The first label that really prints: a record with 0 copies may hold anything.
-            let (shown, page) = match crate::print_plan::expand(&subset, &pages) {
-                Ok((filled, pages)) if quantities => (std::borrow::Cow::Owned(filled), pages.first().copied().unwrap_or(0)),
-                _ => (std::borrow::Cow::Borrowed(&subset), first),
+            let (shown, run) = match crate::print_plan::expand(&subset, &pages) {
+                Ok((filled, pages)) if quantities => (std::borrow::Cow::Owned(filled), pages),
+                _ => (std::borrow::Cow::Borrowed(&subset), pages.clone()),
             };
+            let page = run.first().copied().unwrap_or(0);
             let printing = self.printing(&shown);
             let problem = render::render_row(&shown, Calibration::default(), printing.dpi, font, false, page).err();
             self.warnings = if problem.is_none() { crate::print_check::check(&shown, page, font, printing) } else { Vec::new() };
             self.validated = Some((problem, key));
+            self.stop = None;
+            // The others are looked at meanwhile, so the window never waits for a long sheet.
+            self.looking_on = (run.len() > 1).then(|| LookingOn::start(ui.ctx(), shown.into_owned(), run, font.clone(), printing));
         }
-        let problem = self.validated.as_ref().and_then(|(p, _)| p.clone());
+        if let Some(found) = self.looking_on.as_ref().and_then(|l| l.found.try_recv().ok()) {
+            (self.stop, self.warnings) = (found.stop, found.warnings);
+            self.looking_on = None;
+        }
+        let problem = self.validated.as_ref().and_then(|(p, _)| p.clone()).or_else(|| self.stop.as_ref().map(|s| s.text.clone()));
         if self.limit.is_some() && self.limit_for != self.printer_label() {
             self.limit = None;
         }
@@ -814,7 +855,7 @@ impl PrintDialog {
                         let link = ui.add(egui::Button::image_and_text(theme::icon_image(ui, "alert", 14., pal.warning), RichText::new(&w.text).color(pal.warning).small().underline()).frame(false).wrap());
                         theme::focus_ring(ui, &link);
                         if link.on_hover_text("Click to select it").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                            self.show_object = Some(w.element);
+                            self.show_object = Some((w.element, w.record.map(|r| r / per_page)));
                         }
                     }); }
                     if many {
@@ -870,6 +911,11 @@ impl PrintDialog {
                 }
                 if let Some(problem) = &problem {
                     ui.colored_label(pal.danger, format!("Cannot print yet: {problem}"));
+                    if let Some(stop) = &self.stop {
+                        if theme::secondary_button(ui, None, "Show it").clicked() {
+                            self.show_object = Some((stop.element, stop.record.map(|r| r / per_page)));
+                        }
+                    }
                 }
                 if let Some(problem) = &unreadable {
                     ui.colored_label(pal.danger, problem);

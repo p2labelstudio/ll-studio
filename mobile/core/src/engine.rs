@@ -41,6 +41,8 @@ pub struct Engine {
     /// Prints under way, as they were when they started.
     runs: Vec<Run>,
     last_run: u64,
+    /// What the last drawn preview had to leave out: the object and why.
+    pub(crate) problems: std::cell::RefCell<Vec<(usize, String)>>,
 }
 
 /// What a print makes, kept from its first part to its last: editing the label meanwhile
@@ -113,6 +115,7 @@ impl Engine {
             draft: files.join("draft.json"),
             runs: Vec::new(),
             last_run: 0,
+            problems: Default::default(),
         })
     }
 
@@ -265,6 +268,9 @@ impl Engine {
                     o.insert("index".into(), json!(i));
                     o.insert("display".into(), json!(render::display_name(e)));
                     o.insert("kind_label".into(), json!(e.kind.label()));
+                    if let Some(letters) = render::resolved_content(p, e, 0).ok().flatten().and_then(|text| render::letters_problem(e, &text, &self.font)) {
+                        o.insert("letters".into(), json!(letters));
+                    }
                     if let ShapeKind::Border(style) = e.shape {
                         o.insert("shape".into(), json!("Border"));
                         o.insert("border".into(), json!(style.id()));
@@ -309,7 +315,19 @@ impl Engine {
     pub fn render(&self, page: usize, dpi: f32) -> Result<(u32, u32, Vec<u8>), String> {
         let doc = self.doc()?;
         let page = page.min(pages(&doc.project) - 1);
-        let mut img = render::render_preview_row(&doc.project, Calibration::default(), dpi.clamp(20., 600.), &self.font, false, page)?;
+        let dpi = dpi.clamp(20., 600.);
+        // Fine codes cannot be drawn as coarse as a small preview; that is not a fault of theirs.
+        let (mut img, mut problems) = render::render_preview(&doc.project, dpi, &self.font, page)?;
+        for finer in [203., 300.] {
+            if problems.is_empty() || finer <= dpi {
+                continue;
+            }
+            // A page too large to draw that finely keeps the coarse picture.
+            if let Ok(better) = render::render_preview(&doc.project, finer, &self.font, page) {
+                (img, problems) = better;
+            }
+        }
+        *self.problems.borrow_mut() = problems;
         for p in img.pixels_mut() {
             let a = p[3] as u32;
             for c in 0..3 {
@@ -1007,6 +1025,30 @@ mod tests {
         assert!(e.encode(&opts).is_err());
         opts["alignment"] = json!(true);
         assert!(e.encode(&opts).unwrap().starts_with(b"SIZE "));
+    }
+
+    /// A record with a wrong value shows its own label without that object, never another record's.
+    #[test]
+    fn a_record_with_a_bad_value_is_drawn_without_it() {
+        let (mut e, dir) = engine("bad-row");
+        e.create(60., 30., "Stock").unwrap();
+        let csv = dir.join("stock.csv");
+        std::fs::write(&csv, "Name,EAN\nTea,4006381333931\nCoffee,123\n").unwrap();
+        e.import_data(&csv).unwrap();
+        let name = e.add("text").unwrap();
+        e.update(name, &json!({ "content": "{{Name}}", "y": 22 })).unwrap();
+        let code = e.add("barcode").unwrap();
+        e.update(code, &json!({ "content": "{{EAN}}", "barcode_format": "Ean13", "width": 45, "height": 15 })).unwrap();
+        let first = e.render(0, 150.).unwrap();
+        assert_eq!(e.call("page_problems", &json!({})).unwrap(), json!([]));
+        let second = e.render(1, 150.).unwrap();
+        assert!(second.2 != first.2 && second.2.chunks(4).any(|p| p[0] < 100), "its own words are there");
+        let problems = e.call("page_problems", &json!({})).unwrap();
+        assert!(problems[0]["element"] == code && problems[0]["text"].as_str().unwrap().contains("EAN-13 needs 13 digits"), "{problems}");
+        // The look before printing finds it from the first record on.
+        let found = e.call("print_check", &json!({ "pages": [0, 1] })).unwrap();
+        assert!(found[0]["stop"] == true && found[0]["record"] == 1 && found[0]["text"].as_str().unwrap().starts_with("Record 2: "), "{found}");
+        assert!(e.encode(&json!({ "pages": [0, 1] })).unwrap_err().starts_with("Record 2: "));
     }
 
     #[test]

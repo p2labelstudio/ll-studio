@@ -2033,7 +2033,7 @@ impl eframe::App for App {
                 match self.tab {
                     RightTab::Properties => {
                         self.inspector
-                            .show(ui, &mut self.doc, &mut self.selection, &mut actions)
+                            .show(ui, &mut self.doc, &mut self.selection, &mut actions, &self.font)
                     }
                     RightTab::Data => {
                         let mut events = Vec::new();
@@ -2105,7 +2105,10 @@ impl eframe::App for App {
                             self.say(text, error);
                         }
                         // A warning about an object was clicked: go to it.
-                        if let Some(i) = self.print.show_object.take().filter(|i| *i < self.doc.project.elements.len()) {
+                        if let Some((i, page)) = self.print.show_object.take().filter(|(i, _)| *i < self.doc.project.elements.len()) {
+                            if let Some(page) = page {
+                                self.record = page.min(crate::records::pages(&self.doc.project) - 1);
+                            }
                             self.selection = Selection::from([i]);
                             self.tab = RightTab::Properties;
                         }
