@@ -1,13 +1,14 @@
 # A release, started by pushing a tag vX.Y.Z (node tools/release/release.mjs X.Y.Z does that):
 # builds the community edition for Windows, Linux and Android, publishes a GitHub release
 # with the notes from CHANGELOG.md, publishes the builds to dl.p2label.com/community (the
-# apps' updater) and deploys the website (its changelog page).
+# apps' updater), deploys the website (its changelog page) and sends the version to winget.
 #
 # Secrets, in the "release" environment (Settings > Environments):
 #   CLOUDFLARE_API_TOKEN     R2 and Workers deploys on the p2label.com account
 #   LL_UPDATE_SIGNING_KEY    the update signing key (PEM), ~/.ll-studio/signing/update-ed25519.pem
 #   ANDROID_KEYSTORE_BASE64, ANDROID_STORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
 #                            the Android release key (ll-studio-release.jks, base64)
+#   WINGET_TOKEN             opens the winget pull request (tools/release/winget-send.mjs)
 name: Release
 on:
   push:
@@ -154,3 +155,32 @@ jobs:
     needs: publish
     uses: ./.github/workflows/website.yml
     secrets: inherit
+
+  # Microsoft reviews it, so winget has the version some days later. Without WINGET_TOKEN the
+  # listing is only tried and kept here.
+  winget:
+    needs: [check, publish]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - name: Try the listing
+        shell: pwsh
+        run: packaging\windows\test-winget.ps1 -Edition community -Version $env:VERSION
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: winget, path: listing }
+      - name: Send to winget
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        shell: bash
+        run: |
+          if [ -z "$WINGET_TOKEN" ]; then echo "::warning::WINGET_TOKEN is not set, so $VERSION was not sent to winget"; exit 0; fi
+          node tools/release/winget-send.mjs "$VERSION" --edition community
