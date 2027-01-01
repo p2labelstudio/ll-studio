@@ -10,7 +10,7 @@
     "test": "node test/smoke.mjs && node test/community.mjs && node test/workspace.mjs && node test/relay.mjs http://127.0.0.1:3210"
   },
   "dependencies": {
-    "convex": "^1.51.0",
+    "convex": "^1.52.0",
     "nodemailer": "^10.6.2"
   },
   "devDependencies": {
